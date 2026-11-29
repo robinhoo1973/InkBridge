@@ -1742,6 +1742,17 @@ def omni_argv(omni: str) -> list[str]:
     return [omni]
 
 
+def omni_works(omni: str | None) -> bool:
+    """确认 weread-omni 不只是存在，还能被 Node 正常加载。"""
+    if not omni:
+        return False
+    try:
+        r = run(omni_argv(omni) + ["--version"], check=False, timeout=30, encoding="utf-8", env=omni_env())
+    except (Exception, SystemExit):
+        return False
+    return r.returncode == 0
+
+
 def omni_json(omni: str, args: list[str], timeout: int = 180) -> Any:
     r = run(omni_argv(omni) + [*args, "--json"], check=False, timeout=timeout, encoding="utf-8", env=omni_env())
     if r.returncode != 0:
@@ -2608,6 +2619,8 @@ def _module_installed(name: str) -> bool:
 def dependency_status() -> list[dict[str, Any]]:
     node, ver = find_node()
     calibre = find_ebook_convert()
+    omni = omni_path()
+    omni_ok = omni_works(omni)
     return [
         {"key": "python", "label": "Python >= 3.10", "ok": sys.version_info >= (3, 10),
          "detail": platform.python_version(), "required": True},
@@ -2623,8 +2636,9 @@ def dependency_status() -> list[dict[str, Any]]:
          "detail": calibre or "缺失", "required": True},
         {"key": "node", "label": "Node >= 22.13", "ok": bool(ver and ver >= NODE_MIN),
          "detail": f"v{'.'.join(map(str, ver))}" if ver else "缺失", "required": True},
-        {"key": "omni", "label": "weread-omni", "ok": bool(omni_path()),
-         "detail": omni_path() or "缺失", "required": True},
+        {"key": "omni", "label": "weread-omni", "ok": omni_ok,
+         "detail": (omni or "缺失") + ("" if omni_ok or not omni else "（无法运行，需重装）"),
+         "required": True},
     ]
 
 
@@ -2771,20 +2785,33 @@ def install_omni() -> str:
             raise RuntimeError(((r.stdout or "") + (r.stderr or "")).strip()[-800:])
     else:
         prefix = HOME / ".local"
+        pkg_dir = prefix / "lib/node_modules/weread-omni"
+        # 旧安装可能已被损坏；先清掉再装，确保 dist/cli.js 完整。
+        if pkg_dir.exists():
+            shutil.rmtree(pkg_dir, ignore_errors=True)
         args = ["install", "-g", "--prefix", str(prefix), "--registry=https://registry.npmmirror.com", "weread-omni"]
         r = run(npm_argv + args, check=False, timeout=1800, encoding="utf-8", env=env)
         if r.returncode != 0:
             raise RuntimeError(((r.stdout or "") + (r.stderr or "")).strip()[-800:])
         wrapper = HOME / ".local/bin/weread-omni"
         wrapper.parent.mkdir(parents=True, exist_ok=True)
+        # npm 会把 bin 做成指向 dist/cli.js 的符号链接；必须先删除链接，
+        # 否则 write_text 会顺着链接覆盖 cli.js。
+        if wrapper.is_symlink() or wrapper.exists():
+            try:
+                wrapper.unlink()
+            except OSError:
+                shutil.rmtree(wrapper, ignore_errors=True)
         wrapper.write_text(
-            '#!/bin/sh\nexec "' + node + '" "' + str(HOME / ".local/lib/node_modules/weread-omni/dist/cli.js") + '" "$@"\n',
+            '#!/bin/sh\nexec "' + node + '" "' + str(pkg_dir / "dist/cli.js") + '" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
     found = omni_path()
     if not found:
         raise RuntimeError("weread-omni 安装后未找到命令")
+    if not omni_works(found):
+        raise RuntimeError("weread-omni 安装后无法运行；请重新执行 --install")
     return found
 
 
