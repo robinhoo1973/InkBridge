@@ -4686,6 +4686,51 @@ def doctor(root: Path | None) -> int:
 # ---------------------------------------------------------------- main
 
 
+def detach_gui(args: argparse.Namespace) -> bool:
+    """GUI 模式自动脱离当前终端；子进程用 KWS_DETACHED=1 防止递归。"""
+    if os.environ.get("KWS_DETACHED") == "1" or args.foreground or args.tui or UI_PLAIN:
+        return False
+    if not (sys.stdin.isatty() or sys.stdout.isatty()):
+        return False
+    if not gui_available():
+        return False
+    # 先在当前终端补齐必需组件，避免后台安装卡住
+    missing = [d for d in dependency_status() if d["required"] and not d["ok"]]
+    if missing:
+        print("启动前安装缺失组件…")
+        try:
+            cmd_install(argparse.Namespace(yes=True))
+        except Exception as exc:
+            eprint(f"组件安装失败: {exc}")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = STATE_DIR / "kws-gui.log"
+    try:
+        log = open(log_path, "ab", buffering=0)
+    except Exception:
+        return False
+    env = dict(os.environ)
+    env["KWS_DETACHED"] = "1"
+    cmd = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+    if IS_WINDOWS:
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        if pyw.exists():
+            cmd[0] = str(pyw)
+        flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, cwd=os.getcwd(), creationflags=flags)
+        except Exception:
+            log.close()
+            return False
+    else:
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, cwd=os.getcwd(), start_new_session=True)
+        except Exception:
+            log.close()
+            return False
+    print(f"GUI 已在后台启动。日志: {log_path}")
+    return True
+
+
 def main() -> int:
     p = argparse.ArgumentParser(
         prog=APP,
@@ -4709,6 +4754,7 @@ def main() -> int:
     p.add_argument("--plain", action="store_true", help="禁用 dialog/清屏，使用纯文本界面")
     p.add_argument("--gui", action="store_true", help="强制使用图形界面（tkinter）")
     p.add_argument("--tui", action="store_true", help="强制使用终端界面（curses）")
+    p.add_argument("--foreground", action="store_true", help="GUI 不转入后台，占用当前终端")
     p.add_argument("--yes", action="store_true", help="非交互确认")
     p.add_argument("--version", action="version", version="1.1.0")
     args = p.parse_args()
@@ -4741,6 +4787,8 @@ def main() -> int:
     )
     if want_interactive and not UI_PLAIN:
         if args.gui or (not args.tui and gui_available()):
+            if detach_gui(args):
+                return 0
             try:
                 return run_gui(args)
             except Exception as exc:
