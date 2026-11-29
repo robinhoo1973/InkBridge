@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+build/
+dist/
+*.zip
+.env
+state/
+covers/
+*.ico
