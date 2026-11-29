@@ -181,6 +181,16 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 
 ## 常见问题
 
+### 登录报 `SyntaxError: Unexpected string`
+
+旧安装器可能损坏了 `weread-omni` 的 `dist/cli.js`。运行：
+
+```bash
+inkbridge --install --yes
+```
+
+安装器会删除损坏的旧包并重装 `weread-omni`，然后校验 `--version` 可运行。
+
 ### 扫码后提示「微信读书 API 未开启」
 
 程序会捕获这类错误并显示开通指引。手动处理步骤：
