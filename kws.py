@@ -672,11 +672,10 @@ class Book:
 
 def scan_books(root: Path, state: dict[str, Any]) -> list[Book]:
     cache = root / CACHE_SUBDIR
-    if not cache.is_dir():
-        return []
     docs = root / "documents"
     books: list[Book] = []
-    for d in sorted(cache.iterdir()):
+    cache_dirs = sorted(cache.iterdir()) if cache.is_dir() else []
+    for d in cache_dirs:
         if not d.is_dir():
             continue
         epubs = sorted(d.glob("*- full.epub"))
@@ -1259,10 +1258,20 @@ def _rewrite_assets(session: WeReadSession, text: str, url: str, referer: str, b
     return re.sub(r'(src|href)=(["\'])([^"\']+)\2', repl, text)
 
 
-def build_epub_from_weread(session: WeReadSession, book_id: str, title: str, author: str, out_path: Path) -> Path:
+def build_epub_from_weread(
+    session: WeReadSession,
+    book_id: str,
+    title: str,
+    author: str,
+    out_path: Path,
+    progress: Any = None,
+) -> Path:
     chapters = session.chapters(book_id)
     if not chapters:
         raise RuntimeError(f"没有可下载章节: {title}")
+    total_chapters = len(chapters)
+    if progress:
+        progress(0, total_chapters, title)
     builder = _ChapterBuilder()
     rendered: list[tuple[str, str]] = []
     css_text = ""
@@ -1319,6 +1328,8 @@ def build_epub_from_weread(session: WeReadSession, book_id: str, title: str, aut
             rendered.append((ch_title, xhtml))
         except Exception as exc:
             eprint(f"  章节处理失败（{ch_title}）: {exc}")
+        if progress:
+            progress(idx, total_chapters, ch_title)
         time.sleep(0.08)
     if not rendered:
         raise RuntimeError(f"全部章节下载失败: {title}")
@@ -1415,20 +1426,20 @@ def koreader_installed(root: Path) -> bool:
 
 
 def download_remote_book(
-    session: WeReadSession, b: Book, root: Path, *, dest: str = "auto"
+    session: WeReadSession, b: Book, root: Path | None, *, dest: str = "auto", progress: Any = None
 ) -> Book:
     """dest: koreader=cache 目录；pi=Pi 本地；auto=有 KoReader 则 cache，否则 Pi。"""
     if b.fmt and b.fmt.lower() not in ("epub", "txt"):
         raise RuntimeError(f"暂不支持 {b.fmt} 格式（仅 EPUB/TXT）: {b.title}")
-    has_koreader = koreader_installed(root)
+    has_koreader = koreader_installed(root) if root is not None else False
     if dest == "koreader" and not has_koreader:
-        raise RuntimeError("Kindle 未安装 KoReader，无法下载到 KoReader")
-    to_cache = dest == "koreader" or (dest == "auto" and has_koreader)
+        raise RuntimeError("Kindle 未安装或未连接 KoReader，无法下载到 KoReader")
+    to_cache = root is not None and (dest == "koreader" or (dest == "auto" and has_koreader))
     target_dir = (root / CACHE_SUBDIR / b.book_id) if to_cache else (STATE_DIR / "epub" / b.book_id)
     target_dir.mkdir(parents=True, exist_ok=True)
     out = target_dir / (fat_name(b.title) + " - full.epub")
     print(f"下载微信读书 EPUB: {b.title} ...", flush=True)
-    build_epub_from_weread(session, b.book_id, b.title, b.author, out)
+    build_epub_from_weread(session, b.book_id, b.title, b.author, out, progress=progress)
     if to_cache:
         meta = {
             "book_id": b.book_id,
@@ -1952,6 +1963,8 @@ def build_catalog(root: Path, local: list[Book], remote: list[Book]) -> list[Boo
         b = by_id.pop(r.book_id, None)
         if b is not None:
             b.in_weread = True
+            if not b.cover_url and r.cover_url:
+                b.cover_url = r.cover_url
             out.append(b)
             continue
         r.in_weread = True
@@ -3055,6 +3068,15 @@ def run_gui(args: argparse.Namespace) -> int:
         if IS_WINDOWS:
             root.after(120, lambda: apply_windows_chrome(root))
         app.start()
+        root.update_idletasks()
+        try:
+            root.deiconify()
+            root.lift()
+            root.focus_force()
+            root.attributes("-topmost", True)
+            root.after(800, lambda: root.attributes("-topmost", False))
+        except Exception:
+            pass
         root.mainloop()
     finally:
         clear_login_cache()
@@ -3131,6 +3153,8 @@ class _GuiApp:
         self.login = None
         self.qr_drawn = -1
         self.busy = False
+        self.pending_jobs: list[tuple[Any, str]] = []
+        self.completed_jobs = 0
         self.filter_var = tk.StringVar()
         self.filter_var.trace_add("write", lambda *_: self.refill_grid())
 
@@ -3141,6 +3165,8 @@ class _GuiApp:
         self.custom_chrome = IS_WINDOWS or sys.platform.startswith("linux")
         if self.custom_chrome:
             root.overrideredirect(True)
+            root.bind("<Map>", self._on_map, add="+")
+            self._chrome_suspended = False
 
         style = ttk.Style()
         try:
@@ -3221,7 +3247,12 @@ class _GuiApp:
         self.status_var = tk.StringVar(value="准备中…")
         ttk.Label(statusbar, textvariable=self.status_var).pack(side="left")
         if not self.custom_chrome:
-            ttk.Button(statusbar, text="退出", command=self.quit).pack(side="right")
+            self.exit_btn = ttk.Button(statusbar, text="退出", command=self.quit)
+            self.exit_btn.pack(side="right")
+        else:
+            self.exit_btn = None
+        self.progress = ttk.Progressbar(statusbar, mode="indeterminate", length=190)
+        self._progress_active = False
 
         self.login_frame = ttk.Frame(body, padding=10)
         self.login_frame.place(relx=0, rely=0, relwidth=1, relheight=1)
@@ -3263,7 +3294,36 @@ class _GuiApp:
                 return
             except Exception:
                 pass
-        self.root.iconify()
+        try:
+            # override-redirect 窗口不能直接 iconify；
+            # 临时交回窗口管理器，恢复时再切回无边框
+            self._chrome_suspended = True
+            self.root.overrideredirect(False)
+            self.root.iconify()
+        except Exception as exc:
+            self._chrome_suspended = False
+            try:
+                self.root.overrideredirect(True)
+            except Exception:
+                pass
+            self.status_var.set(f"当前窗口管理器不支持最小化: {exc}")
+
+    def _on_map(self, _event=None) -> None:
+        if not getattr(self, "_chrome_suspended", False):
+            return
+        self.root.after(20, self._restore_chrome)
+
+    def _restore_chrome(self) -> None:
+        if self.root.state() == "iconic":
+            self.root.after(200, self._restore_chrome)
+            return
+        self._chrome_suspended = False
+        try:
+            self.root.overrideredirect(True)
+            if IS_WINDOWS:
+                apply_windows_chrome(self.root)
+        except Exception:
+            pass
 
     def _toggle_max(self) -> None:
         if getattr(self, "_maxed", False):
@@ -3463,8 +3523,9 @@ class _GuiApp:
                     books, remote, clippings = refresh_library(root_path, self.state, self.ledger, self.session)
                     cat = build_catalog(root_path, books, remote)
                 else:
+                    local = scan_books(Path("__no_kindle__"), self.state)
                     remote = fetch_shelf_books(self.session)
-                    cat = build_catalog(Path("__no_kindle__"), [], remote)
+                    cat = build_catalog(Path("__no_kindle__"), local, remote)
                 attach_notes(cat, clippings, self.ledger)
                 self.root.after(0, lambda c=cat: self.fill_all(c))
             except Exception as exc:
@@ -3559,7 +3620,7 @@ class _GuiApp:
         ko_img = self.app_icon("koreader", marks[0] == "✓")
         kd_img = self.app_icon("kindle", marks[1] == "✓")
         if ko_img is not None:
-            lab = tk.Label(icons, image=ko_img, bg=self.pal["card"], cursor="hand2")
+            lab = tk.Label(icons, image=ko_img, bg=self.pal["card"], cursor="hand2", padx=4, pady=2)
             lab.image = ko_img
         else:
             lab = tk.Label(icons, text="KO", bg="#0ea5e9" if marks[0] == "✓" else "#cbd5e1",
@@ -3567,7 +3628,7 @@ class _GuiApp:
         lab.pack(side="left", padx=2)
         lab.bind("<Button-1>", lambda e, bb=b: self.toggle_koreader_for(bb))
         if kd_img is not None:
-            lab = tk.Label(icons, image=kd_img, bg=self.pal["card"], cursor="hand2")
+            lab = tk.Label(icons, image=kd_img, bg=self.pal["card"], cursor="hand2", padx=4, pady=2)
             lab.image = kd_img
         else:
             lab = tk.Label(icons, text="K", bg="#f59e0b" if marks[1] == "✓" else "#cbd5e1",
@@ -3591,31 +3652,42 @@ class _GuiApp:
         if key in self.icon_images:
             return self.icon_images[key]
         try:
-            from PIL import Image, ImageDraw, ImageTk
-            size = 26
-            img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            if kind == "koreader":
-                bg = (14, 165, 233, 255) if active else (203, 213, 225, 255)
-                d.rounded_rectangle([0, 0, size - 1, size - 1], radius=6, fill=bg)
-                white = (255, 255, 255, 255)
-                # open book
-                d.polygon([(5, 7), (11, 9), (11, 20), (5, 18)], fill=white)
-                d.polygon([(21, 7), (15, 9), (15, 20), (21, 18)], fill=white)
-            elif kind == "app":
-                d.rounded_rectangle([0, 0, size - 1, size - 1], radius=6, fill=(37, 99, 235, 255))
-                white = (255, 255, 255, 255)
-                d.polygon([(5, 8), (11, 10), (11, 20), (5, 18)], fill=white)
-                d.polygon([(21, 8), (15, 10), (15, 20), (21, 18)], fill=white)
-            else:
-                bg = (245, 158, 11, 255) if active else (203, 213, 225, 255)
-                d.rounded_rectangle([0, 0, size - 1, size - 1], radius=6, fill=bg)
-                white = (255, 255, 255, 255)
-                d.rectangle([7, 5, 19, 20], outline=white, width=2)
-                d.line([(10, 8), (16, 8)], fill=white, width=1)
-                d.line([(10, 11), (16, 11)], fill=white, width=1)
-                d.line([(10, 14), (14, 14)], fill=white, width=1)
-            photo = ImageTk.PhotoImage(img)
+            cache_dir = STATE_DIR / "icons"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            path = cache_dir / f"{kind}-{'on' if active else 'off'}.png"
+            if not path.exists():
+                from PIL import Image, ImageDraw
+                size = 52
+                img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                scale = size / 26
+                if kind == "koreader":
+                    bg = (14, 165, 233, 255) if active else (203, 213, 225, 255)
+                    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=12, fill=bg)
+                    white = (255, 255, 255, 255)
+                    d.polygon([(5 * scale, 7 * scale), (11 * scale, 9 * scale),
+                               (11 * scale, 20 * scale), (5 * scale, 18 * scale)], fill=white)
+                    d.polygon([(21 * scale, 7 * scale), (15 * scale, 9 * scale),
+                               (15 * scale, 20 * scale), (21 * scale, 18 * scale)], fill=white)
+                elif kind == "app":
+                    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=12, fill=(37, 99, 235, 255))
+                    white = (255, 255, 255, 255)
+                    d.polygon([(5 * scale, 8 * scale), (11 * scale, 10 * scale),
+                               (11 * scale, 20 * scale), (5 * scale, 18 * scale)], fill=white)
+                    d.polygon([(21 * scale, 8 * scale), (15 * scale, 10 * scale),
+                               (15 * scale, 20 * scale), (21 * scale, 18 * scale)], fill=white)
+                else:
+                    bg = (245, 158, 11, 255) if active else (203, 213, 225, 255)
+                    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=12, fill=bg)
+                    white = (255, 255, 255, 255)
+                    d.rectangle([7 * scale, 5 * scale, 19 * scale, 20 * scale], outline=white, width=max(2, int(2 * scale)))
+                    for y in (8, 11, 14):
+                        d.line([(10 * scale, y * scale), ((16 if y != 14 else 14) * scale, y * scale)],
+                               fill=white, width=max(1, int(scale)))
+                img.save(path, format="PNG")
+            photo = self.tk.PhotoImage(file=str(path))
+            if photo.width() > 26:
+                photo = photo.subsample(max(1, photo.width() // 26), max(1, photo.height() // 26))
             self.icon_images[key] = photo
             return photo
         except Exception:
@@ -3703,7 +3775,18 @@ class _GuiApp:
     def toggle_koreader_for(self, b: Book) -> None:
         self.select_book(b)
         if self.root_path is None:
-            self.messagebox.showwarning("Kindle 未连接", "请先连接 Kindle USB。", parent=self.root)
+            if b.epub is not None:
+                self.status_var.set("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送")
+                return
+            def job():
+                try:
+                    download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                    self.root.after(0, lambda: self.status_var.set("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送"))
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: self.show_error("下载失败", e))
+                finally:
+                    self.root.after(0, self.reload_catalog_after)
+            self._run_job(job, "Kindle 未连接，先下载 EPUB 到本地…")
             return
         if b.on_koreader:
             if not self.messagebox.askyesno("删除 KoReader 缓存", f"删除《{b.title}》的 KoReader EPUB？", parent=self.root):
@@ -3719,17 +3802,28 @@ class _GuiApp:
             self._run_job(job, "正在删除 KoReader 缓存…")
             return
         if not koreader_installed(self.root_path):
-            self.messagebox.showinfo("KoReader 未安装", "Kindle 没有 KoReader；请用 Kindle 推送。", parent=self.root)
+            if b.epub is not None:
+                self.status_var.set("EPUB 已在本地；Kindle 未安装 KoReader，可按 Kindle 推送")
+                return
+            def job_pi():
+                try:
+                    download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                    self.root.after(0, lambda: self.status_var.set("KoReader 未安装：EPUB 已下载到本地；可用 Kindle 推送"))
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: self.show_error("下载失败", e))
+                finally:
+                    self.root.after(0, self.reload_catalog_after)
+            self._run_job(job_pi, "KoReader 未安装，先下载 EPUB 到本地…")
             return
         def job():
             try:
                 if b.epub is not None:
                     install_epub_to_koreader(self.root_path, b)
                 else:
-                    download_remote_book(self.session, b, self.root_path, dest="koreader")
+                    download_remote_book(self.session, b, self.root_path, dest="koreader", progress=self.progress_update)
                 self.root.after(0, lambda: self.status_var.set(f"已下载到 KoReader: {b.title}"))
             except Exception as exc:
-                self.root.after(0, lambda e=exc: self.status_var.set(f"失败: {e}"))
+                self.root.after(0, lambda e=exc: self.show_error("下载到 KoReader 失败", e))
             finally:
                 self.root.after(0, self.reload_catalog_after)
         self._run_job(job, "正在下载到 KoReader…")
@@ -3737,7 +3831,19 @@ class _GuiApp:
     def toggle_kindle_for(self, b: Book) -> None:
         self.select_book(b)
         if self.root_path is None:
-            self.messagebox.showwarning("Kindle 未连接", "请先连接 Kindle USB。", parent=self.root)
+            def job():
+                try:
+                    if b.epub is None:
+                        download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                    if not b.staged.exists():
+                        self.root.after(0, self._conversion_progress)
+                        convert_book(b)
+                    self.root.after(0, lambda: self.status_var.set("AZW3 已生成并暂存；连接 Kindle 后点击 Kindle 图标推送"))
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: self.show_error("下载/转换失败", e))
+                finally:
+                    self.root.after(0, self.reload_catalog_after)
+            self._run_job(job, "Kindle 未连接，先下载并转换为 AZW3…")
             return
         if b.shelf and b.shelf.exists():
             if not self.messagebox.askyesno(
@@ -3759,7 +3865,8 @@ class _GuiApp:
         def job():
             try:
                 if b.epub is None:
-                    download_remote_book(self.session, b, self.root_path, dest="auto")
+                    download_remote_book(self.session, b, self.root_path, dest="auto", progress=self.progress_update)
+                self.root.after(0, self._conversion_progress)
                 convert_and_copy(b, self.root_path, self.state)
                 self.root.after(0, lambda: self.status_var.set(f"已推送到 Kindle: {b.title}"))
             except Exception as exc:
@@ -3828,22 +3935,96 @@ class _GuiApp:
             return
         self.load_catalog(self.root_path)
 
+    def progress_begin(self) -> None:
+        if self._progress_active:
+            return
+        self._progress_active = True
+        try:
+            self.progress.configure(mode="indeterminate", value=0)
+            self.progress.pack(side="right", padx=(0, 10))
+            self.progress.start(12)
+        except Exception:
+            pass
+
+    def _conversion_progress(self) -> None:
+        try:
+            self.progress.stop()
+            self.progress.configure(mode="indeterminate")
+            self.progress.start(12)
+            self.status_var.set("正在转换为 AZW3 并复制…")
+        except Exception:
+            pass
+
+    def progress_update(self, done: int, total: int, label: str = "") -> None:
+        def ui():
+            try:
+                if not self._progress_active:
+                    self.progress_begin()
+                self.progress.stop()
+                self.progress.configure(mode="determinate", maximum=max(1, total), value=done)
+                if total:
+                    q = f"  · 队列 {len(self.pending_jobs)}" if self.pending_jobs else ""
+                    self.status_var.set(f"下载 EPUB {done}/{total} 章  {label}{q}".strip())
+            except Exception:
+                pass
+        try:
+            self.root.after(0, ui)
+        except Exception:
+            pass
+
+    def progress_end(self) -> None:
+        if not self._progress_active:
+            return
+        self._progress_active = False
+        try:
+            self.progress.stop()
+            self.progress.pack_forget()
+        except Exception:
+            pass
+
     def _run_job(self, fn, text: str) -> None:
         if self.busy:
+            self.pending_jobs.append((fn, text))
+            self.status_var.set(f"已加入队列（{len(self.pending_jobs)} 项）：{text}")
             return
+        self._start_job(fn, text)
+
+    def _start_job(self, fn, text: str) -> None:
         self.set_busy(True)
         self.status_var.set(text)
+        self.progress_begin()
         threading.Thread(target=fn, daemon=True).start()
 
     def reload_catalog_after(self) -> None:
+        self.progress_end()
         self.set_busy(False)
+        self.completed_jobs += 1
         self.load_catalog(self.root_path)
+        if self.pending_jobs:
+            fn, text = self.pending_jobs.pop(0)
+            self.root.after(400, lambda: self._start_job(fn, text))
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
         state = "disabled" if busy else "normal"
         for b in (self.btn_notes, self.btn_refresh):
             b.configure(state=state)
+
+    def show_error(self, prefix: str, exc: Exception) -> None:
+        import traceback
+        text = f"{prefix}: {exc}"
+        self.status_var.set(text)
+        try:
+            with open(STATE_DIR / "kws.log", "a", encoding="utf-8") as fh:
+                fh.write("\n" + time.strftime("%Y-%m-%d %H:%M:%S") + " " + prefix + "\n")
+                fh.write(traceback.format_exc())
+                fh.write("\n")
+        except Exception:
+            pass
+        try:
+            self.messagebox.showerror("操作失败", text[-800:], parent=self.root)
+        except Exception:
+            pass
 
     def quit(self) -> None:
         if self.login is not None:
@@ -4479,6 +4660,9 @@ def doctor(root: Path | None) -> int:
     add("python3", sys.version_info >= (3, 9), sys.version.split()[0])
     add("ebook-convert", bool(find_ebook_convert()), find_ebook_convert() or "缺失")
     add("curses TUI", CURSES_OK, "可用" if CURSES_OK else "缺失：Windows 执行 pip install windows-curses")
+    add("SSH 会话", not ssh_session(), "是（仅字符模式）" if ssh_session() else "否")
+    add("GUI (tkinter 实测)", gui_available(), "可用" if gui_available() else "不可用/无显示")
+    add("系统主题", True, detect_system_theme())
     if not (IS_WINDOWS or IS_MACOS):
         add("dialog", bool(shutil.which("dialog")), shutil.which("dialog") or "缺失（可退化纯文本）")
     part = find_kindle_partition()
@@ -4560,7 +4744,13 @@ def main() -> int:
             try:
                 return run_gui(args)
             except Exception as exc:
+                import traceback
+                try:
+                    (STATE_DIR / "kws.log").write_text(traceback.format_exc(), encoding="utf-8")
+                except Exception:
+                    pass
                 eprint(f"GUI 启动失败，回退字符模式: {exc}")
+                eprint(f"详细错误已写入: {STATE_DIR / 'kws.log'}")
         if not CURSES_OK:
             eprint("未安装 curses，无法启动 TUI。")
             eprint("建议安装 tkinter 使用 GUI；或执行: python kws.py --install")
