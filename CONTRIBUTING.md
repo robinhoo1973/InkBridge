@@ -12,12 +12,13 @@ Thanks for helping improve InkBridge.
 ## Development
 
 ```bash
-python3 -m py_compile kws.py
-python3 kws.py --version
-python3 kws.py --doctor   # requires a connected Kindle for full checks
+python3 -m py_compile inkbridge.py
+python3 inkbridge.py --version
+python3 inkbridge.py --doctor   # requires a connected Kindle for full checks
 ```
 
-The project intentionally ships as a single Python file plus two launchers.
+The project intentionally ships as a single Python program (`inkbridge.py`) plus
+launchers.
 Prefer standard library and keep optional dependencies optional at runtime.
 
 ## Pull requests

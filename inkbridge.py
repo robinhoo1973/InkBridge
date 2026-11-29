@@ -55,7 +55,7 @@ try:
 except Exception:
     TRUSTSTORE_ACTIVE = False
 
-APP = "kindle-weread-sync"
+APP = "inkbridge"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 HOME = Path.home()
@@ -65,7 +65,7 @@ elif IS_MACOS:
     _default_state = HOME / "Library/Application Support/kindle-weread-sync"
 else:
     _default_state = HOME / ".local/share/kindle-weread-sync"
-STATE_DIR = Path(os.environ.get("KWS_STATE_DIR", _default_state))
+STATE_DIR = Path(os.environ.get("INKBRIDGE_STATE_DIR", _default_state))
 STAGE_DIR = STATE_DIR / "azw3"
 NOTES_DIR = STATE_DIR / "notes"
 STATE_FILE = STATE_DIR / "state.json"
@@ -136,6 +136,15 @@ def sudo(cmd: list[str]) -> subprocess.CompletedProcess:
     if r.returncode != 0 and sys.stdin.isatty():
         r = subprocess.run(["sudo", *cmd], text=True, capture_output=True)
     return r
+
+
+class OperationCancelled(Exception):
+    """用户取消了正在进行的下载或转换。"""
+
+
+def check_cancel(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise OperationCancelled("已取消")
 
 
 def load_json(path: Path, default: Any) -> Any:
@@ -837,7 +846,7 @@ def _ssl_contexts() -> list[Any]:
         contexts.append(ssl.create_default_context(cafile=certifi.where()))
     except Exception:
         pass
-    if os.environ.get("KWS_INSECURE_SSL") == "1":
+    if os.environ.get("INKBRIDGE_INSECURE_SSL") == "1":
         contexts.append(ssl._create_unverified_context())
     return contexts
 
@@ -861,7 +870,7 @@ class WeReadSession:
         self.tokens = omni_eink_tokens()
         self._web_inited = False
         if not self.cookies.get("wr_skey") and not self.tokens:
-            raise RuntimeError("未登录微信读书：请先在 kws 中扫码登录 weread-omni")
+            raise RuntimeError("未登录微信读书：请先在 inkbridge 中扫码登录 weread-omni")
 
     def ensure_auth(self) -> None:
         if self.tokens and not self._web_inited:
@@ -945,7 +954,7 @@ class WeReadSession:
                         continue
                 raise RuntimeError(
                     "SSL 证书校验失败。请执行: python -m pip install --user truststore certifi，"
-                    "重开程序后再试；若在公司代理/抓包环境，可临时设 KWS_INSECURE_SSL=1（不安全）。"
+                    "重开程序后再试；若在公司代理/抓包环境，可临时设 INKBRIDGE_INSECURE_SSL=1（不安全）。"
                 ) from exc
             raise
 
@@ -1265,7 +1274,9 @@ def build_epub_from_weread(
     author: str,
     out_path: Path,
     progress: Any = None,
+    cancel: threading.Event | None = None,
 ) -> Path:
+    check_cancel(cancel)
     chapters = session.chapters(book_id)
     if not chapters:
         raise RuntimeError(f"没有可下载章节: {title}")
@@ -1279,6 +1290,7 @@ def build_epub_from_weread(
 
     psvts = session.reader_state(book_id, chapters[0]["chapterUid"])
     for idx, ch in enumerate(chapters, 1):
+        check_cancel(cancel)
         uid = ch["chapterUid"]
         ch_title = str(ch.get("title") or f"第 {idx} 章")
         xhtml = None
@@ -1333,6 +1345,7 @@ def build_epub_from_weread(
         time.sleep(0.08)
     if not rendered:
         raise RuntimeError(f"全部章节下载失败: {title}")
+    check_cancel(cancel)
 
     # 清理样式链接：统一指向 Styles/styles.css
     for i, (t, x) in enumerate(rendered, 1):
@@ -1426,9 +1439,16 @@ def koreader_installed(root: Path) -> bool:
 
 
 def download_remote_book(
-    session: WeReadSession, b: Book, root: Path | None, *, dest: str = "auto", progress: Any = None
+    session: WeReadSession,
+    b: Book,
+    root: Path | None,
+    *,
+    dest: str = "auto",
+    progress: Any = None,
+    cancel: threading.Event | None = None,
 ) -> Book:
     """dest: koreader=cache 目录；pi=Pi 本地；auto=有 KoReader 则 cache，否则 Pi。"""
+    check_cancel(cancel)
     if b.fmt and b.fmt.lower() not in ("epub", "txt"):
         raise RuntimeError(f"暂不支持 {b.fmt} 格式（仅 EPUB/TXT）: {b.title}")
     has_koreader = koreader_installed(root) if root is not None else False
@@ -1439,7 +1459,16 @@ def download_remote_book(
     target_dir.mkdir(parents=True, exist_ok=True)
     out = target_dir / (fat_name(b.title) + " - full.epub")
     print(f"下载微信读书 EPUB: {b.title} ...", flush=True)
-    build_epub_from_weread(session, b.book_id, b.title, b.author, out, progress=progress)
+    try:
+        build_epub_from_weread(session, b.book_id, b.title, b.author, out, progress=progress, cancel=cancel)
+        check_cancel(cancel)
+    except OperationCancelled:
+        for path in (out, out.with_suffix(".tmp.epub")):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
     if to_cache:
         meta = {
             "book_id": b.book_id,
@@ -1488,20 +1517,62 @@ def find_ebook_convert() -> str | None:
     return None
 
 
-def convert_book(b: Book) -> None:
+def convert_book(b: Book, *, cancel: threading.Event | None = None) -> None:
     STAGE_DIR.mkdir(parents=True, exist_ok=True)
+    check_cancel(cancel)
     tmp = b.staged.with_suffix(".tmp.azw3")
+    log_path = tmp.with_suffix(".log")
     print(f"转换: {b.title} ...", flush=True)
     converter = find_ebook_convert()
     if not converter:
         raise RuntimeError("未找到 ebook-convert（请安装 Calibre 并加入 PATH）")
-    r = run(
-        [converter, str(b.epub), str(tmp), "--output-profile", "kindle_pw3"],
-        check=False,
-        timeout=1800,
-    )
-    if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
-        out = ((r.stdout or "") + (r.stderr or "")).strip()[-2000:]
+    args = [converter, str(b.epub), str(tmp), "--output-profile", "kindle_pw3"]
+    cancelled = False
+    if cancel is None:
+        r = run(args, check=False, timeout=1800)
+        rc = r.returncode
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+    else:
+        started = time.monotonic()
+        with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+            proc = subprocess.Popen(
+                args,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            while proc.poll() is None:
+                if cancel.is_set():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    cancelled = True
+                    break
+                if time.monotonic() - started > 1800:
+                    proc.kill()
+                    proc.wait()
+                    break
+                time.sleep(0.2)
+        rc = proc.returncode
+        try:
+            out = log_path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            out = ""
+        try:
+            log_path.unlink()
+        except OSError:
+            pass
+        if cancelled:
+            if tmp.exists():
+                tmp.unlink()
+            raise OperationCancelled(f"已取消转换: {b.title}")
+    if rc != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        out = out[-2000:]
         if tmp.exists():
             tmp.unlink()
         raise RuntimeError(f"转换失败: {b.title}\n{out}")
@@ -1532,12 +1603,16 @@ def record_state(b: Book, state: dict[str, Any]) -> None:
     save_json(STATE_FILE, state)
 
 
-def convert_and_copy(b: Book, root: Path, state: dict[str, Any]) -> None:
+def convert_and_copy(
+    b: Book, root: Path, state: dict[str, Any], *, cancel: threading.Event | None = None
+) -> None:
+    check_cancel(cancel)
     if b.status == "已入书架":
         print(f"跳过（已在书架）: {b.title}")
         return
     if not b.staged.exists() or b.stale:
-        convert_book(b)
+        convert_book(b, cancel=cancel)
+    check_cancel(cancel)
     copy_book_to_shelf(b, root)
     record_state(b, state)
     print(f"已入书架: {b.title} -> documents/{b.shelf.name}")
@@ -1815,6 +1890,45 @@ def clear_terminal() -> None:
         sys.stdout.flush()
 
 
+WEREAD_API_HELP = """微信读书 API 未开启。请先在手机端开通，再回来重新扫码：
+
+1. 打开微信读书 App。
+2. 进入「我 → 设置 → 微信读书 Skill」。
+3. 点击「获取 API Key」，确认已生成（以 wrk 开头）。
+4. 也可在浏览器打开 https://weread.qq.com/r/weread-skills 查看说明。
+5. 若仍失败，先退出电脑版微信，再重新扫码。
+
+提示：API Key 属于个人凭证，不要发给他人。"""
+
+
+def weread_api_disabled(text: str) -> bool:
+    """识别登录失败信息中「微信读书 API 未开启」一类错误。"""
+    t = (text or "").lower()
+    if any(
+        k in t
+        for k in (
+            "api未开启", "api 未开启", "api未开通", "api 未开通",
+            "api没有打开", "api 没有打开", "api未启用", "api 未启用",
+            "接口未开启", "接口未开通", "未返回官方 api key",
+        )
+    ):
+        return True
+    if "api key" in t and any(
+        k in t for k in ("no api key", "missing", "not set", "not found", "not configured", "未")
+    ):
+        return True
+    return ("api" in t or "skill" in t) and any(
+        k in t for k in ("未开启", "未开通", "未启用", "未激活", "not enabled", "disabled")
+    )
+
+
+def login_failure_help(detail: str) -> str:
+    text = (detail or "").strip()
+    if weread_api_disabled(text):
+        return (text + "\n\n" if text else "") + WEREAD_API_HELP
+    return text
+
+
 def omni_logged_in(omni: str) -> bool:
     r = run(omni_argv(omni) + ["doctor", "--json"], check=False, timeout=90, encoding="utf-8", env=omni_env())
     return r.returncode == 0
@@ -1838,9 +1952,12 @@ def qrcode_login(*, clear_after: bool = True) -> bool:
         env=omni_env(),
     )
     assert p.stderr is not None
+    err_lines: list[str] = []
     for line in p.stderr:
         sys.stdout.write(line)
         sys.stdout.flush()
+        err_lines.append(line)
+        err_lines = err_lines[-20:]
     rc = p.wait()
     out = (p.stdout.read() if p.stdout else "").strip()
     if rc == 0:
@@ -1848,6 +1965,9 @@ def qrcode_login(*, clear_after: bool = True) -> bool:
             clear_terminal()
         print(f"微信读书登录成功。{out}")
         return True
+    detail = "".join(err_lines).strip()
+    if weread_api_disabled(detail):
+        eprint(WEREAD_API_HELP)
     eprint("登录未完成（超时或已取消）。可重试。")
     return False
 
@@ -2508,6 +2628,65 @@ def dependency_status() -> list[dict[str, Any]]:
     ]
 
 
+LINUX_PACKAGE_NAMES: dict[str, dict[str, str]] = {
+    "python": {
+        "apt-get": "python3", "dnf": "python3", "yum": "python3",
+        "pacman": "python", "zypper": "python3", "apk": "python3",
+    },
+    "pip": {
+        "apt-get": "python3-pip", "dnf": "python3-pip", "yum": "python3-pip",
+        "pacman": "python-pip", "zypper": "python3-pip", "apk": "py3-pip",
+    },
+    "calibre": {
+        "apt-get": "calibre", "dnf": "calibre", "yum": "calibre",
+        "pacman": "calibre", "zypper": "calibre", "apk": "calibre",
+    },
+    "tkinter": {
+        "apt-get": "python3-tk", "dnf": "python3-tkinter", "yum": "python3-tkinter",
+        "pacman": "tk", "zypper": "python3-tk", "apk": "py3-tkinter",
+    },
+    "pillow": {
+        "apt-get": "python3-pil", "dnf": "python3-pillow", "yum": "python3-pillow",
+        "pacman": "python-pillow", "zypper": "python3-Pillow", "apk": "py3-pillow",
+    },
+}
+
+
+def linux_package_manager() -> str | None:
+    for name in ("apt-get", "dnf", "yum", "pacman", "zypper", "apk"):
+        if shutil.which(name):
+            return name
+    return None
+
+
+def linux_install_packages(names: list[str]) -> None:
+    """按发行版自动选择包管理器安装系统组件。"""
+    mgr = linux_package_manager()
+    if not mgr:
+        raise RuntimeError("未识别 Linux 包管理器（支持 apt/dnf/yum/pacman/zypper/apk）；请手动安装")
+    pkgs: list[str] = []
+    for name in names:
+        pkg = LINUX_PACKAGE_NAMES.get(name, {}).get(mgr)
+        if pkg and pkg not in pkgs:
+            pkgs.append(pkg)
+    if not pkgs:
+        return
+    if mgr == "apt-get":
+        sudo(["apt-get", "update"])
+        r = sudo(["apt-get", "install", "-y", *pkgs])
+    elif mgr in ("dnf", "yum"):
+        r = sudo([mgr, "install", "-y", *pkgs])
+    elif mgr == "pacman":
+        r = sudo(["pacman", "-S", "--needed", "--noconfirm", *pkgs])
+    elif mgr == "zypper":
+        r = sudo(["zypper", "--non-interactive", "install", *pkgs])
+    else:
+        r = sudo(["apk", "add", *pkgs])
+    if r.returncode != 0:
+        out = ((r.stdout or "") + (r.stderr or "")).strip()[-600:]
+        raise RuntimeError(f"{mgr} 安装 {', '.join(pkgs)} 失败\n{out}")
+
+
 def install_calibre() -> None:
     if IS_WINDOWS:
         r = run(["winget", "install", "-e", "--id", "calibre.calibre", "--accept-package-agreements", "--accept-source-agreements"],
@@ -2523,13 +2702,7 @@ def install_calibre() -> None:
         if r.returncode != 0:
             raise RuntimeError("brew 安装 Calibre 失败")
         return
-    apt = shutil.which("apt-get")
-    if not apt:
-        raise RuntimeError("非 Debian/Ubuntu；请用发行版包管理器安装 calibre")
-    r1 = sudo(["apt-get", "update"])
-    r2 = sudo(["apt-get", "install", "-y", "calibre"])
-    if r1.returncode != 0 or r2.returncode != 0:
-        raise RuntimeError("apt-get 安装 Calibre 失败")
+    linux_install_packages(["calibre"])
 
 
 def download_node_userland() -> Path:
@@ -2651,18 +2824,21 @@ def cmd_install(args: argparse.Namespace) -> int:
             if IS_WINDOWS:
                 try:
                     install_curses_if_needed()
-                    eprint("windows-curses 已安装，请重新启动 kws 使 TUI 生效。")
+                    eprint("windows-curses 已安装，请重新启动 inkbridge 使 TUI 生效。")
                 except Exception as exc:
                     eprint(f"安装 curses 失败: {exc}")
                     failed = True
             continue
         if d["key"] == "pillow":
             ok_install = False
-            if not IS_WINDOWS and not IS_MACOS and shutil.which("apt-get"):
-                r = sudo(["apt-get", "install", "-y", "python3-pil"])
-                ok_install = r.returncode == 0
-                if not ok_install:
-                    eprint("apt 安装 python3-pil 失败，尝试 pip")
+            if not IS_WINDOWS and not IS_MACOS and linux_package_manager():
+                try:
+                    linux_install_packages(["pillow"])
+                    ok_install = _module_installed("PIL")
+                    if not ok_install:
+                        eprint("系统包安装后仍未找到 Pillow，改用 pip")
+                except Exception as exc:
+                    eprint(f"系统包管理器安装 Pillow 失败: {exc}，改用 pip")
             if not ok_install:
                 r = run([sys.executable, "-m", "pip", "install", "--user", "pillow"],
                         check=False, timeout=600, encoding="utf-8")
@@ -2687,11 +2863,18 @@ def cmd_install(args: argparse.Namespace) -> int:
                 eprint("truststore 已安装，请重新启动程序使 SSL 修复生效。")
             continue
         if d["key"] == "tkinter":
-            if not IS_WINDOWS and not IS_MACOS and shutil.which("apt-get"):
-                r = sudo(["apt-get", "install", "-y", "python3-tk"])
-                if r.returncode != 0:
-                    eprint("安装 python3-tk 失败")
+            if not IS_WINDOWS and not IS_MACOS and linux_package_manager():
+                try:
+                    linux_install_packages(["tkinter"])
+                    if not tkinter_installed():
+                        eprint("安装后仍无法导入 tkinter；请确认它对应当前 Python 版本")
+                        failed = True
+                except Exception as exc:
+                    eprint(f"安装 tkinter 失败: {exc}")
                     failed = True
+            elif IS_MACOS:
+                eprint("tkinter 缺失；请执行: brew install python-tk")
+                failed = True
             else:
                 eprint("tkinter 通常随官方 Python 安装；请重装 Python 并勾选 Tcl/Tk。")
             continue
@@ -2815,7 +2998,7 @@ def download_cover(_session: WeReadSession, b: Book) -> Path | None:
 
 
 def detect_system_theme() -> str:
-    env = os.environ.get("KWS_THEME", "").strip().lower()
+    env = os.environ.get("INKBRIDGE_THEME", "").strip().lower()
     if env in ("dark", "light"):
         return env
     try:
@@ -2969,7 +3152,7 @@ def ssh_session() -> bool:
 
 
 def gui_available() -> bool:
-    if os.environ.get("KWS_NO_GUI") == "1":
+    if os.environ.get("INKBRIDGE_NO_GUI") == "1":
         return False
     if ssh_session():
         # SSH 下只有 X11 转发可用时才尝试 GUI
@@ -3059,7 +3242,7 @@ def run_gui(args: argparse.Namespace) -> int:
                     root.iconphoto(True, root._app_icon_img)
                 except Exception:
                     pass
-        root.title("Kindle × 微信读书 同步工具  v1.1.0")
+        root.title("Kindle × 微信读书 同步工具  v1.2.0")
         root.geometry("1100x620")
         root.minsize(760, 420)
 
@@ -3153,12 +3336,13 @@ class _GuiApp:
         self.login = None
         self.qr_drawn = -1
         self.busy = False
-        self.pending_jobs: list[tuple[Any, str]] = []
+        self.pending_jobs: list[dict[str, Any]] = []
+        self.active_job: dict[str, Any] | None = None
         self.completed_jobs = 0
         self.filter_var = tk.StringVar()
         self.filter_var.trace_add("write", lambda *_: self.refill_grid())
 
-        root.title("Kindle × 微信读书 同步工具  v1.1.0")
+        root.title("Kindle × 微信读书 同步工具  v1.2.0")
         root.geometry("1180x760")
         root.minsize(820, 560)
         root.configure(bg=self.pal["bg"])
@@ -3380,10 +3564,32 @@ class _GuiApp:
         try:
             self.login = OmniLogin()
         except Exception as exc:
-            self.login_status.set(str(exc))
+            self.show_login_error(str(exc))
             return
         self.qr_drawn = -1
         self.root.after(150, self.poll_login)
+
+    def show_api_help(self, detail: str) -> None:
+        self.status_var.set(f"微信读书 API 未开启: {detail}")
+        self.messagebox.showwarning("微信读书 API 未开启", WEREAD_API_HELP, parent=self.root)
+
+    def show_login_error(self, detail: str) -> None:
+        api_disabled = weread_api_disabled(detail)
+        help_text = login_failure_help(detail) or "weread-omni 返回非零退出码"
+        self.login_status.set(
+            "微信读书 API 未开启；请按提示开通后重试" if api_disabled else "登录失败；可重试"
+        )
+        if self.qr_canvas is None:
+            return
+        self.qr_canvas.delete("all")
+        self.qr_canvas.create_text(
+            14, 14, anchor="nw",
+            fill="#b45309" if api_disabled else "#b91c1c",
+            width=max(200, self.root.winfo_width() - 160),
+            text="登录失败\n\n" + help_text + "\n\n点击此处重新扫码",
+            font=("", 10),
+        )
+        self.qr_canvas.bind("<Button-1>", lambda _e: self.start_login())
 
     def poll_login(self) -> None:
         if self.login is None:
@@ -3395,15 +3601,7 @@ class _GuiApp:
                 self.after_login()
             else:
                 detail = self.login.error_text() if self.login else ""
-                self.login_status.set("登录失败；可重试")
-                if self.qr_canvas is not None:
-                    self.qr_canvas.delete("all")
-                    self.qr_canvas.create_text(
-                        14, 14, anchor="nw", fill="#b91c1c", width=max(200, self.root.winfo_width() - 160),
-                        text="登录失败\n\n" + (detail or "weread-omni 返回非零退出码"),
-                        font=("", 10),
-                    )
-                    self.qr_canvas.bind("<Button-1>", lambda _e: self.start_login())
+                self.show_login_error(detail)
                 self.login = None
             return
         qr = self.login.qr()
@@ -3447,6 +3645,8 @@ class _GuiApp:
             self.session.ensure_auth()
         except Exception as exc:
             self.status_var.set(f"微信读书会话失败: {exc}")
+            if weread_api_disabled(str(exc)):
+                self.show_api_help(str(exc))
             return
         self.status_var.set("正在读取微信读书书架…")
         self.load_catalog(None)
@@ -3529,9 +3729,13 @@ class _GuiApp:
                 attach_notes(cat, clippings, self.ledger)
                 self.root.after(0, lambda c=cat: self.fill_all(c))
             except Exception as exc:
-                self.root.after(0, lambda e=exc: self.status_var.set(f"读取失败: {e}"))
+                if weread_api_disabled(str(exc)):
+                    self.root.after(0, lambda e=exc: self.show_api_help(str(e)))
+                else:
+                    self.root.after(0, lambda e=exc: self.status_var.set(f"读取失败: {e}"))
             finally:
-                self.root.after(0, lambda: self.set_busy(False))
+                # 目录刷新期间可能已启动队列任务，不能把 busy 提前清掉。
+                self.root.after(0, lambda: self.set_busy(False) if self.active_job is None else None)
         threading.Thread(target=worker, daemon=True).start()
 
     def fill_all(self, catalog: list[Book]) -> None:
@@ -3772,21 +3976,57 @@ class _GuiApp:
         if self.selected_book:
             self.toggle_kindle_for(self.selected_book)
 
+    def _toggle_download_job(self, b: Book, target: str, action: str) -> bool:
+        """再次点击灰色下载图标：移出队列或取消进行中的任务。
+
+        返回 True 表示本次点击已被消费，无需再新增任务。
+        """
+        remaining = [
+            job for job in self.pending_jobs
+            if not (job["book_id"] == b.book_id and job["target"] == target)
+        ]
+        if len(remaining) != len(self.pending_jobs):
+            self.pending_jobs = remaining
+            self.status_var.set(f"已从下载列表移除：{b.title}（队列剩 {len(remaining)} 项）")
+            return True
+        active = self.active_job
+        if active and active["book_id"] == b.book_id and active["target"] == target:
+            if not self.messagebox.askyesno(
+                "取消任务",
+                f"《{b.title}》正在{action}，确定取消？",
+                parent=self.root,
+            ):
+                return True
+            active["cancel"].set()
+            self.status_var.set(f"正在取消：{b.title}…")
+            return True
+        return False
+
     def toggle_koreader_for(self, b: Book) -> None:
         self.select_book(b)
+        if not b.on_koreader and self._toggle_download_job(b, "koreader", "下载到 KoReader"):
+            return
         if self.root_path is None:
             if b.epub is not None:
                 self.status_var.set("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送")
                 return
+            cancel = threading.Event()
             def job():
                 try:
-                    download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                    download_remote_book(
+                        self.session, b, None, dest="pi", progress=self.progress_update, cancel=cancel
+                    )
                     self.root.after(0, lambda: self.status_var.set("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送"))
+                except OperationCancelled:
+                    self.root.after(0, lambda: self.status_var.set(f"已取消下载: {b.title}"))
                 except Exception as exc:
                     self.root.after(0, lambda e=exc: self.show_error("下载失败", e))
                 finally:
                     self.root.after(0, self.reload_catalog_after)
-            self._run_job(job, "Kindle 未连接，先下载 EPUB 到本地…")
+            self._run_job(
+                job, "Kindle 未连接，先下载 EPUB 到本地…",
+                book_id=b.book_id, target="koreader", cancel=cancel,
+            )
             return
         if b.on_koreader:
             if not self.messagebox.askyesno("删除 KoReader 缓存", f"删除《{b.title}》的 KoReader EPUB？", parent=self.root):
@@ -3805,45 +4045,78 @@ class _GuiApp:
             if b.epub is not None:
                 self.status_var.set("EPUB 已在本地；Kindle 未安装 KoReader，可按 Kindle 推送")
                 return
+            cancel = threading.Event()
             def job_pi():
                 try:
-                    download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                    download_remote_book(
+                        self.session, b, None, dest="pi", progress=self.progress_update, cancel=cancel
+                    )
                     self.root.after(0, lambda: self.status_var.set("KoReader 未安装：EPUB 已下载到本地；可用 Kindle 推送"))
+                except OperationCancelled:
+                    self.root.after(0, lambda: self.status_var.set(f"已取消下载: {b.title}"))
                 except Exception as exc:
                     self.root.after(0, lambda e=exc: self.show_error("下载失败", e))
                 finally:
                     self.root.after(0, self.reload_catalog_after)
-            self._run_job(job_pi, "KoReader 未安装，先下载 EPUB 到本地…")
+            self._run_job(
+                job_pi, "KoReader 未安装，先下载 EPUB 到本地…",
+                book_id=b.book_id, target="koreader", cancel=cancel,
+            )
             return
+        cancel = threading.Event()
         def job():
             try:
+                check_cancel(cancel)
                 if b.epub is not None:
                     install_epub_to_koreader(self.root_path, b)
                 else:
-                    download_remote_book(self.session, b, self.root_path, dest="koreader", progress=self.progress_update)
+                    download_remote_book(
+                        self.session, b, self.root_path, dest="koreader",
+                        progress=self.progress_update, cancel=cancel,
+                    )
                 self.root.after(0, lambda: self.status_var.set(f"已下载到 KoReader: {b.title}"))
+            except OperationCancelled:
+                self.root.after(0, lambda: self.status_var.set(f"已取消下载: {b.title}"))
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self.show_error("下载到 KoReader 失败", e))
             finally:
                 self.root.after(0, self.reload_catalog_after)
-        self._run_job(job, "正在下载到 KoReader…")
+        self._run_job(
+            job, "正在下载到 KoReader…",
+            book_id=b.book_id, target="koreader", cancel=cancel,
+        )
 
     def toggle_kindle_for(self, b: Book) -> None:
         self.select_book(b)
+        if not (b.shelf and b.shelf.exists()) and self._toggle_download_job(
+            b, "kindle", "下载/转换并推送到 Kindle"
+        ):
+            return
         if self.root_path is None:
+            cancel = threading.Event()
             def job():
                 try:
                     if b.epub is None:
-                        download_remote_book(self.session, b, None, dest="pi", progress=self.progress_update)
+                        download_remote_book(
+                            self.session, b, None, dest="pi",
+                            progress=self.progress_update, cancel=cancel,
+                        )
                     if not b.staged.exists():
+                        check_cancel(cancel)
                         self.root.after(0, self._conversion_progress)
-                        convert_book(b)
+                        convert_book(b, cancel=cancel)
+                    check_cancel(cancel)
                     self.root.after(0, lambda: self.status_var.set("AZW3 已生成并暂存；连接 Kindle 后点击 Kindle 图标推送"))
+                except OperationCancelled:
+                    self.root.after(0, lambda: self.status_var.set(f"已取消: {b.title}"))
                 except Exception as exc:
                     self.root.after(0, lambda e=exc: self.show_error("下载/转换失败", e))
                 finally:
                     self.root.after(0, self.reload_catalog_after)
-            self._run_job(job, "Kindle 未连接，先下载并转换为 AZW3…")
+            self._run_job(
+                job, "Kindle 未连接，先下载并转换为 AZW3…",
+                book_id=b.book_id, target="kindle", cancel=cancel,
+            )
             return
         if b.shelf and b.shelf.exists():
             if not self.messagebox.askyesno(
@@ -3862,18 +4135,28 @@ class _GuiApp:
                     self.root.after(0, self.reload_catalog_after)
             self._run_job(job, "正在删除 Kindle 文件…")
             return
+        cancel = threading.Event()
         def job():
             try:
                 if b.epub is None:
-                    download_remote_book(self.session, b, self.root_path, dest="auto", progress=self.progress_update)
+                    download_remote_book(
+                        self.session, b, self.root_path, dest="auto",
+                        progress=self.progress_update, cancel=cancel,
+                    )
+                check_cancel(cancel)
                 self.root.after(0, self._conversion_progress)
-                convert_and_copy(b, self.root_path, self.state)
+                convert_and_copy(b, self.root_path, self.state, cancel=cancel)
                 self.root.after(0, lambda: self.status_var.set(f"已推送到 Kindle: {b.title}"))
+            except OperationCancelled:
+                self.root.after(0, lambda: self.status_var.set(f"已取消: {b.title}"))
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self.status_var.set(f"失败: {e}"))
             finally:
                 self.root.after(0, self.reload_catalog_after)
-        self._run_job(job, "正在转换并推送到 Kindle…")
+        self._run_job(
+            job, "正在转换并推送到 Kindle…",
+            book_id=b.book_id, target="kindle", cancel=cancel,
+        )
 
     def action_sync_all(self) -> None:
         if self.root_path is None:
@@ -3982,27 +4265,46 @@ class _GuiApp:
         except Exception:
             pass
 
-    def _run_job(self, fn, text: str) -> None:
+    def _run_job(
+        self,
+        fn,
+        text: str,
+        *,
+        book_id: str = "",
+        target: str = "",
+        cancel: threading.Event | None = None,
+    ) -> None:
+        job = {
+            "fn": fn,
+            "text": text,
+            "book_id": book_id,
+            "target": target,
+            "cancel": cancel or threading.Event(),
+        }
         if self.busy:
-            self.pending_jobs.append((fn, text))
+            self.pending_jobs.append(job)
             self.status_var.set(f"已加入队列（{len(self.pending_jobs)} 项）：{text}")
             return
-        self._start_job(fn, text)
+        self._start_job(job)
 
-    def _start_job(self, fn, text: str) -> None:
+    def _start_job(self, job: dict[str, Any]) -> None:
         self.set_busy(True)
-        self.status_var.set(text)
+        self.status_var.set(job["text"])
         self.progress_begin()
-        threading.Thread(target=fn, daemon=True).start()
+        self.active_job = job
+        threading.Thread(target=job["fn"], daemon=True).start()
 
     def reload_catalog_after(self) -> None:
         self.progress_end()
+        self.active_job = None
         self.set_busy(False)
         self.completed_jobs += 1
         self.load_catalog(self.root_path)
         if self.pending_jobs:
-            fn, text = self.pending_jobs.pop(0)
-            self.root.after(400, lambda: self._start_job(fn, text))
+            job = self.pending_jobs.pop(0)
+            # 在 400ms 启动窗口内也按“进行中”处理，避免重复入队或无法取消。
+            self.active_job = job
+            self.root.after(400, lambda j=job: self._start_job(j))
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
@@ -4015,7 +4317,7 @@ class _GuiApp:
         text = f"{prefix}: {exc}"
         self.status_var.set(text)
         try:
-            with open(STATE_DIR / "kws.log", "a", encoding="utf-8") as fh:
+            with open(STATE_DIR / "inkbridge.log", "a", encoding="utf-8") as fh:
                 fh.write("\n" + time.strftime("%Y-%m-%d %H:%M:%S") + " " + prefix + "\n")
                 fh.write(traceback.format_exc())
                 fh.write("\n")
@@ -4052,7 +4354,7 @@ def install_epub_to_koreader(root: Path, b: Book) -> Path:
         cache / "metadata.json",
         {"book_id": b.book_id, "title": b.title, "author": b.author, "format": "epub",
          "cached_full_book": str(target), "cached_file": str(target), "cached_chapters": {},
-         "source": "kws", "downloaded_at": int(time.time())},
+         "source": "inkbridge", "downloaded_at": int(time.time())},
     )
     b.epub = target
     b.cache_dir = cache
@@ -4111,7 +4413,7 @@ class OmniLogin:
     def error_text(self) -> str:
         with self.lock:
             lines = [l for l in self.log_lines if l.strip() and not any(ch in l for ch in "▀▄█")]
-        return "\n".join(lines[-6:])
+        return "\n".join(lines[-12:])
 
     def stop(self) -> None:
         if self.proc.poll() is None:
@@ -4127,7 +4429,7 @@ def curses_setup(stdscr) -> None:
 
 
 def curses_chrome(stdscr, h: int, w: int, footer_left: str, footer_right: str) -> None:
-    title = "Kindle × 微信读书 同步工具   v1.1.0"
+    title = "Kindle × 微信读书 同步工具   v1.2.0"
     inner_w = w - 2
     try:
         stdscr.addnstr(1, max(1, (w - disp_width(title)) // 2), disp_truncate(title, w - 2), w - 2, curses.A_BOLD)
@@ -4216,14 +4518,17 @@ def curses_qr_login() -> bool:
                 try:
                     login = OmniLogin()
                 except Exception as exc:
-                    error = str(exc)
+                    error = login_failure_help(str(exc)) or str(exc)
             stdscr.erase()
             h, w = stdscr.getmaxyx()
             qr = login.qr() if login else []
             if login and login.finished:
                 if login.rc == 0:
                     return True
-                error = "登录失败或已取消；按 R 重试，Q 退出"
+                detail = login_failure_help(login.error_text())
+                error = "登录失败或已取消，按 R 重试，Q 退出"
+                if detail:
+                    error += "\n\n" + detail
                 login = None
             if qr:
                 content_top, content_bottom = 3, h - 5
@@ -4237,15 +4542,18 @@ def curses_qr_login() -> bool:
                             pass
             else:
                 msg = error or "正在获取微信读书登录二维码…"
-                try:
-                    stdscr.addnstr(max(3, h // 2), max(1, (w - disp_width(msg)) // 2), msg, max(1, w - 2))
-                except curses.error:
-                    pass
-            if error:
-                try:
-                    stdscr.addnstr(h - 5, max(1, (w - disp_width(error)) // 2), disp_truncate(error, w - 2), w - 2, curses.A_BOLD)
-                except curses.error:
-                    pass
+                lines: list[str] = []
+                for part in msg.splitlines():
+                    lines.extend(wrap_disp(part, max(20, w - 4)) or [""])
+                start_y = max(3, h // 2 - len(lines) // 2)
+                for i, line in enumerate(lines):
+                    if start_y + i >= h - 5:
+                        break
+                    x = max(1, (w - disp_width(line)) // 2)
+                    try:
+                        stdscr.addnstr(start_y + i, x, line, max(1, w - x - 1), curses.A_BOLD if i == 0 else 0)
+                    except curses.error:
+                        pass
             foot = "微信扫码登录，成功后自动继续   Q 退出"
             curses_chrome(stdscr, h, w, foot, "微信读书未登录")
             stdscr.refresh()
@@ -4315,7 +4623,7 @@ def curses_app(stdscr, root: Path, state: dict[str, Any], ledger: dict[str, Any]
             stdscr.refresh()
             return
         inner_w = w - 2
-        title = "Kindle × 微信读书 同步工具   v1.1.0"
+        title = "Kindle × 微信读书 同步工具   v1.2.0"
         try:
             stdscr.addnstr(1, max(1, (w - disp_width(title)) // 2), disp_truncate(title, w - 2), w - 2, curses.A_BOLD)
         except curses.error:
@@ -4539,7 +4847,7 @@ def run_tui(args: argparse.Namespace) -> int:
             eprint(f"自动安装失败: {exc}")
         missing = [d for d in dependency_status() if d["required"] and not d["ok"]]
         if missing or not CURSES_OK:
-            print("组件仍不完整。" + ("curses 刚安装，请重新启动 kws。" if not CURSES_OK else ""))
+            print("组件仍不完整。" + ("curses 刚安装，请重新启动 inkbridge。" if not CURSES_OK else ""))
             return 2
     # 每次进入都强制重新扫码：先清除本地登录凭证
     clear_login_cache()
@@ -4567,7 +4875,7 @@ def run_tui(args: argparse.Namespace) -> int:
 
 def interactive(root: Path, state: dict[str, Any], ledger: dict[str, Any], args: argparse.Namespace) -> None:
     if not sys.stdin.isatty() and not UI_PLAIN:
-        eprint("交互界面需要终端（tty）。请在终端运行 kws；脚本调用请用 --list/--download/--convert 等参数。")
+        eprint("交互界面需要终端（tty）。请在终端运行 inkbridge；脚本调用请用 --list/--download/--convert 等参数。")
         return
     session = open_session(root)
     while True:
@@ -4585,13 +4893,13 @@ def interactive(root: Path, state: dict[str, Any], ledger: dict[str, Any], args:
         )
         if tui_ok():
             clear_terminal()
-            print(f"{APP}  v1.1.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"{APP}  v1.2.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
             chosen = dialog_catalog(catalog, ledger)
             if chosen is not None:
                 dialog_msgbox(f"图书详情 · {chosen.title}", book_detail(chosen, ledger))
                 continue
         else:
-            print(f"{APP}  v1.1.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"{APP}  v1.2.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
             print_catalog(catalog, ledger)
         tag = dialog_menu(
             "Kindle × 微信读书",
@@ -4687,8 +4995,8 @@ def doctor(root: Path | None) -> int:
 
 
 def detach_gui(args: argparse.Namespace) -> bool:
-    """GUI 模式自动脱离当前终端；子进程用 KWS_DETACHED=1 防止递归。"""
-    if os.environ.get("KWS_DETACHED") == "1" or args.foreground or args.tui or UI_PLAIN:
+    """GUI 模式自动脱离当前终端；子进程用 INKBRIDGE_DETACHED=1 防止递归。"""
+    if os.environ.get("INKBRIDGE_DETACHED") == "1" or args.foreground or args.tui or UI_PLAIN:
         return False
     if not (sys.stdin.isatty() or sys.stdout.isatty()):
         return False
@@ -4703,13 +5011,13 @@ def detach_gui(args: argparse.Namespace) -> bool:
         except Exception as exc:
             eprint(f"组件安装失败: {exc}")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    log_path = STATE_DIR / "kws-gui.log"
+    log_path = STATE_DIR / "inkbridge-gui.log"
     try:
         log = open(log_path, "ab", buffering=0)
     except Exception:
         return False
     env = dict(os.environ)
-    env["KWS_DETACHED"] = "1"
+    env["INKBRIDGE_DETACHED"] = "1"
     cmd = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
     if IS_WINDOWS:
         pyw = Path(sys.executable).with_name("pythonw.exe")
@@ -4736,8 +5044,8 @@ def main() -> int:
         prog=APP,
         description="KOReader 微信读书 EPUB -> Kindle 原生书架 AZW3，并同步 Kindle 笔记回微信读书。",
         epilog=(
-            "示例: kws（交互菜单）| kws --list | kws --download all | kws --convert all | "
-            "kws --notes all --upload | kws --doctor"
+            "示例: inkbridge（交互菜单）| inkbridge --list | inkbridge --download all | "
+            "inkbridge --convert all | inkbridge --notes all --upload | inkbridge --doctor"
         ),
     )
     p.add_argument("--list", action="store_true", help="列出书与状态")
@@ -4756,7 +5064,7 @@ def main() -> int:
     p.add_argument("--tui", action="store_true", help="强制使用终端界面（curses）")
     p.add_argument("--foreground", action="store_true", help="GUI 不转入后台，占用当前终端")
     p.add_argument("--yes", action="store_true", help="非交互确认")
-    p.add_argument("--version", action="version", version="1.1.0")
+    p.add_argument("--version", action="version", version="1.2.0")
     args = p.parse_args()
     enable_windows_console()
     global UI_PLAIN
@@ -4794,14 +5102,14 @@ def main() -> int:
             except Exception as exc:
                 import traceback
                 try:
-                    (STATE_DIR / "kws.log").write_text(traceback.format_exc(), encoding="utf-8")
+                    (STATE_DIR / "inkbridge.log").write_text(traceback.format_exc(), encoding="utf-8")
                 except Exception:
                     pass
                 eprint(f"GUI 启动失败，回退字符模式: {exc}")
-                eprint(f"详细错误已写入: {STATE_DIR / 'kws.log'}")
+                eprint(f"详细错误已写入: {STATE_DIR / 'inkbridge.log'}")
         if not CURSES_OK:
             eprint("未安装 curses，无法启动 TUI。")
-            eprint("建议安装 tkinter 使用 GUI；或执行: python kws.py --install")
+            eprint("建议安装 tkinter 使用 GUI；或执行: python inkbridge.py --install")
             return 2
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             eprint("当前没有终端，无法启动 TUI；请在图形桌面运行或用 --list。")

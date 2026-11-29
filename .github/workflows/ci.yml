@@ -17,6 +17,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Compile
-        run: python -m py_compile kws.py
+        run: python -m py_compile inkbridge.py
       - name: Version
-        run: python kws.py --version
+        run: python inkbridge.py --version

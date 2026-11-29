@@ -28,6 +28,12 @@
 |---|---|
 | ![](docs/images/gui-light.png) | ![](docs/images/gui-dark.png) |
 
+### TUI 终端界面
+
+![InkBridge TUI 终端界面](docs/images/tui.png)
+
+↑↓ 选择、回车查看详情、W 推送 KoReader、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
+
 交互式设计稿：`docs/design.html`（浏览器打开，含登录、USB 未连接、删除确认状态）。
 
 ## 平台
@@ -38,35 +44,70 @@
 | 字符界面 | curses | windows-curses | curses |
 | Kindle 识别 | `/media/.../Kindle` | 盘符 + 卷标 `Kindle` | `/Volumes/Kindle` |
 | 自动挂载/卸载 | mount / umount | 手动安全弹出 | diskutil unmount |
-| 依赖安装 | apt | winget + pip | Homebrew + pip |
+| 依赖安装 | apt / dnf / yum / pacman / zypper / apk | winget + pip | Homebrew + pip |
+| 一键安装 | `curl … install.sh \| bash` | `irm … install.ps1 \| iex` | `curl … install.sh \| bash` |
 
 ## 快速开始
 
-### Windows
+### 一键安装（推荐）
+
+Linux / macOS：
+
+```bash
+curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | bash
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex
+```
+
+Windows CMD：
+
+```bat
+curl.exe -fsSL https://robinhoo1973.github.io/InkBridge/install.cmd -o "%TEMP%\inkbridge-install.cmd" && "%TEMP%\inkbridge-install.cmd"
+```
+
+安装脚本托管在 GitHub Pages：<https://robinhoo1973.github.io/InkBridge/>。
+
+安装位置与命令：
+
+| 系统 | 程序目录 | 命令 |
+|---|---|---|
+| Linux / macOS | `~/.local/share/InkBridge` | `inkbridge` |
+| Windows | `%LOCALAPPDATA%\Programs\InkBridge` | `inkbridge` |
+
+Linux/macOS 会把 `~/.local/bin` 加入 PATH；Windows 会把安装目录加入用户 PATH。新开终端后可在任意位置运行。
+
+### 从仓库直接运行
+
+Windows：
 
 ```bat
 :: 1. 下载/解压仓库
 :: 2. 双击或运行
-kws.cmd
+inkbridge.cmd
 ```
 
-首次启动会自动安装缺失的 Python、Calibre、Node、weread-omni、tkinter、Pillow、windows-curses、truststore。
-
-### Linux / macOS
+Linux / macOS：
 
 ```bash
-chmod +x kws.sh
-./kws.sh
+chmod +x inkbridge.sh
+./inkbridge.sh
 ```
 
-`kws.sh` 会检查 Python >= 3.10，缺失时用 apt / Homebrew 安装，然后补齐组件。
+主启动器为 `inkbridge.sh` / `inkbridge.cmd`，主程序为 `inkbridge.py`；安装器会删除旧版 `kws.*` 文件。
+
+启动器会自动安装缺失的 Python、Calibre、Node、weread-omni、tkinter、Pillow、curses、truststore。
+Linux 会根据系统自动选择 apt / dnf / yum / pacman / zypper / apk。
 
 ### 手动
 
 ```bash
-python3 kws.py --check-deps   # 只检查
-python3 kws.py --install     # 安装缺失组件
-python3 kws.py               # 启动 GUI/TUI
+python3 inkbridge.py --check-deps   # 只检查
+python3 inkbridge.py --install     # 安装缺失组件
+python3 inkbridge.py               # 启动 GUI/TUI
 ```
 
 ## 使用
@@ -79,19 +120,20 @@ python3 kws.py               # 启动 GUI/TUI
    - 📖 / ⬇：KoReader 已缓存则确认删除；未缓存则下载。
    - 📕 / ⬆：Kindle 已上架则确认删除 AZW3 和 `.sdr`；未上架则转换推送。
    - 📝 / ☁：同步该书 Kindle 笔记到微信读书。
+   - 灰色下载图标：点击加入下载队列；再次点击已排队的书目会移出队列；正在下载或转换时再次点击会先确认再取消。
 4. 工具栏：**同步所有笔记**、**刷新**。
 
 ### 非交互命令
 
 ```bash
-kws.py --list
-kws.py --download all
-kws.py --download 853992
-kws.py --convert all
-kws.py --notes all
-kws.py --notes all --upload
-kws.py --doctor
-kws.py --login
+inkbridge.py --list
+inkbridge.py --download all
+inkbridge.py --download 853992
+inkbridge.py --convert all
+inkbridge.py --notes all
+inkbridge.py --notes all --upload
+inkbridge.py --doctor
+inkbridge.py --login
 ```
 
 `--gui` / `--tui` 强制界面；SSH + X11 转发可用时自动 GUI，否则字符界面。
@@ -119,7 +161,7 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 
 | 组件 | 用途 | 自动安装 |
 |---|---|---|
-| Python >= 3.10 | 运行 | Linux: apt / macOS: brew / Windows: winget |
+| Python >= 3.10 | 运行 | Linux: apt / dnf / yum / pacman / zypper / apk；macOS: brew；Windows: winget |
 | Calibre (`ebook-convert`) | EPUB → AZW3 | apt / brew / winget |
 | Node >= 22.13 | weread-omni 运行时 | 用户级下载，不覆盖系统 Node |
 | [weread-omni](https://github.com/teng-lin/weread-omni) | 非官方微信读书登录/写接口 | npm |
@@ -137,6 +179,20 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 - 微信读书接口为**非官方**：可能违反服务条款，存在账号风控风险；上传笔记前会确认。
 - 删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
 
+## 常见问题
+
+### 扫码后提示「微信读书 API 未开启」
+
+程序会捕获这类错误并显示开通指引。手动处理步骤：
+
+1. 打开手机微信读书 App。
+2. 进入 **我 → 设置 → 微信读书 Skill**。
+3. 点击 **获取 API Key**，确认已生成（`wrk` 开头）。
+4. 也可访问 <https://weread.qq.com/r/weread-skills> 查看官方说明。
+5. 若仍失败，先退出电脑版微信，再回到本程序重新扫码。
+
+API Key 属于个人凭证，不要发给他人。
+
 ## 已知限制
 
 - Kindle 必须以 USB 大容量存储出现盘符/挂载点；MTP-only 设备无法直接写入。
@@ -149,15 +205,16 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 ## 开发
 
 ```bash
-python3 -m py_compile kws.py
-python3 kws.py --version
-python3 kws.py --doctor
+python3 -m py_compile inkbridge.py
+python3 inkbridge.py --version
+python3 inkbridge.py --doctor
 ```
 
 代码为单文件 Python，便于审计和跨平台复制：
 
-- `kws.py`：主程序（GUI/TUI/CLI、微信读书接口、EPUB 组装、转换、笔记同步）
-- `kws.sh` / `kws.cmd`：Linux/macOS 与 Windows 启动器
+- `inkbridge.py`：主程序（GUI/TUI/CLI、微信读书接口、EPUB 组装、转换、笔记同步）
+- `inkbridge.sh` / `inkbridge.cmd`：Linux/macOS 与 Windows 启动器（检查并安装 Python/组件）
+- `install.sh` / `install.ps1` / `install.cmd`：一键安装脚本
 - `docs/design.html`：GUI 交互设计稿
 
 ## 许可证

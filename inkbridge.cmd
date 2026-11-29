@@ -1,4 +1,5 @@
 @echo off
+rem InkBridge launcher for Windows.
 setlocal EnableExtensions
 set "HERE=%~dp0"
 set "PYEXE="
@@ -28,18 +29,18 @@ if defined PYEXE goto deps
 goto nopy
 
 :deps
-%PYEXE% "%HERE%kws.py" --check-deps >nul 2>nul
+%PYEXE% "%HERE%inkbridge.py" --check-deps >nul 2>nul
 if errorlevel 1 (
   echo Installing missing components...
-  %PYEXE% "%HERE%kws.py" --install --yes
+  %PYEXE% "%HERE%inkbridge.py" --install --yes
   if errorlevel 1 echo Component installation failed or incomplete.
 )
-%PYEXE% "%HERE%kws.py" %*
+%PYEXE% "%HERE%inkbridge.py" %*
 exit /b %errorlevel%
 
 :nopy
 echo Python 3.10+ could not be installed automatically.
 echo Install manually: winget install -e --id Python.Python.3.13
-echo Then reopen PowerShell and run kws.cmd again.
-pause
+echo Then reopen PowerShell and run inkbridge.cmd again.
+if "%~1"=="" pause
 exit /b 1

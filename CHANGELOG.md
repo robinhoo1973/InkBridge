@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0 — 2026-11-29
+
+- GUI 灰色下载图标支持再次点击移出下载队列；正在下载/转换时再次点击可确认取消。
+- 下载与 EPUB 转换支持协作式取消：停止章节下载、终止 ebook-convert 并清理临时文件。
+- 微信读书提示「API 未开启」时捕获错误，并在 GUI/TUI/CLI 显示开通微信读书 Skill 的步骤。
+- 新增 `install.sh`、`install.ps1`、`install.cmd` 一键安装脚本，并通过 GitHub Pages 发布：
+  <https://robinhoo1973.github.io/InkBridge/>。
+- README 增加 TUI 终端界面截图。
+  - Windows 安装到 `%LOCALAPPDATA%\Programs\InkBridge` 并写入用户 PATH。
+  - Linux/macOS 安装到 `~/.local/share/InkBridge`，命令写入 `~/.local/bin`。
+  - 两个平台只提供 `inkbridge` 命令。
+  - 主程序改为 `inkbridge.py`，启动器改为 `inkbridge.sh` / `inkbridge.cmd`。
+  - 删除旧版 `kws.py` / `kws.sh` / `kws.cmd`；安装器升级时会主动清理旧文件和旧命令。
+- Linux 系统组件安装自动识别 apt / dnf / yum / pacman / zypper / apk。
+
 ## 1.1.0 — 2026-11-29
 
 - Cover-grid GUI with real WeRead covers and responsive layout.
