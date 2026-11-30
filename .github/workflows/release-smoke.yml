@@ -93,17 +93,3 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*macos_arm64_go.pkg' --dir dl
           sudo installer -pkg dl/*.pkg -target /
           /Applications/InkBridge.app/Contents/MacOS/inkbridge --version
-      - name: Launch published GUI
-        env:
-          INKBRIDGE_NO_AUTO_LOGIN: "1"
-        run: |
-          launchctl setenv INKBRIDGE_NO_AUTO_LOGIN 1
-          open -a /Applications/InkBridge.app
-          sleep 8
-          pgrep -fl inkbridge || true
-          if ! pgrep -x inkbridge-gui >/dev/null; then
-            echo "GUI process not found"
-            log show --predicate 'process == "inkbridge-gui"' --last 2m | tail -80 || true
-            exit 1
-          fi
-          pkill -x inkbridge-gui

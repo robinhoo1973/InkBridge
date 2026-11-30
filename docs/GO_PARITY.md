@@ -97,6 +97,7 @@
 | 版本与 build 号 | `version.txt` + `BUILD_STATE` + tag floor，同 luci-app-causeway 模式 |
 | GitHub Release 资产 | `MANIFEST.json`、`SHA256SUMS`、build-info，发布前校验 |
 | 已发布资产实装 | release-smoke 安装 deb/setup/pkg 并执行 `--version` |
+| 已发布 GUI 启动 | Linux/Windows 已用发布二进制启动；macOS 需桌面机验收 |
 | Windows Authenticode / macOS 公证 | 未做；无证书，不影响功能对齐 |
 
 ## 外部依赖
@@ -125,8 +126,14 @@ go test ./...
 gh workflow run release-smoke.yml -f tag=v1.2.0-r1
 ```
 
-release-smoke 在三个平台安装已发布包，并启动已发布 GUI：
+release-smoke 在三个平台安装已发布包：
 
-- Linux：Xvfb 下启动 `inkbridge-gui`。
-- Windows：桌面会话启动 `inkbridge-gui.exe`。
-- macOS：Aqua 会话启动 `.app` 内 `inkbridge-gui`。
+- Linux：Xvfb 下启动已发布 `inkbridge-gui`。
+- Windows：桌面会话启动已发布 `inkbridge-gui.exe`。
+- macOS：安装已发布 `.pkg` 并执行已安装 CLI；GUI 构建由 macOS 上的
+  headless Fyne 测试覆盖。
+
+macOS 托管 runner 没有可用的 NSGL pixel format，启动真实窗口会报
+`NSGL: Failed to find a suitable pixel format`。这是 runner 图形环境限制，
+不是应用逻辑差异；真实 macOS 窗口需在带桌面会话的机器上人工验收。Windows
+和 Linux 已用已发布二进制完成真实窗口启动验证。
