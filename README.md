@@ -16,11 +16,11 @@
 - **微信读书书架直连**：扫码登录，读取账号书架、封面与书籍信息。
 - **EPUB 下载**：按微信读书阅读接口获取章节，本地组装 EPUB；支持图片、CSS、TXT 书。
 - **Kindle 原生书架**：EPUB → AZW3，写入 `documents/`，原生阅读器直接可见。
-- **KOReader 支持**：EPUB 直接放入微信读书插件缓存，插件/ KOReader 可读。
+- **KOReader 支持**：EPUB 直接放入微信读书插件缓存，插件 / KOReader 可读。
 - **封面书架 GUI**：tkinter 封面网格，多列自适应窗口宽度；点击封面图标下载、删除或同步。
 - **Kindle 笔记回写**：解析 `My Clippings.txt`，按原文定位到微信读书章节，写入划线/笔记；支持逐本或全部同步。
 - **三种界面**：图形界面、curses TUI、非交互 CLI；SSH 无 X11 时自动使用字符界面。
-- **自动依赖检查**：启动器自动安装 Python、Calibre、Node、weread-omni、tkinter、Pillow 等缺失组件。
+- **自动依赖检查**：启动器检查依赖，并按平台安装可自动处理的组件（Python、Calibre、Node、weread-omni、Pillow 等）。
 
 ## 展示
 
@@ -30,9 +30,9 @@
 
 ### TUI 终端界面
 
-![InkBridge TUI 终端界面](docs/images/tui.png)
+![InkBridge TUI 终端界面示意](docs/images/tui.png)
 
-↑↓ 选择、回车查看详情、W 推送 KoReader、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
+TUI 终端界面示意（示例书目）。↑↓ 选择、回车查看详情、W 推送 KoReader、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
 
 交互式设计稿：`docs/design.html`（浏览器打开，含登录、USB 未连接、删除确认状态）。
 
@@ -75,10 +75,11 @@ curl.exe -fsSL https://robinhoo1973.github.io/InkBridge/install.cmd -o "%TEMP%\i
 
 | 系统 | 程序目录 | 命令 |
 |---|---|---|
-| Linux / macOS | `~/.local/share/InkBridge` | `inkbridge` |
+| Linux / macOS | `~/.local/share/InkBridge`（默认） | `inkbridge` |
 | Windows | `%LOCALAPPDATA%\Programs\InkBridge` | `inkbridge` |
 
 Linux/macOS 会把 `~/.local/bin` 加入 PATH；Windows 会把安装目录加入用户 PATH。新开终端后可在任意位置运行。
+安装器会删除旧版 `kws.*` 文件和命令，只保留 `inkbridge`。
 
 ### 从仓库直接运行
 
@@ -97,10 +98,11 @@ chmod +x inkbridge.sh
 ./inkbridge.sh
 ```
 
-主启动器为 `inkbridge.sh` / `inkbridge.cmd`，主程序为 `inkbridge.py`；安装器会删除旧版 `kws.*` 文件。
+主启动器为 `inkbridge.sh` / `inkbridge.cmd`，主程序为 `inkbridge.py`。
 
-启动器会自动安装缺失的 Python、Calibre、Node、weread-omni、tkinter、Pillow、curses、truststore。
-Linux 会根据系统自动选择 apt / dnf / yum / pacman / zypper / apk。
+启动器会检查依赖并自动安装当前平台可处理的组件：Python、Calibre、Node、weread-omni、Pillow 等。
+Linux 自动选择 apt / dnf / yum / pacman / zypper / apk，并尝试安装 tkinter；
+Windows 额外安装 windows-curses 与 truststore；macOS 缺 tkinter 时需 `brew install python-tk`。
 
 ### 手动
 
@@ -110,6 +112,8 @@ python3 inkbridge.py --install     # 安装缺失组件
 python3 inkbridge.py               # 启动 GUI/TUI
 ```
 
+Windows 将 `python3` 换成 `python`。
+
 ## 使用
 
 启动后：
@@ -117,26 +121,29 @@ python3 inkbridge.py               # 启动 GUI/TUI
 1. 强制重新登录微信读书，终端或 GUI 内显示二维码。
 2. 加载微信读书书架；Kindle 未连接时仍可浏览，连接后自动刷新本地状态。
 3. 点击封面卡片上的图标：
-   - 📖 / ⬇：KoReader 已缓存则确认删除；未缓存则下载。
-   - 📕 / ⬆：Kindle 已上架则确认删除 AZW3 和 `.sdr`；未上架则转换推送。
-   - 📝 / ☁：同步该书 Kindle 笔记到微信读书。
-   - 灰色下载图标：点击加入下载队列；再次点击已排队的书目会移出队列；正在下载或转换时再次点击会先确认再取消。
-4. 工具栏：**同步所有笔记**、**刷新**。
+   - 书本图标（KoReader）：蓝色表示已缓存，灰色表示未下载；点击已缓存确认删除，未缓存则下载。
+   - `K` 图标（Kindle）：橙色表示已在原生书架，灰色表示未上架；点击已上架确认删除 AZW3 和 `.sdr`，未上架则转换推送。
+   - 📝N / 同步状态：同步该书 Kindle 笔记到微信读书。
+   - 灰色图标：点击加入下载队列；再次点击已排队的书目会移出队列；正在下载或转换时再次点击会先确认再取消。
+4. 工具栏：**同步所有笔记**、**刷新**、搜索框。
 
 ### 非交互命令
 
 ```bash
-inkbridge.py --list
-inkbridge.py --download all
-inkbridge.py --download 853992
-inkbridge.py --convert all
-inkbridge.py --notes all
-inkbridge.py --notes all --upload
-inkbridge.py --doctor
-inkbridge.py --login
+inkbridge --list
+inkbridge --download all
+inkbridge --download 853992
+inkbridge --convert all
+inkbridge --notes all
+inkbridge --notes all --upload
+inkbridge --doctor
+inkbridge --login
 ```
 
+未安装时用 `python3 inkbridge.py <参数>`；Windows 用 `python inkbridge.py <参数>`。
+
 `--gui` / `--tui` 强制界面；SSH + X11 转发可用时自动 GUI，否则字符界面。
+GUI 默认转到后台运行，`--foreground` 保持前台并占用终端。
 
 ## 工作方式
 
@@ -162,22 +169,23 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 | 组件 | 用途 | 自动安装 |
 |---|---|---|
 | Python >= 3.10 | 运行 | Linux: apt / dnf / yum / pacman / zypper / apk；macOS: brew；Windows: winget |
-| Calibre (`ebook-convert`) | EPUB → AZW3 | apt / brew / winget |
+| Calibre (`ebook-convert`) | EPUB → AZW3 | Linux 包管理器 / brew / winget |
 | Node >= 22.13 | weread-omni 运行时 | 用户级下载，不覆盖系统 Node |
 | [weread-omni](https://github.com/teng-lin/weread-omni) | 非官方微信读书登录/写接口 | npm |
-| tkinter | GUI | apt `python3-tk` / 官方 Python 自带 |
-| Pillow | 封面处理 | apt `python3-pil` / pip |
+| tkinter | GUI | Linux 包管理器；Windows 官方 Python 自带；macOS 需 `brew install python-tk` |
+| Pillow | 封面处理 | Linux 包管理器 / pip |
 | windows-curses | Windows TUI | pip |
 | truststore | Windows SSL 兼容 | pip |
 
 ## 安全与隐私
 
-- **每次 GUI 启动强制重新扫码**；启动时清除 `weread-omni` 本地登录凭证。
-- 退出时再次清除登录凭证、临时构建目录，并清屏。
+- **每次 GUI/TUI 启动强制重新扫码**；启动时清除 `weread-omni` 本地登录凭证。
+- GUI/TUI 退出时再次清除登录凭证和临时构建目录；TUI 退出时额外清屏。
 - 不写入微信读书密码；登录二维码由 weread-omni 生成。
 - 代码不包含任何账号、Cookie、Token。
-- 微信读书接口为**非官方**：可能违反服务条款，存在账号风控风险；上传笔记前会确认。
-- 删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
+- 微信读书接口为**非官方**：可能违反服务条款，存在账号风控风险。
+  GUI/TUI 上传笔记前会确认；命令行 `--upload` 不会二次确认，建议先加 `--dry-run`。
+- 在 GUI 中删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
 
 ## 常见问题
 
@@ -210,7 +218,7 @@ API Key 属于个人凭证，不要发给他人。
 - 远程组装 EPUB 的版式/图片保真度低于官方 App。
 - 付费书仅能获取当前账号已授权的内容。
 - Windows 企业代理若做 HTTPS 解密，需系统信任企业根证书；脚本自动启用 `--use-system-ca` 与 truststore。
-- `weread-omni` 0.1.2 不支持 `review --private` 时，笔记正文跳过上传，仅上传划线。
+- 当前 `weread-omni` 0.1.2 的 `review add` 没有 `--private`；想法正文会跳过上传，只上传划线。
 
 ## 开发
 
@@ -220,11 +228,13 @@ python3 inkbridge.py --version
 python3 inkbridge.py --doctor
 ```
 
-代码为单文件 Python，便于审计和跨平台复制：
+主程序为单文件 Python，便于审计和跨平台复制：
 
 - `inkbridge.py`：主程序（GUI/TUI/CLI、微信读书接口、EPUB 组装、转换、笔记同步）
 - `inkbridge.sh` / `inkbridge.cmd`：Linux/macOS 与 Windows 启动器（检查并安装 Python/组件）
 - `install.sh` / `install.ps1` / `install.cmd`：一键安装脚本
+- `site/index.html`：GitHub Pages 安装入口
+- `.github/workflows/`：CI 与 Pages 部署
 - `docs/design.html`：GUI 交互设计稿
 
 ## 许可证

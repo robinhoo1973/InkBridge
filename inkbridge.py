@@ -2779,6 +2779,9 @@ def install_omni() -> str:
     args = ["install", "-g", "--registry=https://registry.npmmirror.com", "weread-omni"]
     if IS_WINDOWS:
         prefix = NODE_DIR
+        pkg_dir = prefix / "node_modules/weread-omni"
+        if pkg_dir.exists():
+            shutil.rmtree(pkg_dir, ignore_errors=True)
         args = ["install", "-g", "--prefix", str(prefix), "--registry=https://registry.npmmirror.com", "weread-omni"]
         r = run(npm_argv + args, check=False, timeout=1800, encoding="utf-8", env=env)
         if r.returncode != 0:
