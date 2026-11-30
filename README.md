@@ -82,7 +82,7 @@ $env:INKBRIDGE_RUNTIME="go"; irm https://robinhoo1973.github.io/InkBridge/instal
 ```
 
 指定版本：`INKBRIDGE_TAG=v1.2.0-r1`。安装器会自动选择最新 Go release；没有可用 release 资产时回退 Python `main`。
-Release 同时提供 Windows amd64/arm64、Linux amd64/arm64 的 deb/rpm/tar.gz、macOS arm64/amd64 的 app/dmg。Go 版可用
+Release 同时提供 Windows amd64/arm64（zip + setup 安装器，可选当前用户或所有用户）、Linux amd64/arm64 的 deb/rpm/tar.gz、macOS arm64/amd64 的 app/dmg/pkg。Go 版可用
 `--tui` / `--gui` / `--plain` 选择界面，无参数时优先图形界面。
 
 安装位置与命令：
