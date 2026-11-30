@@ -95,7 +95,7 @@ jobs:
           /Applications/InkBridge.app/Contents/MacOS/inkbridge --version
 
   macos-intel:
-    runs-on: macos-13
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install published intel pkg
