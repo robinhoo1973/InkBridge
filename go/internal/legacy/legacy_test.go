@@ -3,12 +3,18 @@ package legacy
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestCleanupRemovesPythonFilesAndLauncherOnly(t *testing.T) {
 	home := t.TempDir()
 	app := filepath.Join(home, ".local", "share", "InkBridge")
+	if runtime.GOOS == "windows" {
+		local := filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", local)
+		app = filepath.Join(local, "Programs", "InkBridge")
+	}
 	if err := os.MkdirAll(app, 0o755); err != nil {
 		t.Fatal(err)
 	}
