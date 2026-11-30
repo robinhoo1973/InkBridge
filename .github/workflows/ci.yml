@@ -61,7 +61,9 @@ jobs:
           go-version-file: go/go.mod
       - name: Compile
         working-directory: go
-        run: go build ./cmd/inkbridge ./cmd/inkbridge-gui
+        run: |
+            go build -o inkbridge ./cmd/inkbridge
+            go build -o inkbridge-gui ./cmd/inkbridge-gui
       - name: Version smoke
         working-directory: go
         shell: bash

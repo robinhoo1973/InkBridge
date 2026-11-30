@@ -51,7 +51,8 @@ Prefer maintained libraries over hand-written infrastructure:
 ```bash
 cd go
 go test ./...
-go build ./cmd/inkbridge ./cmd/inkbridge-gui
+go build -o inkbridge ./cmd/inkbridge
+go build -o inkbridge-gui ./cmd/inkbridge-gui
 ./inkbridge --version          # 1.2.0 locally; 1.2.0-rN from a release build
 ./inkbridge --tui --root /media/$USER/Kindle
 ./inkbridge --gui --root /media/$USER/Kindle
