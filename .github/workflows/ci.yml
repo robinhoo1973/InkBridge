@@ -40,6 +40,30 @@ jobs:
           python3 -I tools/release-manifest.py --dist /tmp/dist --version 1.2.0 --build 1 --tag v1.2.0-r1 --verify
 
 
+
+  macos-installer:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile pkg installer
+        run: |
+          mkdir -p Dummy.app/Contents/MacOS dist/pkgscripts
+          printf '#!/bin/sh\n' > Dummy.app/Contents/MacOS/inkbridge-gui
+          chmod +x Dummy.app/Contents/MacOS/inkbridge-gui
+          cat > Dummy.app/Contents/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>inkbridge-gui</string>
+          <key>CFBundleIdentifier</key><string>com.robinhoo.inkbridge.test</string>
+          <key>CFBundleName</key><string>InkBridge</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          EOF
+          cp packaging/inkbridge.postinst dist/pkgscripts/postinstall
+          chmod +x dist/pkgscripts/postinstall
+          pkgbuild --component Dummy.app --install-location /Applications --scripts dist/pkgscripts --identifier com.robinhoo.inkbridge.test --version 1.2.0 dist/test.pkg
+
   windows-installer:
     runs-on: windows-latest
     steps:

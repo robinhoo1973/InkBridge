@@ -167,6 +167,12 @@ jobs:
           codesign --force --deep --sign - "$app" || true
           ditto -c -k --keepParent "$app" "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_macos_${{ matrix.goarch }}_go.app.zip"
           hdiutil create -volname InkBridge -srcfolder "$app" -ov -format UDZO             "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_macos_${{ matrix.goarch }}_go.dmg"
+          mkdir -p dist/pkgscripts
+          cp packaging/inkbridge.postinst dist/pkgscripts/postinstall
+          chmod +x dist/pkgscripts/postinstall
+          pkgbuild --component "$app" --install-location /Applications --scripts dist/pkgscripts \
+            --identifier com.robinhoo.inkbridge --version "${{ needs.version.outputs.version }}" \
+            "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_macos_${{ matrix.goarch }}_go.pkg"
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
