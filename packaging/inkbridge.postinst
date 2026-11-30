@@ -1,0 +1,27 @@
+#!/bin/sh
+# Remove legacy Python launchers installed by older InkBridge shell installers.
+# Debian/RPM install /usr/bin/inkbridge, but ~/.local/bin shadows it in PATH.
+set -e
+
+cleanup_home() {
+  home="$1"
+  [ -d "$home" ] || return 0
+  wrapper="$home/.local/bin/inkbridge"
+  [ -f "$wrapper" ] || return 0
+  if grep -q 'InkBridge/inkbridge\.sh\|kindle-weread-sync/inkbridge\.sh' "$wrapper" 2>/dev/null; then
+    rm -f "$wrapper"
+    echo "InkBridge: removed legacy Python launcher $wrapper"
+  fi
+}
+
+for home in /home/* /root; do
+  cleanup_home "$home"
+done
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+fi
+exit 0

@@ -15,6 +15,10 @@ DESKTOP = "packaging/inkbridge.desktop"
 ICON = "assets/inkbridge.png"
 
 
+def postinst_script(docs: Path) -> str:
+    return (docs / "packaging/inkbridge.postinst").read_text(encoding="utf-8")
+
+
 def stage(root: Path, dist: Path, version: str, build: int, docs: Path) -> None:
     root.chmod(0o755)
     lib = root / "usr/lib/inkbridge"
@@ -55,9 +59,12 @@ def stage(root: Path, dist: Path, version: str, build: int, docs: Path) -> None:
     )
 
 
-def deb(root: Path, out: Path, version: str, build: int, arch: str) -> Path:
+def deb(root: Path, out: Path, version: str, build: int, arch: str, docs: Path) -> Path:
     control = root / "DEBIAN"
     control.mkdir(parents=True)
+    postinst = control / "postinst"
+    postinst.write_text(postinst_script(docs), encoding="utf-8")
+    postinst.chmod(0o755)
     (control / "control").write_text(
         f"""Package: inkbridge
 Version: {version}-r{build}
@@ -77,7 +84,7 @@ Description: Kindle and WeRead sync tool
     return target
 
 
-def rpm(root: Path, out: Path, version: str, build: int, arch: str) -> Path:
+def rpm(root: Path, out: Path, version: str, build: int, arch: str, docs: Path) -> Path:
     rpm_arch = RPM_ARCH[arch]
     top = Path(tempfile.mkdtemp(prefix="inkbridge-rpm-"))
     try:
@@ -85,6 +92,7 @@ def rpm(root: Path, out: Path, version: str, build: int, arch: str) -> Path:
             (top / name).mkdir()
         shutil.copytree(root, top / "SOURCES/root", symlinks=True)
         spec = top / "SPECS/inkbridge.spec"
+        postinst = postinst_script(docs).replace("%", "%%")
         spec.write_text(
             f"""%global debug_package %{{nil}}
 Name: inkbridge
@@ -98,6 +106,8 @@ BuildArch: {rpm_arch}
 EPUB/AZW3 sync, Calibre conversion, Kindle notes export and WeRead upload.
 %install
 cp -a %{{_sourcedir}}/root/. %{{buildroot}}/
+%post
+{postinst}
 %files
 /usr/bin/inkbridge
 /usr/lib/inkbridge
@@ -135,8 +145,8 @@ def main() -> int:
     try:
         docs = Path(args.docs_root).resolve()
         stage(root, dist, args.version, args.build, docs)
-        print(rpm(root, out, args.version, args.build, args.arch).name)
-        print(deb(root, out, args.version, args.build, args.arch).name)
+        print(rpm(root, out, args.version, args.build, args.arch, docs).name)
+        print(deb(root, out, args.version, args.build, args.arch, docs).name)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return 0
