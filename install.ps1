@@ -65,6 +65,12 @@ try {
     }
 
     if ($Runtime -eq "go") {
+        foreach ($PythonFile in @("inkbridge.py", "inkbridge.sh", "inkbridge.cmd", "kws.py", "kws.sh", "kws.cmd")) {
+            Remove-Item -Path (Join-Path $InstallDir $PythonFile) -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($OldCommand in @("inkbridge", "kws", "kws.cmd")) {
+            Remove-Item -Path (Join-Path $InstallDir $OldCommand) -Force -ErrorAction SilentlyContinue
+        }
         $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
         if (-not $Tag) {
             $Latest = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
@@ -135,7 +141,7 @@ try {
     }
     $env:Path = "$InstallDir;$env:Path"
 
-    if ($env:INKBRIDGE_SKIP_DEPS -ne "1") {
+    if ($env:INKBRIDGE_SKIP_DEPS -ne "1" -and $Runtime -ne "go") {
         Write-Say "Installing/checking runtime components (first run may take a few minutes)..."
         & (Join-Path $InstallDir $Launch) --install --yes
         if ($LASTEXITCODE -ne 0) {

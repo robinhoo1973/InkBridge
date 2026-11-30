@@ -8,12 +8,14 @@ import (
 	"os"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/gui"
+	"github.com/robinhoo1973/InkBridge/go/internal/legacy"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	versioninfo "github.com/robinhoo1973/InkBridge/go/internal/version"
 )
 
 func main() {
 	versioninfo.Load()
+	legacy.Cleanup()
 	var opts service.Options
 	var showVersion, guiFlag, foreground bool
 	flag.StringVar(&opts.Root, "root", "", "Kindle root path")

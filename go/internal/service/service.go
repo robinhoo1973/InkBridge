@@ -19,7 +19,6 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/deps"
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
@@ -360,9 +359,7 @@ func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed
 		return 0, 0, 0, nil
 	}
 	if !omni.Healthy(a.Paths.StateDir) {
-		if err := deps.InstallOmni(a.Paths); err != nil {
-			return 0, 0, len(records), fmt.Errorf("weread-omni 无法运行且自动重装失败: %w", err)
-		}
+		return 0, 0, len(records), fmt.Errorf("weread-omni 无法运行；请执行 inkbridge --install 或手动修复")
 	}
 	if !omni.LoggedIn(a.Paths.StateDir) {
 		return 0, 0, len(records), fmt.Errorf("微信读书未登录，无法上传笔记")
@@ -379,11 +376,6 @@ func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed
 
 // StartLogin launches the streaming QR login.
 func (a *App) StartLogin() (*omni.LoginSession, error) {
-	if !omni.Healthy(a.Paths.StateDir) {
-		if err := deps.InstallOmni(a.Paths); err != nil {
-			return nil, fmt.Errorf("weread-omni 无法运行且自动重装失败: %w", err)
-		}
-	}
 	return omni.StartLogin(a.Paths.StateDir)
 }
 

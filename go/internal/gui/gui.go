@@ -39,6 +39,9 @@ import (
 // Run starts the desktop application and blocks until the window closes.
 func Run(opts service.Options) int {
 	setupWindowsAppID()
+	if dir, err := os.UserCacheDir(); err == nil {
+		_ = os.MkdirAll(dir, 0o755)
+	}
 	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		fmt.Fprintln(os.Stderr, "GUI 需要图形显示环境（DISPLAY 或 WAYLAND_DISPLAY）")
 		return 2
@@ -107,7 +110,6 @@ type ui struct {
 
 	loginBtn    *widget.Button
 	settingsBtn *widget.Button
-	depWarning  string
 	kindleChip  *canvas.Text
 	search      *widget.Entry
 	status      *widget.Label
@@ -259,7 +261,6 @@ func (u *ui) start() {
 	u.updateDeviceChip()
 	u.refreshCatalog(u.svc.HasSession())
 	go u.pollUSB()
-	go u.checkDeps()
 }
 
 func (u *ui) shutdown() {
@@ -429,27 +430,7 @@ func (u *ui) renderCatalog() {
 	}
 }
 
-func (u *ui) checkDeps() {
-	var missing []string
-	for _, status := range deps.Statuses(u.svc.Paths) {
-		if !status.OK {
-			missing = append(missing, status.Label)
-		}
-	}
-	if len(missing) == 0 {
-		return
-	}
-	fyne.Do(func() {
-		u.depWarning = "缺少组件: " + strings.Join(missing, "、") + "；点设置安装"
-		u.settingsBtn.SetIcon(theme.WarningIcon())
-		u.status.SetText(u.catalogStatus())
-	})
-}
-
 func (u *ui) catalogStatus() string {
-	if u.depWarning != "" {
-		return u.depWarning
-	}
 	total := len(u.catalog)
 	query := strings.TrimSpace(u.search.Text)
 	if query == "" {
@@ -1213,7 +1194,6 @@ func (u *ui) showDoctor() {
 							dialog.ShowError(err, u.win)
 							return
 						}
-						u.depWarning = ""
 						u.settingsBtn.SetIcon(theme.SettingsIcon())
 						u.status.SetText(u.catalogStatus())
 						dialog.ShowInformation("安装完成", "依赖已检查/安装。", u.win)

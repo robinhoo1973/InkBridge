@@ -10,7 +10,6 @@ import (
 	"github.com/mattn/go-isatty"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
-	"github.com/robinhoo1973/InkBridge/go/internal/deps"
 )
 
 func isTerminal() bool {
@@ -37,18 +36,6 @@ func guiHelper() (string, error) {
 // launchGUI starts the separate GUI helper. Keeping Fyne out of the CLI binary
 // lets --list/--tui and the release CLI run on systems without GL/X11.
 func launchGUI(opts Options, paths config.Paths) int {
-	if isTerminal() && missingDeps(paths) {
-		fmt.Println("启动前安装缺失组件（首次可能较慢）…")
-		if err := deps.Install(paths); err != nil {
-			fmt.Fprintln(os.Stderr, "组件安装未完成:", err)
-		}
-	}
-	if isTerminal() && deps.GUIRuntimeMissing() {
-		fmt.Println("安装图形界面运行库…")
-		if err := deps.InstallGUIRuntime(); err != nil {
-			fmt.Fprintln(os.Stderr, "图形运行库安装未完成（可继续使用 TUI）:", err)
-		}
-	}
 	helper, err := guiHelper()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

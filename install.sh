@@ -84,6 +84,10 @@ rm -f "$APP_DIR/kws.py" "$APP_DIR/kws.sh" "$APP_DIR/kws.cmd" \
       "$BIN_DIR/kws" "$BIN_DIR/kws.cmd"
 
 if [ "$RUNTIME" = "go" ]; then
+  # 迁移到 Go 后删除旧 Python 启动文件；状态目录与外部工具保留。
+  rm -f "$APP_DIR/inkbridge.py" "$APP_DIR/inkbridge.sh" "$APP_DIR/inkbridge.cmd" \
+        "$APP_DIR/kws.py" "$APP_DIR/kws.sh" "$APP_DIR/kws.cmd" \
+        "$BIN_DIR/inkbridge" "$BIN_DIR/kws" "$BIN_DIR/kws.cmd"
   command -v tar >/dev/null 2>&1 || die "缺少 tar"
   case "$(uname -s)" in
     Linux) OS=linux ;;
@@ -192,7 +196,7 @@ if [ "$IN_PATH" -eq 0 ]; then
   add_path_block "$HOME/.profile"
 fi
 
-if [ "${INKBRIDGE_SKIP_DEPS:-0}" != "1" ]; then
+if [ "${INKBRIDGE_SKIP_DEPS:-0}" != "1" ] && [ "$RUNTIME" != "go" ]; then
   say "安装/检查运行组件…"
   if [ -r /dev/tty ]; then
     # curl | bash 时 stdin 已被脚本占用，sudo 需要从终端读取密码。

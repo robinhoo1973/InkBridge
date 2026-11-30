@@ -7,11 +7,19 @@ cleanup_home() {
   home="$1"
   [ -d "$home" ] || return 0
   wrapper="$home/.local/bin/inkbridge"
-  [ -f "$wrapper" ] || return 0
-  if grep -q 'InkBridge/inkbridge\.sh\|kindle-weread-sync/inkbridge\.sh' "$wrapper" 2>/dev/null; then
+  if [ -f "$wrapper" ] && grep -q 'InkBridge/inkbridge\.sh\|kindle-weread-sync/inkbridge\.sh' "$wrapper" 2>/dev/null; then
     rm -f "$wrapper"
     echo "InkBridge: removed legacy Python launcher $wrapper"
   fi
+  for app in "$home/.local/share/InkBridge" "$home/.local/share/kindle-weread-sync"; do
+    [ -d "$app" ] || continue
+    for name in inkbridge.py inkbridge.sh inkbridge.cmd kws.py kws.sh kws.cmd; do
+      if [ -f "$app/$name" ]; then
+        rm -f "$app/$name"
+        echo "InkBridge: removed legacy Python file $app/$name"
+      fi
+    done
+  done
 }
 
 for home in /home/* /root; do

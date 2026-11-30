@@ -54,15 +54,6 @@ func (o Options) interactive() bool {
 	return !o.List && o.Download == nil && o.Convert == nil && o.Notes == nil
 }
 
-func missingDeps(paths config.Paths) bool {
-	for _, status := range deps.Statuses(paths) {
-		if !status.OK {
-			return true
-		}
-	}
-	return false
-}
-
 func guiAvailable() bool {
 	if os.Getenv("INKBRIDGE_NO_GUI") == "1" {
 		return false
@@ -84,12 +75,6 @@ func Run(opts Options) int {
 		paths.Ledger = filepath.Join(paths.StateDir, config.LedgerFileName)
 	}
 	if opts.Login {
-		if !omni.Healthy(paths.StateDir) {
-			if err := deps.InstallOmni(paths); err != nil {
-				fmt.Fprintln(os.Stderr, "weread-omni 无法运行且自动重装失败:", err)
-				return 1
-			}
-		}
 		if err := omni.Login(paths.StateDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -209,12 +194,6 @@ func runPlainMenu(root string, paths config.Paths, stateData, ledger map[string]
 }
 
 func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, settings string, opts Options) int {
-	if missingDeps(paths) {
-		fmt.Println("缺少必要组件，开始安装（首次可能较慢）…")
-		if err := deps.Install(paths); err != nil {
-			fmt.Fprintln(os.Stderr, "组件安装未完成:", err)
-		}
-	}
 	svc := service.Adopt(root, paths, stateData, ledger, settings, session)
 	var app *tui.App
 	build := func() ([]tui.Item, error) {
@@ -580,12 +559,6 @@ func runDownload(root, stateDir string, stateData map[string]any, session *werea
 }
 
 func runNotes(root string, paths config.Paths, stateData, ledger map[string]any, settings string, opts Options) int {
-	if opts.Upload && !omni.Healthy(paths.StateDir) {
-		if err := deps.InstallOmni(paths); err != nil {
-			fmt.Fprintln(os.Stderr, "weread-omni 无法运行且自动重装失败:", err)
-			return 1
-		}
-	}
 	if len(opts.Notes) == 0 {
 		fmt.Fprintln(os.Stderr, "--notes 需要参数: all 或 ID/书名")
 		return 2
