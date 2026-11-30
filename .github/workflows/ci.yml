@@ -61,6 +61,7 @@ jobs:
           go-version-file: go/go.mod
       - name: Compile
         working-directory: go
+        shell: bash
         run: |
             cli=inkbridge
             gui=inkbridge-gui
