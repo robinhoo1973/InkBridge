@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=InkBridge
+Name[zh_CN]=InkBridge 微信读书同步
+Comment=Kindle × WeRead EPUB/AZW3 sync and notes
+Exec=inkbridge --gui
+Icon=inkbridge
+Terminal=false
+Categories=Utility;Office;
+StartupWMClass=inkbridge-gui

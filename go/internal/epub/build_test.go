@@ -1,0 +1,87 @@
+package epub
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/binary"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+)
+
+type fakeSource struct{}
+
+func (fakeSource) Chapters(string) ([]map[string]any, error) {
+	return []map[string]any{
+		{"chapterUid": float64(1), "title": "第一章"},
+		{"chapterUid": float64(2), "title": "第二章"},
+	}, nil
+}
+func (fakeSource) ReaderState(string, any) (string, error) { return "ps", nil }
+func (fakeSource) ReaderURL(string, any) string            { return "https://example.test/reader" }
+func (fakeSource) DecodeShards(shards ...string) (string, error) {
+	return weread.DecodeShards(shards...)
+}
+func (fakeSource) Asset(_, _ string) ([]byte, error) { return pngBytes(), nil }
+func (fakeSource) Shard(_ string, _ any, _ string, endpoint string, _ bool) (string, error) {
+	if endpoint == "e_0" {
+		body := "XaGVsbG8="
+		return strings.ToUpper(weread.MD5Hex(body)) + body, nil
+	}
+	return "", nil
+}
+
+func pngBytes() []byte {
+	// Minimal valid PNG header is enough for imageKind; the builder does not
+	// decode the image.
+	var b []byte
+	b = append(b, 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n')
+	b = binary.BigEndian.AppendUint32(b, 0)
+	return b
+}
+
+func TestBuildFromWeRead(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "book.epub")
+	err := BuildFromWeRead(fakeSource{}, "b1", "书名", "作者", out, Options{
+		Context: context.Background(),
+		Logf:    func(string, ...any) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	names := map[string]bool{}
+	for i, f := range z.File {
+		names[f.Name] = true
+		if i == 0 && f.Name != "mimetype" {
+			t.Fatalf("first zip entry = %s", f.Name)
+		}
+	}
+	for _, want := range []string{"mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/Text/chapter-0002.xhtml"} {
+		if !names[want] {
+			t.Fatalf("missing %s in %#v", want, names)
+		}
+	}
+	// mimetype must be stored without compression (EPUB requirement).
+	if z.File[0].Method != zip.Store {
+		t.Fatalf("mimetype method = %d", z.File[0].Method)
+	}
+}
+
+func TestRewriteAssets(t *testing.T) {
+	b := &chapterBuilder{images: map[string]string{}, used: map[string]bool{}}
+	html := `<html><body><img src="https://cdn.example/x.png"/></body></html>`
+	got := rewriteAssets(context.Background(), fakeSource{}, html, "", "", b, func(string, ...any) {})
+	if !strings.Contains(got, `../images/x.png`) {
+		t.Fatalf("rewritten = %s", got)
+	}
+	if len(b.files) != 1 {
+		t.Fatalf("files = %d", len(b.files))
+	}
+}

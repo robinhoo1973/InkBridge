@@ -1,0 +1,332 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: inkbridge-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version
+        id: version
+        env:
+          BUILD_STATE: ${{ vars.BUILD_STATE }}
+        run: |
+          result=$(python3 .github/actions/release/release-version.py)
+          echo "$result"
+          version=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+          build=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"])')
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "tag=v${version}-r${build}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Verify tag
+        if: github.ref_type == 'tag'
+        run: |
+          expected="v${{ steps.version.outputs.version }}-r${{ steps.version.outputs.build }}"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "tag $GITHUB_REF_NAME does not match $expected" >&2
+            exit 1
+          fi
+          test "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
+
+  source:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build source archives
+        run: python3 tools/build-release.py --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --dist dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-source
+          path: dist/*
+
+  binaries:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            goos: linux
+            goarch: amd64
+            suffix: linux_amd64_go
+            ext: tar.gz
+          - os: ubuntu-22.04-arm
+            goos: linux
+            goarch: arm64
+            suffix: linux_arm64_go
+            ext: tar.gz
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            suffix: windows_amd64_go
+            ext: zip
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            suffix: macos_arm64_go
+            ext: tar.gz
+          - os: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            suffix: macos_amd64_go
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GUI build headers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
+      - name: Install MinGW (Windows, if missing)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            choco install mingw -y --no-progress
+          }
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cd go
+          mkdir -p ../dist
+          name=inkbridge
+          if [ "$GOOS" = "windows" ]; then name=inkbridge.exe; fi
+          ldflags="-s -w -X github.com/robinhoo1973/InkBridge/go/internal/version.Version=${{ needs.version.outputs.version }} -X github.com/robinhoo1973/InkBridge/go/internal/version.Build=${{ needs.version.outputs.build }}"
+          CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "../dist/$name" ./cmd/inkbridge
+          if [ "$GOOS" = "windows" ]; then
+            CGO_ENABLED=1 go build -trimpath -ldflags "$ldflags -H=windowsgui" -o ../dist/inkbridge-gui.exe ./cmd/inkbridge-gui
+          else
+            CGO_ENABLED=1 go build -trimpath -ldflags "$ldflags" -o ../dist/inkbridge-gui ./cmd/inkbridge-gui
+          fi
+      - name: Add build info
+        shell: bash
+        run: |
+          cat > dist/build-info.json <<'EOF'
+          {"version":"${{ needs.version.outputs.version }}","build":${{ needs.version.outputs.build }},"tag":"${{ needs.version.outputs.tag }}","source":"go"}
+          EOF
+      - name: Build macOS app and dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app="dist/InkBridge.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp dist/inkbridge dist/inkbridge-gui dist/build-info.json "$app/Contents/MacOS/"
+          cp assets/inkbridge.icns "$app/Contents/Resources/AppIcon.icns"
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleDisplayName</key><string>InkBridge</string>
+            <key>CFBundleExecutable</key><string>inkbridge-gui</string>
+            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+            <key>CFBundleIdentifier</key><string>com.robinhoo.inkbridge</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>InkBridge</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${{ needs.version.outputs.version }}</string>
+            <key>CFBundleVersion</key><string>${{ needs.version.outputs.build }}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app" || true
+          ditto -c -k --keepParent "$app" "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_macos_${{ matrix.goarch }}_go.app.zip"
+          hdiutil create -volname InkBridge -srcfolder "$app" -ov -format UDZO             "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_macos_${{ matrix.goarch }}_go.dmg"
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cd dist
+          cp ../README.md ../LICENSE .
+          tar -czf "inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_${{ matrix.suffix }}.tar.gz" \
+            inkbridge inkbridge-gui build-info.json README.md LICENSE
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item README.md,LICENSE dist/
+          Compress-Archive -Path dist/inkbridge.exe,dist/inkbridge-gui.exe,dist/build-info.json,dist/README.md,dist/LICENSE `
+            -DestinationPath "dist/inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_${{ matrix.suffix }}.zip"
+          Remove-Item dist/inkbridge.exe,dist/inkbridge-gui.exe,dist/README.md,dist/LICENSE
+      - name: Install rpmbuild (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y rpm
+      - name: Build deb/rpm packages (Linux)
+        if: runner.os == 'Linux'
+        run: python3 tools/build-linux-packages.py --dist dist --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --arch "${{ matrix.goarch }}" --output dist --docs-root .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.suffix }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+            dist/*.dmg
+          if-no-files-found: error
+
+
+  windows-arm64:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y zip
+      - name: Install llvm-mingw
+        run: |
+          curl -fL -o /tmp/llvm-mingw.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz
+          tar -xJf /tmp/llvm-mingw.tar.xz -C /tmp
+          echo "LLVM_MINGW=/tmp/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64" >> "$GITHUB_ENV"
+      - name: Build Windows ARM64
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          GOOS: windows
+          GOARCH: arm64
+        run: |
+          cd go
+          mkdir -p ../dist
+          ldflags="-s -w -X github.com/robinhoo1973/InkBridge/go/internal/version.Version=${{ needs.version.outputs.version }} -X github.com/robinhoo1973/InkBridge/go/internal/version.Build=${{ needs.version.outputs.build }}"
+          CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o ../dist/inkbridge.exe ./cmd/inkbridge
+          CC="$LLVM_MINGW/bin/aarch64-w64-mingw32-clang" CXX="$LLVM_MINGW/bin/aarch64-w64-mingw32-clang++" CGO_ENABLED=1 go build -trimpath -ldflags "$ldflags -H=windowsgui" -o ../dist/inkbridge-gui.exe ./cmd/inkbridge-gui
+      - name: Package Windows ARM64
+        run: |
+          cd dist
+          cat > build-info.json <<EOF
+          {"version":"${{ needs.version.outputs.version }}","build":${{ needs.version.outputs.build }},"tag":"${{ needs.version.outputs.tag }}","source":"go"}
+          EOF
+          cp ../README.md ../LICENSE .
+          zip -q -r "inkbridge_${{ needs.version.outputs.version }}-r${{ needs.version.outputs.build }}_windows_arm64_go.zip"             inkbridge.exe inkbridge-gui.exe build-info.json README.md LICENSE
+          rm -f inkbridge.exe inkbridge-gui.exe README.md LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-windows_arm64_go
+          path: dist/*.zip
+
+  manifest:
+    needs: [version, source, binaries, windows-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build manifest
+        run: python3 tools/release-manifest.py --dist dist --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --tag "${{ needs.version.outputs.tag }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+
+  draft:
+    needs: [version, manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ needs.version.outputs.tag }}"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            gh release create "$tag" dist/* -R "$GITHUB_REPOSITORY" --draft --title "InkBridge $tag" \
+              --notes "InkBridge $tag. Assets are verified by MANIFEST.json and SHA256SUMS before publishing."
+          else
+            gh release create "$tag" dist/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "InkBridge $tag" \
+              --notes "InkBridge $tag. Assets are verified by MANIFEST.json and SHA256SUMS before publishing."
+          fi
+
+  verify:
+    needs: [version, draft]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ needs.version.outputs.tag }}" -R "$GITHUB_REPOSITORY" --dir verify
+      - name: Verify manifest and checksums
+        run: python3 tools/release-manifest.py --dist verify --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --tag "${{ needs.version.outputs.tag }}" --verify
+
+  publish:
+    needs: [version, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ needs.version.outputs.tag }}" -R "$GITHUB_REPOSITORY" --draft=false --latest
+
+  record-build:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record next build number
+        env:
+          GH_TOKEN: ${{ secrets.BUILD_STATE_PAT }}
+          BUILD_STATE_PAT: ${{ secrets.BUILD_STATE_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "BUILD_STATE_PAT not configured; tag floor remains authoritative." >&2
+            exit 0
+          fi
+          python3 .github/actions/release/build-state.py \
+            --version "${{ needs.version.outputs.version }}" \
+            --build "${{ needs.version.outputs.build }}" \
+            --commit "${{ github.sha }}"

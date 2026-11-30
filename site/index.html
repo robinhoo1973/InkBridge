@@ -35,6 +35,10 @@
 <pre><code>curl.exe -fsSL https://robinhoo1973.github.io/InkBridge/install.cmd -o "%TEMP%\inkbridge-install.cmd" &amp;&amp; "%TEMP%\inkbridge-install.cmd"</code></pre>
 
 <p>安装完成后在任意位置运行 <code>inkbridge</code>。</p>
+<h2>Go 二进制版</h2>
+<p>安装器自动选择最新 Go release；没有可用 release 时回退 Python 版。Go 安装包会校验 <code>SHA256SUMS</code>。</p>
+<pre><code>curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | INKBRIDGE_RUNTIME=go bash</code></pre>
+<pre><code>$env:INKBRIDGE_RUNTIME="go"; irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex</code></pre>
 <p><a href="https://github.com/robinhoo1973/InkBridge">GitHub 仓库</a></p>
 </body>
 </html>

@@ -1,0 +1,305 @@
+package library
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
+	"github.com/robinhoo1973/InkBridge/go/internal/convert"
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/state"
+	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+)
+
+const (
+	DefaultCacheSubdir = "koreader/weread/cache"
+	DefaultClipName    = "My Clippings.txt"
+)
+
+// Config holds the state/staging paths used by the Python globals.
+type Config struct {
+	StateDir string
+	StageDir string
+	CacheDir string
+	ClipName string
+}
+
+func DefaultConfig(stateDir string) Config {
+	return Config{
+		StateDir: stateDir,
+		StageDir: filepath.Join(stateDir, "azw3"),
+		CacheDir: DefaultCacheSubdir,
+		ClipName: DefaultClipName,
+	}
+}
+
+// ScanBooks mirrors scan_books.
+func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book {
+	bookState := map[string]any{}
+	if v, ok := stateData["books"].(map[string]any); ok {
+		bookState = v
+	}
+	var books []*model.Book
+	cache := filepath.Join(root, filepath.FromSlash(cfg.CacheDir))
+	if entries, err := os.ReadDir(cache); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			dir := filepath.Join(cache, entry.Name())
+			epubs, _ := filepath.Glob(filepath.Join(dir, "*- full.epub"))
+			sort.Strings(epubs)
+			if len(epubs) == 0 {
+				continue
+			}
+			epub := epubs[0]
+			meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+			title := asString(meta["title"])
+			if title == "" {
+				title = strings.TrimSuffix(filepath.Base(epub), " - full.epub")
+			}
+			author := asString(meta["author"])
+			bid := asString(meta["book_id"])
+			if bid == "" {
+				bid = entry.Name()
+			}
+			shelf := filepath.Join(root, "documents", convert.FatName(title)+".azw3")
+			b := &model.Book{
+				BookID: bid, Title: title, Author: author, EPUBPath: epub,
+				CacheDir: dir, Staged: filepath.Join(cfg.StageDir, bid+".azw3"),
+				Shelf: existing(shelf), CoverURL: firstString(meta, "coverUrl", "cover"),
+				OnKOReader: true, Source: "local", Format: "epub",
+			}
+			entryState, _ := bookState[bid].(map[string]any)
+			applyStale(b, entryState)
+			books = append(books, b)
+		}
+	}
+	// Pi-downloaded EPUBs outside the Kindle cache.
+	piRoot := filepath.Join(cfg.StateDir, "epub")
+	known := map[string]bool{}
+	for _, b := range books {
+		known[b.BookID] = true
+	}
+	if entries, err := os.ReadDir(piRoot); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || known[entry.Name()] {
+				continue
+			}
+			dir := filepath.Join(piRoot, entry.Name())
+			epubs, _ := filepath.Glob(filepath.Join(dir, "*.epub"))
+			sort.Strings(epubs)
+			if len(epubs) == 0 {
+				continue
+			}
+			epub := epubs[0]
+			title := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(epub), " - full.epub"), ".epub")
+			shelf := filepath.Join(root, "documents", convert.FatName(title)+".azw3")
+			b := &model.Book{
+				BookID: entry.Name(), Title: title, EPUBPath: epub, CacheDir: dir,
+				Staged: filepath.Join(cfg.StageDir, entry.Name()+".azw3"),
+				Shelf:  existing(shelf), Source: "local", Format: "epub",
+			}
+			entryState, _ := bookState[entry.Name()].(map[string]any)
+			applyStale(b, entryState)
+			books = append(books, b)
+		}
+	}
+	return books
+}
+
+func applyStale(b *model.Book, entry map[string]any) {
+	epubInfo, err := os.Stat(b.EPUBPath)
+	if err != nil {
+		return
+	}
+	recorded := intValue(entry["epub_size"])
+	recordedMtime := intValue(entry["epub_mtime"])
+	recordedShelf := intValue(entry["shelf_size"])
+	var shelfSize int64
+	if b.Shelf != "" {
+		if info, err := os.Stat(b.Shelf); err == nil {
+			shelfSize = info.Size()
+		}
+	}
+	epubChanged := (recorded != nil && *recorded != epubInfo.Size()) ||
+		(recordedMtime != nil && *recordedMtime != epubInfo.ModTime().Unix())
+	shelfChanged := recordedShelf != nil && shelfSize > 0 && *recordedShelf != shelfSize
+	stagedOutdated := false
+	if recorded == nil && recordedMtime == nil {
+		if info, err := os.Stat(b.Staged); err == nil && info.ModTime().Before(epubInfo.ModTime()) {
+			stagedOutdated = true
+		}
+	}
+	b.Stale = epubChanged || shelfChanged || stagedOutdated
+	switch {
+	case b.Shelf != "" && !b.Stale:
+		b.Status = "已入书架"
+	case b.Stale:
+		b.Status = "有更新"
+	case fileExists(b.Staged):
+		b.Status = "已转换待复制"
+	default:
+		b.Status = "待转换"
+	}
+}
+
+func AttachNotes(books []*model.Book, clips []*clippings.Clipping, ledger map[string]any) {
+	groups := clippings.GroupAndPair(clips)
+	matched := map[string][]*model.Clipping{}
+	for _, group := range groups {
+		b := clippings.MatchGroupToBook(books, group.Title, group.Author)
+		if b != nil {
+			matched[b.BookID] = append(matched[b.BookID], group.Items...)
+		}
+	}
+	seen := map[string]any{}
+	if v, ok := ledger["annotations"].(map[string]any); ok {
+		seen = v
+	}
+	for _, b := range books {
+		items := matched[b.BookID]
+		if len(items) == 0 {
+			continue
+		}
+		b.NotesCount = len(items)
+		b.NewNotes = nil
+		for _, c := range items {
+			key := c.StableKey()
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			if _, ok := seen[b.BookID+":"+key]; ok {
+				continue
+			}
+			b.NewNotes = append(b.NewNotes, c)
+		}
+	}
+}
+
+// RefreshLibrary mirrors refresh_library.
+func RefreshLibrary(root string, stateData, ledger map[string]any, session *weread.Session, cfg Config, withRemote bool) ([]*model.Book, []*model.Book, []*clippings.Clipping, error) {
+	books := ScanBooks(root, stateData, cfg)
+	clipPath := filepath.Join(root, "documents", cfg.ClipName)
+	clips, _ := clippings.ReadFile(clipPath)
+	AttachNotes(books, clips, ledger)
+	var remote []*model.Book
+	var fetchErr error
+	if session != nil && withRemote {
+		if shelf, err := weread.FetchShelfBooks(session); err != nil {
+			fetchErr = err
+		} else {
+			ids := map[string]bool{}
+			covers := map[string]string{}
+			local := map[string]bool{}
+			for _, b := range shelf {
+				ids[b.BookID] = true
+				covers[b.BookID] = b.CoverURL
+			}
+			for _, b := range books {
+				local[b.BookID] = true
+				b.InWeRead = ids[b.BookID]
+				if b.CoverURL == "" {
+					b.CoverURL = covers[b.BookID]
+				}
+			}
+			for _, b := range shelf {
+				if !local[b.BookID] {
+					remote = append(remote, b)
+				}
+			}
+		}
+	}
+	return books, remote, clips, fetchErr
+}
+
+// BuildCatalog merges remote, KOReader and Kindle views.
+func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model.Book {
+	byID := map[string]*model.Book{}
+	for _, b := range local {
+		byID[b.BookID] = b
+	}
+	var out []*model.Book
+	for _, r := range remote {
+		if b := byID[r.BookID]; b != nil {
+			delete(byID, r.BookID)
+			b.InWeRead = true
+			if b.CoverURL == "" {
+				b.CoverURL = r.CoverURL
+			}
+			out = append(out, b)
+			continue
+		}
+		r.InWeRead = true
+		r.Staged = filepath.Join(cfg.StageDir, r.BookID+".azw3")
+		shelf := filepath.Join(root, "documents", convert.FatName(r.Title)+".azw3")
+		if fileExists(shelf) {
+			r.Shelf = shelf
+			r.Status = "已入书架"
+		} else if fileExists(r.Staged) {
+			r.Status = "已转换待复制"
+		}
+		out = append(out, r)
+	}
+	for _, b := range local {
+		if byID[b.BookID] == b {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func existing(path string) string {
+	if fileExists(path) {
+		return path
+	}
+	return ""
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func asString(v any) string {
+	if v == nil {
+		return ""
+	}
+	s := fmt.Sprint(v)
+	if s == "<nil>" {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func firstString(m map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if s, ok := m[key].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func intValue(v any) *int64 {
+	switch x := v.(type) {
+	case float64:
+		n := int64(x)
+		return &n
+	case int64:
+		n := x
+		return &n
+	case int:
+		n := int64(x)
+		return &n
+	case string:
+		if n, err := strconv.ParseInt(x, 10, 64); err == nil {
+			return &n
+		}
+	}
+	return nil
+}

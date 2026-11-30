@@ -1,0 +1,70 @@
+package library
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+)
+
+func TestScanAndAttach(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	cache := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	epub := filepath.Join(cache, "书名 - full.epub")
+	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(root, "documents")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shelf := filepath.Join(docs, "书名.azw3")
+	if err := os.WriteFile(shelf, []byte("azw3-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig(stateDir)
+	epubInfo, err := os.Stat(epub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateData := map[string]any{"books": map[string]any{
+		"b1": map[string]any{
+			"epub_size":  float64(epubInfo.Size()),
+			"epub_mtime": float64(epubInfo.ModTime().Unix()),
+			"shelf_size": float64(9),
+		},
+	}}
+	books := ScanBooks(root, stateData, cfg)
+	if len(books) != 1 || books[0].Status != "已入书架" {
+		t.Fatalf("books = %#v", books)
+	}
+	clipPath := filepath.Join(docs, "My Clippings.txt")
+	text := "书名 (作者)\r\n- 您的位置 #10-12 | 添加于 2026-11-20\r\n高亮\r\n==========\r\n"
+	if err := os.WriteFile(clipPath, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ledger := map[string]any{"annotations": map[string]any{}}
+	refreshed, _, _, _ := RefreshLibrary(root, stateData, ledger, nil, cfg, false)
+	if len(refreshed) != 1 || refreshed[0].NotesCount != 1 || len(refreshed[0].NewNotes) != 1 {
+		t.Fatalf("notes = %#v", refreshed)
+	}
+}
+
+func TestBuildCatalog(t *testing.T) {
+	root := t.TempDir()
+	cfg := DefaultConfig(t.TempDir())
+	local := []*model.Book{{BookID: "1", Title: "本地"}}
+	remote := []*model.Book{{BookID: "1", Title: "网络", CoverURL: "cover"}, {BookID: "2", Title: "新书", Staged: filepath.Join(root, "x.azw3")}}
+	out := BuildCatalog(root, local, remote, cfg)
+	if len(out) != 2 || !out[0].InWeRead || out[0].CoverURL != "cover" {
+		t.Fatalf("catalog = %#v", out)
+	}
+}

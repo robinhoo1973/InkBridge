@@ -1,0 +1,113 @@
+package notes
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+)
+
+// Record mirrors one annotation record in the Python notes pipeline.
+type Record struct {
+	Kind         string `json:"kind"`
+	Text         string `json:"text"`
+	Note         string `json:"note"`
+	Location     *int   `json:"location"`
+	LocationEnd  *int   `json:"location_end"`
+	Added        string `json:"added"`
+	ChapterTitle string `json:"chapter_title"`
+	ChapterHref  string `json:"chapter_href"`
+	Matched      bool   `json:"matched"`
+	Key          string `json:"key"`
+}
+
+// Extract mirrors extract_notes_for.
+func Extract(b *model.Book) []Record {
+	var idx *epub.Index
+	if b.EPUBPath != "" {
+		idx, _ = epub.Load(b.EPUBPath)
+	}
+	records := make([]Record, 0, len(b.NewNotes))
+	for _, c := range b.NewNotes {
+		var chapter *epub.Chapter
+		var unique bool
+		if idx != nil {
+			chapter, unique = idx.FindText(c.Text)
+		}
+		r := Record{
+			Kind: c.Kind, Text: c.Text, Note: c.Note,
+			Location: c.Location, LocationEnd: c.LocationEnd, Added: c.Added,
+			Matched: chapter != nil && unique,
+			Key:     b.BookID + ":" + c.StableKey(),
+		}
+		if chapter != nil {
+			r.ChapterTitle = chapter.Title
+			r.ChapterHref = chapter.Href
+		}
+		records = append(records, r)
+	}
+	return records
+}
+
+// WriteFiles mirrors write_notes_files.
+func WriteFiles(notesDir string, b *model.Book, records []Record) (string, error) {
+	outDir := filepath.Join(notesDir, b.BookID)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", err
+	}
+	payload := map[string]any{
+		"book_id": b.BookID, "title": b.Title, "author": b.Author,
+		"annotations": records,
+	}
+	if err := writeJSON(filepath.Join(outDir, "kindle-notes.json"), payload); err != nil {
+		return "", err
+	}
+	md := "# " + b.Title + "\n\n作者：" + b.Author + "\n来源：Kindle 原生阅读器 My Clippings\n\n"
+	for i, r := range records {
+		chapter := r.ChapterTitle
+		if chapter == "" {
+			chapter = "未知章节"
+		}
+		suffix := ""
+		if !r.Matched {
+			suffix = "（未定位）"
+		}
+		md += fmt.Sprintf("## %d. %s%s\n\n", i+1, chapter, suffix)
+		if r.Location != nil {
+			loc := fmt.Sprint(*r.Location)
+			if r.LocationEnd != nil && *r.LocationEnd != *r.Location {
+				loc += "-" + fmt.Sprint(*r.LocationEnd)
+			}
+			md += "- 位置：" + loc + "\n"
+		}
+		if r.Added != "" {
+			md += "- 时间：" + r.Added + "\n"
+		}
+		md += "\n> " + r.Text + "\n\n"
+		if r.Note != "" {
+			md += "笔记：\n\n" + r.Note + "\n\n"
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "kindle-notes.md"), []byte(md), 0o644); err != nil {
+		return "", err
+	}
+	// Cache copy; the plugin ignores this file.
+	if b.CacheDir != "" {
+		_ = writeJSON(filepath.Join(b.CacheDir, "kindle-annotations.json"), map[string]any{"annotations": records})
+	}
+	return outDir, nil
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}

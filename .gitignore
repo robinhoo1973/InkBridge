@@ -9,3 +9,9 @@ dist/
 state/
 covers/
 *.ico
+
+# Go build outputs
+go/inkbridge
+go/inkbridge.exe
+go/inkbridge-gui
+go/inkbridge-gui.exe

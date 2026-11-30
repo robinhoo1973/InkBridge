@@ -75,6 +75,56 @@ MOUNT_LABEL = "Kindle"
 CACHE_SUBDIR = Path("koreader/weread/cache")
 CLIPPINGS_NAME = "My Clippings.txt"
 
+# ---------------------------------------------------------------- version
+
+EMBEDDED_VERSION = "1.2.0"
+__version__ = EMBEDDED_VERSION
+
+
+def _read_release_info() -> tuple[str, int]:
+    version, build = EMBEDDED_VERSION, 0
+    here = Path(__file__).resolve().parent
+    candidates = [here, Path.cwd()]
+    for base in candidates:
+        info = base / "build-info.json"
+        if info.is_file():
+            try:
+                data = json.loads(info.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    version = str(data.get("version") or version)
+                    build = int(data.get("build") or 0)
+                    break
+            except Exception:
+                continue
+    if build == 0:
+        for base in candidates:
+            vf = base / "version.txt"
+            if vf.is_file():
+                try:
+                    text = vf.read_text(encoding="utf-8").strip()
+                    if re.fullmatch(r"\d+\.\d+\.\d+", text):
+                        version = text
+                except Exception:
+                    pass
+                break
+    env_version = os.environ.get("INKBRIDGE_VERSION", "").strip()
+    if env_version:
+        version = env_version
+    try:
+        env_build = int(os.environ.get("INKBRIDGE_BUILD", "0"))
+    except ValueError:
+        env_build = 0
+    if env_build > 0:
+        build = env_build
+    return version, build
+
+
+VERSION, BUILD = _read_release_info()
+
+
+def format_version() -> str:
+    return f"{VERSION}-r{BUILD}" if BUILD > 0 else VERSION
+
 
 # ---------------------------------------------------------------- utilities
 
@@ -3674,7 +3724,7 @@ def run_gui(args: argparse.Namespace) -> int:
                     root.iconphoto(True, root._app_icon_img)
                 except Exception:
                     pass
-        root.title("Kindle × 微信读书 同步工具  v1.2.0")
+        root.title(f"Kindle × 微信读书 同步工具  v{format_version()}")
         root.geometry("1100x620")
         root.minsize(760, 420)
 
@@ -3781,7 +3831,7 @@ class _GuiApp:
         self.filter_var = tk.StringVar()
         self.filter_var.trace_add("write", lambda *_: self.refill_grid())
 
-        root.title("Kindle × 微信读书 同步工具  v1.2.0")
+        root.title(f"Kindle × 微信读书 同步工具  v{format_version()}")
         root.geometry("1180x760")
         root.minsize(820, 560)
         root.configure(bg=self.pal["bg"])
@@ -4968,7 +5018,7 @@ def curses_setup(stdscr) -> None:
 
 
 def curses_chrome(stdscr, h: int, w: int, footer_left: str, footer_right: str) -> None:
-    title = "Kindle × 微信读书 同步工具   v1.2.0"
+    title = f"Kindle × 微信读书 同步工具   v{format_version()}"
     inner_w = w - 2
     try:
         stdscr.addnstr(1, max(1, (w - disp_width(title)) // 2), disp_truncate(title, w - 2), w - 2, curses.A_BOLD)
@@ -5162,7 +5212,7 @@ def curses_app(stdscr, root: Path, state: dict[str, Any], ledger: dict[str, Any]
             stdscr.refresh()
             return
         inner_w = w - 2
-        title = "Kindle × 微信读书 同步工具   v1.2.0"
+        title = f"Kindle × 微信读书 同步工具   v{format_version()}"
         try:
             stdscr.addnstr(1, max(1, (w - disp_width(title)) // 2), disp_truncate(title, w - 2), w - 2, curses.A_BOLD)
         except curses.error:
@@ -5441,13 +5491,13 @@ def interactive(root: Path, state: dict[str, Any], ledger: dict[str, Any], args:
         )
         if tui_ok():
             clear_terminal()
-            print(f"{APP}  v1.2.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"{APP}  v{format_version()}   {time.strftime('%Y-%m-%d %H:%M:%S')}")
             chosen = dialog_catalog(catalog, ledger)
             if chosen is not None:
                 dialog_msgbox(f"图书详情 · {chosen.title}", book_detail(chosen, ledger))
                 continue
         else:
-            print(f"{APP}  v1.2.0   {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"{APP}  v{format_version()}   {time.strftime('%Y-%m-%d %H:%M:%S')}")
             print_catalog(catalog, ledger)
         tag = dialog_menu(
             "Kindle × 微信读书",
@@ -5625,7 +5675,7 @@ def main() -> int:
     p.add_argument("--tui", action="store_true", help="强制使用终端界面（curses）")
     p.add_argument("--foreground", action="store_true", help="GUI 不转入后台，占用当前终端")
     p.add_argument("--yes", action="store_true", help="非交互确认")
-    p.add_argument("--version", action="version", version="1.2.0")
+    p.add_argument("--version", action="version", version=format_version())
     args = p.parse_args()
     enable_windows_console()
     global UI_PLAIN

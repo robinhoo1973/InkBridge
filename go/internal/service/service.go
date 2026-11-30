@@ -1,0 +1,444 @@
+// Package service holds the UI-independent InkBridge workflows shared by the
+// CLI, TUI, and GUI. It owns the Kindle mount, state files, WeRead session and
+// catalog so each front end does not reimplement the same policy.
+package service
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
+	"github.com/robinhoo1973/InkBridge/go/internal/config"
+	"github.com/robinhoo1973/InkBridge/go/internal/convert"
+	"github.com/robinhoo1973/InkBridge/go/internal/deps"
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
+	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
+	"github.com/robinhoo1973/InkBridge/go/internal/library"
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/notes"
+	"github.com/robinhoo1973/InkBridge/go/internal/omni"
+	"github.com/robinhoo1973/InkBridge/go/internal/state"
+	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+)
+
+// NoKindleRoot is the placeholder Python uses while no Kindle is mounted.
+const NoKindleRoot = "__no_kindle__"
+
+// Options control how the app opens.
+type Options struct {
+	Root      string
+	StateDir  string
+	Settings  string
+	KeepMount bool
+	Mount     bool
+}
+
+// App is one InkBridge runtime: state, session and optional Kindle root.
+type App struct {
+	Root        string
+	Paths       config.Paths
+	State       map[string]any
+	Ledger      map[string]any
+	Settings    string
+	Session     *weread.Session
+	Config      library.Config
+	MountedHere bool
+
+	mu   sync.Mutex
+	keep bool
+}
+
+// Open loads state and, when possible, mounts a connected Kindle. A missing
+// Kindle is not fatal: the GUI starts with the pi/state cache and polls USB.
+func Open(opts Options) (*App, error) {
+	paths := config.Default()
+	if opts.StateDir != "" {
+		paths.StateDir = opts.StateDir
+		paths.StageDir = filepath.Join(paths.StateDir, "azw3")
+		paths.NotesDir = filepath.Join(paths.StateDir, "notes")
+		paths.StateFile = filepath.Join(paths.StateDir, config.StateFileName)
+		paths.Ledger = filepath.Join(paths.StateDir, config.LedgerFileName)
+	}
+	app := &App{Root: NoKindleRoot, Paths: paths, keep: opts.KeepMount}
+	app.Config = library.DefaultConfig(paths.StateDir)
+	app.Config.StageDir = paths.StageDir
+	if opts.Root != "" {
+		info, err := os.Stat(opts.Root)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("根目录不存在: %s", opts.Root)
+		}
+		app.Root = opts.Root
+	} else if opts.Mount {
+		if root, mounted, err := kindle.EnsureMounted(); err == nil {
+			app.Root, app.MountedHere = root, mounted
+		}
+	}
+	app.Settings = opts.Settings
+	if app.Settings == "" && app.Root != NoKindleRoot {
+		app.Settings = filepath.Join(app.Root, "koreader", "settings", "weread.lua")
+	}
+	app.State = state.Load(paths.StateFile, map[string]any{"books": map[string]any{}})
+	app.Ledger = state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}})
+	app.reloadSessionLocked()
+	return app, nil
+}
+
+func (a *App) reloadSessionLocked() {
+	session, err := weread.NewSession(a.Settings)
+	if err != nil {
+		a.Session = nil
+		return
+	}
+	session.EnsureAuth()
+	a.Session = session
+}
+
+// Adopt wraps callers that already resolved the Kindle root, state and
+// session (the CLI does this before dispatching to the TUI).
+func Adopt(root string, paths config.Paths, st, ledger map[string]any, settings string, session *weread.Session) *App {
+	if root == "" {
+		root = NoKindleRoot
+	}
+	app := &App{
+		Root: root, Paths: paths, State: st, Ledger: ledger,
+		Settings: settings, Session: session,
+	}
+	app.Config = library.DefaultConfig(paths.StateDir)
+	app.Config.StageDir = paths.StageDir
+	return app
+}
+
+func (a *App) session() *weread.Session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Session
+}
+
+// HasSession reports whether a WeRead session is available.
+func (a *App) HasSession() bool { return a.session() != nil }
+
+// ReloadSession picks up a fresh weread-omni login.
+func (a *App) ReloadSession() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reloadSessionLocked()
+}
+
+// SetRoot switches the active Kindle root, or the no-Kindle placeholder.
+func (a *App) SetRoot(root string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if root == "" {
+		root = NoKindleRoot
+	}
+	a.Root = root
+	if a.Settings == "" && root != NoKindleRoot {
+		a.Settings = filepath.Join(root, "koreader", "settings", "weread.lua")
+	}
+	a.reloadSessionLocked()
+}
+
+// AttachKindle switches to a newly connected Kindle and reloads the plugin
+// session settings from that volume.
+func (a *App) AttachKindle(root string, mountedHere bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Root = root
+	a.MountedHere = mountedHere
+	if root != "" {
+		a.Settings = filepath.Join(root, "koreader", "settings", "weread.lua")
+	}
+	a.reloadSessionLocked()
+}
+
+// RootPath returns the real Kindle root or "" when no Kindle is mounted.
+func (a *App) RootPath() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.Root == NoKindleRoot {
+		return ""
+	}
+	return a.Root
+}
+
+// SaveState persists the JSON state/ledger using the same formats as Python.
+func (a *App) SaveState() error {
+	if err := state.Save(a.Paths.StateFile, a.State); err != nil {
+		return err
+	}
+	return state.Save(a.Paths.Ledger, a.Ledger)
+}
+
+// Catalog merges the local cache with the WeRead shelf.
+func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
+	session := a.session()
+	a.mu.Lock()
+	root, cfg := a.Root, a.Config
+	a.mu.Unlock()
+	books, remote, _, err := library.RefreshLibrary(root, a.State, a.Ledger, session, cfg, withRemote && session != nil)
+	return library.BuildCatalog(root, books, remote, cfg), err
+}
+
+// Refresh clippings and notes for an already loaded catalog.
+func (a *App) RefreshNotes(books []*model.Book) {
+	clips, _ := clippings.ReadFile(a.Paths.ClipFile(a.Root))
+	library.AttachNotes(books, clips, a.Ledger)
+}
+
+// Download builds the EPUB for b into the KOReader cache when mounted, or the
+// pi/state cache otherwise.
+func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, total int, label string)) (*model.Book, error) {
+	session := a.session()
+	if session == nil {
+		return b, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
+	}
+	targetDir := filepath.Join(a.Paths.StateDir, "epub", b.BookID)
+	a.mu.Lock()
+	root := a.Root
+	a.mu.Unlock()
+	if root != "" && root != NoKindleRoot {
+		if info, err := os.Stat(filepath.Join(root, "koreader")); err == nil && info.IsDir() {
+			targetDir = filepath.Join(root, "koreader", "weread", "cache", b.BookID)
+		}
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return b, err
+	}
+	out := filepath.Join(targetDir, convert.FatName(b.Title)+" - full.epub")
+	if b.EPUBPath == "" {
+		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
+			b.EPUBPath = out
+			b.CacheDir = targetDir
+			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
+			b.Status = "待转换"
+			return b, nil
+		}
+	}
+	if b.EPUBPath != "" && b.EPUBPath != out {
+		if info, err := os.Stat(b.EPUBPath); err == nil && !info.IsDir() {
+			if err := copyAtomic(b.EPUBPath, out); err != nil {
+				return b, err
+			}
+			if meta, err := os.ReadFile(filepath.Join(filepath.Dir(b.EPUBPath), "metadata.json")); err == nil {
+				_ = os.WriteFile(filepath.Join(targetDir, "metadata.json"), meta, 0o644)
+			}
+			b.EPUBPath = out
+			b.CacheDir = targetDir
+			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
+			b.Status = "待转换"
+			return b, nil
+		}
+	}
+	err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, out, epub.Options{
+		Context:  ctx,
+		Progress: progress,
+		Logf:     func(string, ...any) {},
+	})
+	if err != nil {
+		return b, err
+	}
+	b.EPUBPath = out
+	b.CacheDir = targetDir
+	b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
+	b.Status = "待转换"
+	return b, state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
+		"book_id": b.BookID, "title": b.Title, "author": b.Author,
+		"format": "epub", "cached_full_book": out, "cached_file": out,
+		"cached_chapters": map[string]any{}, "source": "weread-network",
+		"cover": b.CoverURL, "coverUrl": b.CoverURL,
+		"downloaded_at": time.Now().Unix(),
+	})
+}
+
+// Convert converts the cached EPUB and copies it to the Kindle shelf.
+func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, total int, label string)) error {
+	a.mu.Lock()
+	root := a.Root
+	a.mu.Unlock()
+	if root == "" || root == NoKindleRoot {
+		return fmt.Errorf("未检测到 Kindle")
+	}
+	if b.EPUBPath == "" {
+		return fmt.Errorf("请先下载: %s", b.Title)
+	}
+	if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+		return err
+	}
+	return a.SaveState()
+}
+
+// PrepareKindle downloads and converts when no Kindle is attached, leaving an
+// AZW3 in the staging directory.
+func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
+	if b.EPUBPath == "" {
+		if _, err := a.Download(ctx, b, nil); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+		return nil
+	}
+	return convert.ConvertBook(ctx, b)
+}
+
+// DeleteKOReader removes the EPUB and KOReader sidecar for b.
+func (a *App) DeleteKOReader(b *model.Book) error {
+	if b.EPUBPath != "" {
+		_ = os.Remove(b.EPUBPath)
+		sidecar := strings.TrimSuffix(b.EPUBPath, filepath.Ext(b.EPUBPath)) + ".sdr"
+		_ = os.RemoveAll(sidecar)
+	}
+	b.EPUBPath = ""
+	b.OnKOReader = false
+	b.Status = "待转换"
+	return nil
+}
+
+// DeleteKindle removes the shelf AZW3 and its .sdr directory.
+func (a *App) DeleteKindle(b *model.Book) error {
+	if b.Shelf != "" {
+		_ = os.Remove(b.Shelf)
+		sidecar := filepath.Join(filepath.Dir(b.Shelf), strings.TrimSuffix(filepath.Base(b.Shelf), filepath.Ext(b.Shelf))+".sdr")
+		_ = os.RemoveAll(sidecar)
+	}
+	b.Shelf = ""
+	b.Status = "已转换待复制"
+	if books, ok := a.State["books"].(map[string]any); ok {
+		if entry, ok := books[b.BookID].(map[string]any); ok {
+			entry["shelf_size"] = nil
+		}
+	}
+	return a.SaveState()
+}
+
+func copyAtomic(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".part"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// Notes exports the new clippings for b and persists the ledger.
+func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
+	records := notes.Extract(b)
+	out, err := notes.WriteFiles(a.Paths.NotesDir, b, records)
+	if err != nil {
+		return "", nil, err
+	}
+	return out, records, a.SaveState()
+}
+
+// Upload pushes exported notes through weread-omni. Callers should ensure the
+// user is logged in; Upload never launches an interactive login.
+func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed int, err error) {
+	if len(records) == 0 {
+		return 0, 0, 0, nil
+	}
+	if !omni.Healthy(a.Paths.StateDir) {
+		if err := deps.InstallOmni(a.Paths); err != nil {
+			return 0, 0, len(records), fmt.Errorf("weread-omni 无法运行且自动重装失败: %w", err)
+		}
+	}
+	if !omni.LoggedIn(a.Paths.StateDir) {
+		return 0, 0, len(records), fmt.Errorf("微信读书未登录，无法上传笔记")
+	}
+	a.mu.Lock()
+	settings := a.Settings
+	a.mu.Unlock()
+	ok, skipped, failed = omni.Upload(a.Paths.StateDir, settings, b, records, a.Ledger, a.SaveState)
+	if err := a.SaveState(); err != nil {
+		return ok, skipped, failed, err
+	}
+	return ok, skipped, failed, nil
+}
+
+// StartLogin launches the streaming QR login.
+func (a *App) StartLogin() (*omni.LoginSession, error) {
+	if !omni.Healthy(a.Paths.StateDir) {
+		if err := deps.InstallOmni(a.Paths); err != nil {
+			return nil, fmt.Errorf("weread-omni 无法运行且自动重装失败: %w", err)
+		}
+	}
+	return omni.StartLogin(a.Paths.StateDir)
+}
+
+// Cover returns a cached cover image, downloading it with the authenticated
+// WeRead session on first use. Non-WeRead hosts never receive the cookie jar.
+func (a *App) Cover(ctx context.Context, b *model.Book) ([]byte, error) {
+	session := a.session()
+	if b.CoverURL == "" || session == nil {
+		return nil, fmt.Errorf("无封面")
+	}
+	sum := sha1.Sum([]byte(b.CoverURL))
+	cache := filepath.Join(a.Paths.StateDir, "covers", b.BookID+"-"+hex.EncodeToString(sum[:6])+".img")
+	if data, err := os.ReadFile(cache); err == nil && len(data) > 0 {
+		return data, nil
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		data, err := session.Asset(b.CoverURL, weread.Origin+"/")
+		ch <- result{data, err}
+	}()
+	var data []byte
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		data = r.data
+	}
+	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return nil, fmt.Errorf("封面不是图片")
+	}
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
+		tmp := cache + ".part"
+		if os.WriteFile(tmp, data, 0o644) == nil {
+			_ = os.Rename(tmp, cache)
+		}
+	}
+	return data, nil
+}
+
+// Login returns the streaming login helper; tests can replace it.
+var Login = func(a *App) (*omni.LoginSession, error) { return a.StartLogin() }
+
+// Close unmounts the Kindle only when this process mounted it.
+func (a *App) Close() {
+	a.mu.Lock()
+	mounted, root := a.MountedHere, a.Root
+	a.mu.Unlock()
+	if mounted && !a.keep {
+		kindle.Unmount(root)
+	}
+}
