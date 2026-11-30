@@ -404,13 +404,53 @@ func markBool(ok bool) string {
 
 func runDoctor(paths config.Paths) int {
 	fmt.Println("inkbridge Go 环境检查")
-	part, ok := kindle.FindPartition()
-	fmt.Printf("  [%s] Kindle 分区: %s\n", okMark(ok), partitionText(part, ok))
-	fmt.Printf("  [%s] Calibre ebook-convert: %s\n", okMark(convert.FindEbookConvert() != ""), firstNonEmpty(convert.FindEbookConvert(), "缺失"))
+	part, found := kindle.FindPartition()
+	ok := found
+	fmt.Printf("  [%s] Kindle 分区: %s\n", okMark(found), partitionText(part, found))
+
+	var root string
+	if found {
+		mounted, mountedHere, err := kindle.EnsureMounted()
+		if err != nil {
+			ok = false
+			fmt.Printf("  [FAIL] 挂载 Kindle: %v\n", err)
+		} else {
+			root = mounted
+			if mountedHere {
+				defer kindle.Unmount(root)
+			}
+			fmt.Printf("  [OK] Kindle 挂载点: %s\n", root)
+		}
+	}
+	if root != "" {
+		cache := paths.CacheDir(root)
+		if info, err := os.Stat(cache); err == nil && info.IsDir() {
+			fmt.Printf("  [OK] KOReader 缓存: %s\n", cache)
+		} else {
+			ok = false
+			fmt.Printf("  [FAIL] KOReader 缓存: %s（缺失）\n", cache)
+		}
+		if info, err := os.Stat(paths.ClipFile(root)); err == nil && !info.IsDir() {
+			fmt.Printf("  [OK] My Clippings.txt: %s\n", paths.ClipFile(root))
+		} else {
+			ok = false
+			fmt.Printf("  [FAIL] My Clippings.txt: %s（缺失）\n", paths.ClipFile(root))
+		}
+	}
+
+	for _, status := range deps.Statuses(paths) {
+		fmt.Printf("  [%s] %s: %s\n", okMark(status.OK), status.Label, status.Detail)
+		ok = ok && status.OK
+	}
 	omniPath := omni.Find(paths.StateDir)
-	fmt.Printf("  [%s] weread-omni: %s\n", okMark(omniPath != ""), firstNonEmpty(omniPath, "缺失"))
-	fmt.Printf("  [%s] weread 登录令牌: %s\n", okMark(weread.EinkTokens() != nil), boolText(weread.EinkTokens() != nil))
-	return boolExit(!ok || convert.FindEbookConvert() == "" || omniPath == "")
+	if omniPath != "" {
+		loggedIn := omni.LoggedIn(paths.StateDir)
+		fmt.Printf("  [%s] weread-omni 登录: %s\n", okMark(loggedIn), boolText(loggedIn))
+		ok = ok && loggedIn
+	}
+	hasTokens := weread.EinkTokens() != nil
+	fmt.Printf("  [%s] weread 登录令牌: %s\n", okMark(hasTokens), boolText(hasTokens))
+	return boolExit(!ok)
 }
 
 func runCheckDeps(paths config.Paths) int {
