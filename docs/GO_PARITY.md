@@ -134,7 +134,17 @@ release-smoke 在三个平台安装已发布包：
 - macOS：安装已发布 `.pkg` 并执行已安装 CLI；GUI 构建由 macOS 上的
   headless Fyne 测试覆盖。
 
-macOS 托管 runner 没有可用的 NSGL pixel format，启动真实窗口会报
-`NSGL: Failed to find a suitable pixel format`。这是 runner 图形环境限制，
-不是应用逻辑差异；真实 macOS 窗口需在带桌面会话的机器上人工验收。Windows
-和 Linux 已用已发布二进制完成真实窗口启动验证。
+macOS 托管 runner（arm64 与 Intel 均实测）没有可用的 NSGL pixel format，
+启动真实窗口会报 `NSGL: Failed to find a suitable pixel format`。这是 runner
+图形环境限制，不是应用逻辑差异；Windows 和 Linux 已用已发布二进制完成真实
+窗口启动验证。
+
+macOS 人工验收（任意带桌面会话的 Mac）：
+
+```bash
+sudo installer -pkg inkbridge_1.2.0-r1_macos_arm64_go.pkg -target /  # Intel 用 amd64
+open /Applications/InkBridge.app
+```
+
+检查项：封面网格出现、搜索可过滤、详情面板可选中、扫码登录窗口可打开、
+关闭窗口后进程退出、`~/Library/Application Support/kindle-weread-sync` 可写。
