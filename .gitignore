@@ -6,8 +6,8 @@ build/
 dist/
 *.zip
 .env
-state/
-covers/
+/state/
+/covers/
 *.ico
 
 # Go build outputs
