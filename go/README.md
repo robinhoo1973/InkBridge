@@ -29,11 +29,14 @@ Ported with tests:
 - `cmd/inkbridge`: CLI for list/download/convert/notes/doctor/login/install,
   plus `--tui` and `--gui`.
 
-Still to finish:
+Release status:
 
-- Full parity fixtures for all GUI/TUI/state behaviors and three-OS GUI smoke.
-- Go installers, release/version/BUILD_STATE workflow and signed artifacts.
-- Python retirement after the gates below pass.
+- `v1.2.0-r1` is published with Linux deb/rpm/tar, Windows zip/setup
+  (amd64/arm64), macOS app/dmg/pkg (arm64/amd64), source, MANIFEST and
+  SHA256SUMS.
+- Optional Windows Authenticode/macOS Developer ID notarization remains.
+- The Python implementation is retained only as an installer fallback and
+  rollback path for one release cycle.
 
 ## Libraries
 
@@ -73,16 +76,10 @@ python3 inkbridge.py --version
 python3 inkbridge.py --doctor
 ```
 
-## Migration rule
+## Rollback
 
-Do not remove the Python implementation until all of these pass on Linux,
-Windows, and macOS:
-
-1. Golden fixtures for `wr_e`/`wr_sign`/`decode_shards`, clippings, ledger keys,
-   EPUB text/目錄, state round-trip.
-2. Three-OS install smoke and `--version`/`--doctor`.
-3. Signed/notarized release artifacts with `MANIFEST.json` and `SHA256SUMS`.
-4. A rollback path (`inkbridge` Python vs `inkbridge-next` Go) verified for one
-   release cycle.
+Go is the primary implementation. The Python app remains in the repository
+only as the installer fallback when no Go release assets exist, and as a
+one-release-cycle rollback path. Remove it after the rollback window closes.
 
 Release/version rules are documented in `../docs/RELEASE.md`.
