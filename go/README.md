@@ -1,8 +1,9 @@
 # InkBridge Go rewrite
 
-This directory is the incremental Go implementation of InkBridge. Python
-remains the source of truth and parity oracle until the Go rewrite reaches its
-release gate.
+This directory is the shipped Go implementation of InkBridge. The Python
+version is retained as the parity oracle and rollback path, not as the runtime.
+See [`docs/GO_PARITY.md`](../docs/GO_PARITY.md) for the feature-by-feature
+alignment record.
 
 ## Current scope
 
@@ -34,9 +35,10 @@ Release status:
 - `v1.2.0-r1` is published with Linux deb/rpm/tar, Windows zip/setup
   (amd64/arm64), macOS app/dmg/pkg (arm64/amd64), source, MANIFEST and
   SHA256SUMS.
-- Optional Windows Authenticode/macOS Developer ID notarization remains.
-- The Python implementation is retained only as an installer fallback and
-  rollback path for one release cycle.
+- Optional Windows Authenticode/macOS Developer ID notarization remains; it is
+  distribution hardening, not a functional gap.
+- The Python implementation is driveable for rollback, but no installer or Go
+  entry point launches it.
 
 ## Libraries
 
