@@ -62,8 +62,14 @@ jobs:
       - name: Compile
         working-directory: go
         run: |
-            go build -o inkbridge ./cmd/inkbridge
-            go build -o inkbridge-gui ./cmd/inkbridge-gui
+            cli=inkbridge
+            gui=inkbridge-gui
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              cli=inkbridge.exe
+              gui=inkbridge-gui.exe
+            fi
+            go build -o "$cli" ./cmd/inkbridge
+            go build -o "$gui" ./cmd/inkbridge-gui
       - name: Version smoke
         working-directory: go
         shell: bash
