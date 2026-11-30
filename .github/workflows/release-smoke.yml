@@ -25,6 +25,26 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*linux_amd64.deb' --dir dl
           dpkg-deb -x dl/*.deb root
           root/usr/bin/inkbridge --version
+      - name: Launch published GUI under Xvfb
+        env:
+          INKBRIDGE_NO_AUTO_LOGIN: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1 libglx-mesa0 libx11-6 libxrandr2 libxcursor1 libxinerama1 libxi6
+          cat > /tmp/gui-smoke.sh <<'EOF'
+          #!/bin/sh
+          root/usr/lib/inkbridge/inkbridge-gui > /tmp/inkbridge-gui.log 2>&1 &
+          pid=$!
+          sleep 6
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat /tmp/inkbridge-gui.log
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          EOF
+          chmod +x /tmp/gui-smoke.sh
+          xvfb-run -a /tmp/gui-smoke.sh
 
   windows:
     runs-on: windows-latest
@@ -42,6 +62,23 @@ jobs:
           $setup = Get-ChildItem dl/*setup.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$install"
           & (Join-Path $install "inkbridge.exe") --version
+      - name: Launch published GUI
+        shell: pwsh
+        env:
+          INKBRIDGE_NO_AUTO_LOGIN: "1"
+        run: |
+          $install = Join-Path $env:RUNNER_TEMP "inkbridge-release"
+          $gui = Join-Path $install "inkbridge-gui.exe"
+          $out = Join-Path $env:RUNNER_TEMP "inkbridge-gui.out"
+          $err = Join-Path $env:RUNNER_TEMP "inkbridge-gui.err"
+          $p = Start-Process -FilePath $gui -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) {
+            Get-Content $out, $err -ErrorAction SilentlyContinue
+            throw "GUI exited with code $($p.ExitCode)"
+          }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "GUI stayed alive for 8s"
 
   macos:
     runs-on: macos-latest
@@ -56,3 +93,17 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*macos_arm64_go.pkg' --dir dl
           sudo installer -pkg dl/*.pkg -target /
           /Applications/InkBridge.app/Contents/MacOS/inkbridge --version
+      - name: Launch published GUI
+        env:
+          INKBRIDGE_NO_AUTO_LOGIN: "1"
+        run: |
+          log=/tmp/inkbridge-gui.log
+          /Applications/InkBridge.app/Contents/MacOS/inkbridge-gui >"$log" 2>&1 &
+          pid=$!
+          sleep 8
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
