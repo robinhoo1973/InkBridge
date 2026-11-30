@@ -1,6 +1,8 @@
 # Go 版功能对齐清单
 
-范围：Python `inkbridge.py`（v1.2.0）与 Go release（`v1.2.0-r1`）的功能对照。
+范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。发布基线为
+`v1.2.0-r1`；r1 资产已覆盖下载、转换、笔记、GUI、安装与三平台包。main 上
+后续补全的 doctor 检查会进入下一 build，尚未重新发布。
 状态说明：
 
 - **对齐**：Go 具备同等用户可见行为。
