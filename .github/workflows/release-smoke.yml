@@ -100,9 +100,10 @@ jobs:
           launchctl setenv INKBRIDGE_NO_AUTO_LOGIN 1
           open -a /Applications/InkBridge.app
           sleep 8
-          if ! pgrep -f "/Applications/InkBridge.app/Contents/MacOS/inkbridge-gui" >/dev/null; then
+          pgrep -fl inkbridge || true
+          if ! pgrep -x inkbridge-gui >/dev/null; then
             echo "GUI process not found"
-            log show --predicate 'process == "inkbridge-gui"' --last 2m | tail -60 || true
+            log show --predicate 'process == "inkbridge-gui"' --last 2m | tail -80 || true
             exit 1
           fi
-          pkill -f "/Applications/InkBridge.app/Contents/MacOS/inkbridge-gui"
+          pkill -x inkbridge-gui
