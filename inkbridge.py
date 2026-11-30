@@ -123,7 +123,9 @@ def run(
             env=env,
         )
     except FileNotFoundError:
-        raise SystemExit(f"缺少命令: {cmd[0]}")
+        # Must be an Exception subclass: callers catch Exception, and a
+        # SystemExit raised inside a worker thread silently kills the thread.
+        raise RuntimeError(f"缺少命令: {cmd[0]}") from None
     if check and r.returncode != 0:
         out = (r.stdout or "") + (r.stderr or "")
         raise RuntimeError(f"命令失败 ({r.returncode}): {' '.join(cmd)}\n{out.strip()[-2000:]}")
@@ -132,7 +134,13 @@ def run(
 
 def sudo(cmd: list[str]) -> subprocess.CompletedProcess:
     """尽量免密 sudo；失败时允许交互输入密码。"""
-    r = subprocess.run(["sudo", "-n", *cmd], text=True, capture_output=True)
+    if not IS_WINDOWS and hasattr(os, "geteuid") and os.geteuid() == 0:
+        # Already root (e.g. Alpine/BusyBox, which usually has no sudo).
+        return subprocess.run(cmd, text=True, capture_output=True)
+    try:
+        r = subprocess.run(["sudo", "-n", *cmd], text=True, capture_output=True)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(cmd, 127, "", "未找到 sudo 命令")
     if r.returncode != 0 and sys.stdin.isatty():
         r = subprocess.run(["sudo", *cmd], text=True, capture_output=True)
     return r
@@ -150,7 +158,9 @@ def check_cancel(cancel: threading.Event | None) -> None:
 def load_json(path: Path, default: Any) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # OSError covers missing/unreadable files; ValueError covers both
+        # JSONDecodeError and UnicodeDecodeError from a corrupted file.
         return default
 
 
@@ -175,11 +185,12 @@ def fat_name(title: str) -> str:
 def human_size(n: int | None) -> str:
     if not n:
         return "-"
+    size = float(n)
     for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f}{unit}" if unit == "B" else f"{n/1024:.1f}{unit}".replace(".0", "")
-        n /= 1024  # type: ignore[assignment]
-    return str(n)
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f}{unit}" if unit == "B" else f"{size:.1f}{unit}".replace(".0", "")
+        size /= 1024
+    return str(size)
 
 
 def disp_width(text: str) -> int:
@@ -194,6 +205,8 @@ def disp_width(text: str) -> int:
 
 def disp_truncate(text: str, width: int) -> str:
     text = str(text)
+    if width <= 0:
+        return ""
     if disp_width(text) <= width:
         return text
     out: list[str] = []
@@ -334,11 +347,17 @@ def ensure_mounted() -> tuple[Path, bool]:
             r = sudo(["mount", "-o", opts, dev, str(root)])
             if r.returncode != 0:
                 raise SystemExit(f"挂载点不可写且重挂载失败: {root}\n{r.stderr.strip()}")
+            # We umounted and remounted it ourselves, so cleanup must unmount.
+            return root, True
         return root, False
 
     user = os.environ.get("USER") or HOME.name
     target = Path(f"/media/{user}/{MOUNT_LABEL}")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # /media may be root-owned; sudo mkdir -p below creates the parent.
+        pass
     if not target.exists():
         r = sudo(["mkdir", "-p", str(target)])
         if r.returncode != 0:
@@ -454,36 +473,65 @@ def read_clippings(path: Path) -> list[Clipping]:
     return out
 
 
-def group_and_pair(clippings: Iterable[Clipping]) -> dict[str, list[Clipping]]:
-    """按 Kindle 书名分组；笔记条目并入前一条高亮（规则同 Kindle Mate）。"""
-    groups: dict[str, list[Clipping]] = {}
+def group_and_pair(clippings: Iterable[Clipping]) -> dict[tuple[str, str], list[Clipping]]:
+    """按 Kindle 书名+作者分组；笔记条目并入对应高亮（规则同 Kindle Mate）。"""
+    groups: dict[tuple[str, str], list[Clipping]] = {}
     for c in clippings:
-        groups.setdefault(c.clip_title, []).append(c)
+        groups.setdefault((c.clip_title, c.clip_author), []).append(c)
     for items in groups.values():
         last_highlight: Clipping | None = None
+        highlights: list[Clipping] = []
         for c in items:
             if c.kind == "highlight":
                 last_highlight = c
+                highlights.append(c)
             elif c.kind == "note" and last_highlight is not None:
-                last_highlight.note = (last_highlight.note + "\n" + c.text).strip()
+                # A note written later for an older highlight appears after
+                # newer highlights in My Clippings.txt, so prefer the
+                # highlight whose location range contains the note.
+                target = None
+                if c.location is not None:
+                    for h in reversed(highlights):
+                        start = h.location
+                        end = h.location_end if h.location_end is not None else start
+                        if start is not None and end is not None and start <= c.location <= end:
+                            target = h
+                            break
+                target = target or last_highlight
+                target.note = (target.note + "\n" + c.text).strip()
                 c.kind = "consumed-note"
     for items in groups.values():
         items[:] = [c for c in items if c.kind != "consumed-note"]
     return groups
 
 
-def match_group_to_book(books: list["Book"], clip_title: str) -> "Book | None":
+def match_group_to_book(books: list["Book"], clip_title: str, clip_author: str = "") -> "Book | None":
     ct = norm_title(clip_title)
+    ca = norm_title(clip_author)
+    exact: list["Book"] = []
+    prefixed: list["Book"] = []
     best: tuple[float, "Book"] | None = None
     for b in books:
         bt = norm_title(b.title)
         if not bt:
             continue
-        if ct == bt or ct.startswith(bt):
-            return b
+        if ct == bt:
+            exact.append(b)
+        elif ct.startswith(bt):
+            prefixed.append(b)
         score = SequenceMatcher(None, ct, bt).ratio()
         if best is None or score > best[0]:
             best = (score, b)
+    # Exact titles win: a prefix match such as "三体" must not swallow
+    # "三体II" when both books exist.
+    for pool in (exact, prefixed):
+        if not pool:
+            continue
+        if ca:
+            for b in pool:
+                if norm_title(b.author) == ca:
+                    return b
+        return max(pool, key=lambda b: len(norm_title(b.title)))
     if best and best[0] >= 0.92:
         return best[1]
     return None
@@ -556,7 +604,13 @@ class EpubIndex:
                     iid = attrs.get("id")
                     href = attrs.get("href")
                     if iid and href:
-                        manifest[iid] = (href, attrs.get("media-type", ""))
+                        mtype = attrs.get("media-type", "")
+                        # EPUB3 marks its navigation document via
+                        # properties="nav"; keep a marker in the media-type
+                        # so _parse_toc can find toc.xhtml as well as nav.xhtml.
+                        if "nav" in attrs.get("properties", "").split():
+                            mtype += "+nav"
+                        manifest[iid] = (href, mtype)
             m = re.search(r"<spine[^>]*>(.*?)</spine>", opf, re.S | re.I)
             if m:
                 spine_ids = [x.group(1) for x in re.finditer(r'<itemref\b[^>]*idref\s*=\s*"([^"]+)"', m.group(1), re.I)]
@@ -601,19 +655,29 @@ class EpubIndex:
             if full in names:
                 try:
                     x = z.read(full).decode("utf-8", errors="replace")
-                    for nav in re.finditer(r"<navPoint\b[^>]*>(.*?)</navPoint>", x, re.S | re.I):
-                        block = nav.group(1)
-                        src_m = re.search(r'<content\b[^>]*src\s*=\s*"([^"]+)"', block, re.I)
-                        txt_m = re.search(r"<text\b[^>]*>(.*?)</text>", block, re.S | re.I)
-                        if src_m and txt_m:
-                            href = self._join(str(Path(full).parent).replace("\\", "/"), src_m.group(1))
-                            toc.append((href, html.unescape(re.sub(r"<[^>]+>", "", txt_m.group(1))).strip()))
+                    map_m = re.search(r"<navMap\b[^>]*>(.*?)</navMap>", x, re.S | re.I)
+                    block = map_m.group(1) if map_m else x
+                    # Pair each <text> with the next <content> instead of
+                    # matching <navPoint> blocks: the non-greedy block regex
+                    # stops at the first nested </navPoint> and loses children.
+                    last_text = ""
+                    for tag in re.finditer(
+                        r"<text\b[^>]*>(.*?)</text>|<content\b[^>]*src\s*=\s*\"([^\"]+)\"",
+                        block,
+                        re.S | re.I,
+                    ):
+                        if tag.group(2) is None:
+                            last_text = html.unescape(re.sub(r"<[^>]+>", "", tag.group(1))).strip()
+                        elif last_text:
+                            href = self._join(str(Path(full).parent).replace("\\", "/"), tag.group(2))
+                            toc.append((href, last_text))
+                            last_text = ""
                 except Exception:
                     pass
         if not toc:
-            nav_href = next((href for href, mt in manifest.values() if "nav" in mt or False), None)
+            nav_href = next((href for href, mt in manifest.values() if "nav" in mt), None)
             nav_items = [href for href, _ in manifest.values() if href.lower().endswith("nav.xhtml")]
-            for cand in ([nav_href] if nav_href else []) + nav_items:
+            for cand in dict.fromkeys(([nav_href] if nav_href else []) + nav_items):
                 if not cand:
                     continue
                 full = self._join(opf_dir, cand)
@@ -634,22 +698,36 @@ class EpubIndex:
     def _chapter_title(toc: list[tuple[str, str]], href: str, full: str, text: str) -> str:
         href_norm = urllib.parse.unquote(href.split("#", 1)[0])
         for src, title in toc:
-            if src == full or src.endswith("/" + href_norm) or Path(src).name == Path(href_norm).name:
+            if src == full:
                 return title
+        for src, title in toc:
+            if src.endswith("/" + href_norm):
+                return title
+        # Only trust a basename match when it is unambiguous: different
+        # directories can legally contain the same chapter filename.
+        base = Path(href_norm).name
+        base_titles = [title for src, title in toc if Path(src).name == base]
+        if len(set(base_titles)) == 1:
+            return base_titles[0]
         return ""
 
     def find_text(self, needle: str) -> tuple[Chapter | None, bool]:
         n = norm_text(needle)
         if len(n) < 4:
             return None, False
-        hits = [ch for ch in self.chapters if n in norm_text(ch.text)]
+        # Normalizing every chapter on every lookup is O(notes × book size);
+        # cache it once per EpubIndex so large clipping sets stay responsive.
+        if not hasattr(self, "_norm_texts"):
+            self._norm_texts = [norm_text(ch.text) for ch in self.chapters]
+        texts: list[str] = self._norm_texts
+        hits = [ch for ch, text in zip(self.chapters, texts) if n in text]
         if len(hits) == 1:
             return hits[0], True
         if len(hits) > 1:
             return hits[0], False
         # 退化：首尾片段同时出现
         head, tail = n[:20], n[-20:]
-        candidates = [ch for ch in self.chapters if head in norm_text(ch.text) and tail in norm_text(ch.text)]
+        candidates = [ch for ch, text in zip(self.chapters, texts) if head in text and tail in text]
         if len(candidates) == 1:
             return candidates[0], True
         return (candidates[0], False) if candidates else (None, False)
@@ -682,6 +760,9 @@ class Book:
 def scan_books(root: Path, state: dict[str, Any]) -> list[Book]:
     cache = root / CACHE_SUBDIR
     docs = root / "documents"
+    book_state = state.get("books") or {}
+    if not isinstance(book_state, dict):
+        book_state = {}
     books: list[Book] = []
     cache_dirs = sorted(cache.iterdir()) if cache.is_dir() else []
     for d in cache_dirs:
@@ -706,11 +787,33 @@ def scan_books(root: Path, state: dict[str, Any]) -> list[Book]:
             shelf=shelf if shelf.exists() else None,
             on_koreader=True,
             cover_url=str(meta.get("cover") or meta.get("coverUrl") or ""),
-            state=state.get("books", {}).get(bid, {}),
+            state=book_state.get(bid, {}) if isinstance(book_state.get(bid, {}), dict) else {},
         )
         epub_size = epub.stat().st_size
-        recorded = b.state.get("epub_size")
-        b.stale = bool(b.shelf and recorded and int(recorded) != epub_size)
+        try:
+            recorded = int(b.state.get("epub_size")) if b.state.get("epub_size") else None
+        except (TypeError, ValueError):
+            recorded = None
+        try:
+            recorded_shelf = int(b.state.get("shelf_size")) if b.state.get("shelf_size") else None
+        except (TypeError, ValueError):
+            recorded_shelf = None
+        try:
+            recorded_mtime = int(b.state.get("epub_mtime")) if b.state.get("epub_mtime") else None
+        except (TypeError, ValueError):
+            recorded_mtime = None
+        shelf_size = b.shelf.stat().st_size if b.shelf else None
+        epub_changed = (recorded is not None and recorded != epub_size) or (
+            recorded_mtime is not None and recorded_mtime != int(epub.stat().st_mtime)
+        )
+        shelf_changed = recorded_shelf is not None and shelf_size is not None and recorded_shelf != shelf_size
+        # Only fall back to comparing filesystem timestamps when no state was
+        # recorded (cross-filesystem vfat clocks can be skewed).
+        staged_outdated = (
+            recorded is None and recorded_mtime is None
+            and b.staged.exists() and b.staged.stat().st_mtime < epub.stat().st_mtime
+        )
+        b.stale = epub_changed or shelf_changed or staged_outdated
         if b.shelf and not b.stale:
             b.status = "已入书架"
         elif b.staged.exists():
@@ -742,27 +845,67 @@ def scan_books(root: Path, state: dict[str, Any]) -> list[Book]:
                 staged=STAGE_DIR / f"{d.name}.azw3",
                 shelf=shelf if shelf.exists() else None,
                 on_koreader=False,
-                state=state.get("books", {}).get(d.name, {}),
+                state=book_state.get(d.name, {}) if isinstance(book_state.get(d.name, {}), dict) else {},
             )
-            if b.shelf:
+            epub_size = epub.stat().st_size
+            try:
+                recorded = int(b.state.get("epub_size")) if b.state.get("epub_size") else None
+            except (TypeError, ValueError):
+                recorded = None
+            try:
+                recorded_shelf = int(b.state.get("shelf_size")) if b.state.get("shelf_size") else None
+            except (TypeError, ValueError):
+                recorded_shelf = None
+            try:
+                recorded_mtime = int(b.state.get("epub_mtime")) if b.state.get("epub_mtime") else None
+            except (TypeError, ValueError):
+                recorded_mtime = None
+            shelf_size = b.shelf.stat().st_size if b.shelf else None
+            epub_changed = (recorded is not None and recorded != epub_size) or (
+                recorded_mtime is not None and recorded_mtime != int(epub.stat().st_mtime)
+            )
+            shelf_changed = recorded_shelf is not None and shelf_size is not None and recorded_shelf != shelf_size
+            staged_outdated = (
+                recorded is None and recorded_mtime is None
+                and b.staged.exists() and b.staged.stat().st_mtime < epub.stat().st_mtime
+            )
+            b.stale = epub_changed or shelf_changed or staged_outdated
+            if b.shelf and not b.stale:
                 b.status = "已入书架"
             elif b.staged.exists():
                 b.status = "已转换待复制"
             else:
                 b.status = "待转换"
+            if b.stale:
+                b.status = "有更新"
             books.append(b)
     return books
 
 
 def attach_notes(books: list[Book], clippings: list[Clipping], ledger: dict[str, Any]) -> None:
     groups = group_and_pair(clippings)
-    for clip_title, items in groups.items():
-        b = match_group_to_book(books, clip_title)
-        if not b:
+    matched: dict[str, list[Clipping]] = {}
+    for (clip_title, author), items in groups.items():
+        b = match_group_to_book(books, clip_title, author)
+        if b:
+            # Different author groups may still resolve to one local book
+            # (e.g. the author string is missing in one source); merge instead
+            # of overwriting the previous group's notes.
+            matched.setdefault(b.book_id, []).extend(items)
+    seen = ledger.get("annotations") or {}
+    if not isinstance(seen, dict):
+        seen = {}
+    for b in books:
+        items = matched.get(b.book_id)
+        if not items:
             continue
         b.notes_count = len(items)
-        seen = ledger.get("annotations", {})
-        b.new_notes = [c for c in items if c.stable_key() not in seen]
+        # New ledger entries are namespaced by book id; keep accepting the
+        # legacy un-namespaced key so already-uploaded notes stay hidden.
+        b.new_notes = [
+            c for c in items
+            if c.stable_key() not in seen and f"{b.book_id}:{c.stable_key()}" not in seen
+        ]
 
 
 # ---------------------------------------------------------------- WeRead network source
@@ -829,7 +972,7 @@ def wr_sorted_query(params: dict[str, Any]) -> str:
 def parse_plugin_settings(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8", errors="replace")
     result: dict[str, Any] = {"cookies": {}, "api_key": ""}
-    m = re.search(r'\["cookies"\] = \{(.*?)\n    \},', text, re.S)
+    m = re.search(r'\["cookies"\] = \{(.*?)\n\s*\},', text, re.S)
     if m:
         result["cookies"] = dict(re.findall(r'\["(\w+)"\] = "([^"]*)"', m.group(1)))
     m = re.search(r'\["api_key"\] = "([^"]*)"', text)
@@ -852,11 +995,27 @@ def _ssl_contexts() -> list[Any]:
 
 
 def omni_eink_tokens(account: str = "default") -> dict[str, str] | None:
-    path = HOME / ".config/weread/accounts" / account / "clients/eink.json"
-    data = load_json(path, {})
-    tok = data.get("eink") if isinstance(data, dict) else None
-    if isinstance(tok, dict) and tok.get("vid") and tok.get("accessToken") and tok.get("refreshToken"):
-        return {k: str(tok[k]) for k in ("vid", "accessToken", "refreshToken")}
+    accounts = [account]
+    env_account = os.environ.get("WEREAD_ACCOUNT")
+    if env_account and env_account not in accounts:
+        accounts.insert(0, env_account)
+    roots: list[Path] = []
+    env_root = os.environ.get("WEREAD_CONFIG_DIR")
+    if env_root:
+        base = Path(env_root)
+        roots.extend([base / "accounts", base])
+    roots.append(HOME / ".config/weread/accounts")
+    seen: set[str] = set()
+    for root in roots:
+        for acct in accounts:
+            path = root / acct / "clients/eink.json"
+            if str(path) in seen:
+                continue
+            seen.add(str(path))
+            data = load_json(path, {})
+            tok = data.get("eink") if isinstance(data, dict) else None
+            if isinstance(tok, dict) and tok.get("vid") and tok.get("accessToken") and tok.get("refreshToken"):
+                return {k: str(tok[k]) for k in ("vid", "accessToken", "refreshToken")}
     return None
 
 
@@ -883,7 +1042,6 @@ class WeReadSession:
         """用 weread-omni 的 E-Ink 令牌建立网页会话，获得新的 wr_skey。"""
         if self._web_inited or not self.tokens:
             raise RuntimeError("无可用微信读书登录令牌")
-        self._web_inited = True
         payload = {
             "vid": self.tokens["vid"],
             "skey": self.tokens["accessToken"],
@@ -901,9 +1059,31 @@ class WeReadSession:
                 "Referer": ORIGIN + "/",
             },
         )
-        with urllib.request.urlopen(req, timeout=40) as r:
-            body = json.loads(r.read().decode("utf-8", errors="replace"))
-            set_cookies = r.headers.get_all("Set-Cookie") or []
+        def attempt(ctx: Any = None) -> tuple[dict[str, Any], list[str]]:
+            kwargs: dict[str, Any] = {"timeout": 40}
+            if ctx is not None:
+                kwargs["context"] = ctx
+            with urllib.request.urlopen(req, **kwargs) as r:
+                return (
+                    json.loads(r.read().decode("utf-8", errors="replace")),
+                    r.headers.get_all("Set-Cookie") or [],
+                )
+
+        try:
+            body, set_cookies = attempt()
+        except Exception as exc:
+            # Same certifi / INKBRIDGE_INSECURE_SSL fallback as _raw().
+            if "CERTIFICATE_VERIFY_FAILED" not in str(exc) and "SSL" not in str(exc):
+                raise
+            body, set_cookies = None, []
+            for ctx in _ssl_contexts():
+                try:
+                    body, set_cookies = attempt(ctx)
+                    break
+                except Exception:
+                    continue
+            if body is None:
+                raise
         if not (body.get("success") == 1 or str(body.get("success")) == "1"):
             raise RuntimeError("微信读书网页会话建立失败")
         allowed = {"wr_vid", "wr_skey", "wr_rt", "wr_pf", "wr_ql"}
@@ -915,6 +1095,9 @@ class WeReadSession:
                     self.cookies[k] = v
         if not self.cookies.get("wr_skey"):
             raise RuntimeError("微信读书网页会话未返回 wr_skey")
+        # Only mark the session initialized after a wr_skey was obtained;
+        # otherwise a transient failure could never be retried.
+        self._web_inited = True
 
     def cookie_header(self) -> str:
         return "; ".join(f"{k}={v}" for k, v in self.cookies.items())
@@ -981,17 +1164,6 @@ class WeReadSession:
         try:
             raw, _ = self._raw(url, data, referer)
             obj = json.loads(raw)
-            code = obj.get("errCode", obj.get("errcode")) if isinstance(obj, dict) else None
-            if code in (-2010, -2012, -2013) and retry:
-                try:
-                    if self.tokens and not self._web_inited:
-                        self.init_web_cookies()
-                    else:
-                        self.renew()
-                except Exception:
-                    self.renew()
-                return self.request_json(url, data, referer, retry=False)
-            return obj
         except Exception:
             if retry:
                 try:
@@ -1000,6 +1172,23 @@ class WeReadSession:
                 except Exception:
                     pass
             raise
+        code = obj.get("errCode", obj.get("errcode")) if isinstance(obj, dict) else None
+        if code in (-2010, -2012, -2013):
+            if not retry:
+                raise RuntimeError(f"微信读书登录态已失效（错误码 {code}），请重新扫码登录")
+            try:
+                if self.tokens and not self._web_inited:
+                    self.init_web_cookies()
+                else:
+                    self.renew()
+            except Exception:
+                self.renew()
+            rebuilt = self.request_json(url, data, referer, retry=False)
+            rcode = rebuilt.get("errCode", rebuilt.get("errcode")) if isinstance(rebuilt, dict) else None
+            if rcode in (-2010, -2012, -2013):
+                raise RuntimeError(f"微信读书登录态已失效（错误码 {rcode}），请重新扫码登录")
+            return rebuilt
+        return obj
 
     def request_text(self, url: str, referer: str = ORIGIN + "/", *, retry: bool = True) -> str:
         try:
@@ -1207,8 +1396,40 @@ def _tar_images(data: bytes) -> dict[str, tuple[str, bytes]]:
 
 
 def _download_asset(session: WeReadSession, url: str, referer: str) -> bytes:
-    raw, _ = session._raw(url, None, referer)
-    return raw
+    # Book content may point at third-party image hosts. Never forward the
+    # WeRead cookie jar (wr_skey etc.) to a host we do not control; only
+    # weread.qq.com receives the authenticated request.
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"不支持的资源地址: {url}")
+    host = (parsed.hostname or "").lower()
+    if host == "weread.qq.com" or host.endswith(".weread.qq.com"):
+        raw, _ = session._raw(url, None, referer)
+        return raw
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": UA, "Referer": referer, "Accept": "image/*,*/*;q=0.8"},
+    )
+
+    def attempt(ctx: Any = None) -> bytes:
+        kwargs: dict[str, Any] = {"timeout": 45}
+        if ctx is not None:
+            kwargs["context"] = ctx
+        with urllib.request.urlopen(req, **kwargs) as r:
+            return r.read()
+
+    try:
+        return attempt()
+    except Exception as exc:
+        text = str(exc)
+        if "CERTIFICATE_VERIFY_FAILED" not in text and "SSL" not in text:
+            raise
+        for ctx in _ssl_contexts():
+            try:
+                return attempt(ctx)
+            except Exception:
+                continue
+        raise
 
 
 class _ChapterBuilder:
@@ -1286,6 +1507,7 @@ def build_epub_from_weread(
     builder = _ChapterBuilder()
     rendered: list[tuple[str, str]] = []
     css_text = ""
+    css_attempts = 0
     referer_book = session.reader_url(book_id)
 
     psvts = session.reader_state(book_id, chapters[0]["chapterUid"])
@@ -1332,7 +1554,10 @@ def build_epub_from_weread(
             continue
         try:
             xhtml = _rewrite_assets(session, xhtml, str(ch.get("tar") or ""), session.reader_url(book_id, uid), builder)
-            if not css_text and idx == 1:
+            if not css_text and css_attempts < 3:
+                # Retry on a few later chapters too: if chapter 1 failed,
+                # keeping idx == 1 would drop the book's stylesheet for good.
+                css_attempts += 1
                 try:
                     css_text = session.decode_shards(session.shard(book_id, uid, psvts, "e_2", style=True))
                 except Exception:
@@ -1529,7 +1754,12 @@ def convert_book(b: Book, *, cancel: threading.Event | None = None) -> None:
     args = [converter, str(b.epub), str(tmp), "--output-profile", "kindle_pw3"]
     cancelled = False
     if cancel is None:
-        r = run(args, check=False, timeout=1800)
+        try:
+            r = run(args, check=False, timeout=1800)
+        except subprocess.TimeoutExpired:
+            if tmp.exists():
+                tmp.unlink()
+            raise RuntimeError(f"转换超时（30 分钟）: {b.title}") from None
         rc = r.returncode
         out = ((r.stdout or "") + (r.stderr or "")).strip()
     else:
@@ -1584,18 +1814,37 @@ def copy_book_to_shelf(b: Book, root: Path) -> None:
     target = docs / f"{fat_name(b.title)}.azw3"
     if not target.parent.is_dir():
         raise RuntimeError(f"Kindle documents 目录不存在: {docs}")
-    shutil.copyfile(b.staged, target)
-    if target.stat().st_size != b.staged.stat().st_size:
-        raise RuntimeError(f"复制校验失败: {target}")
+    # Copy to a sibling temp name first so an interrupted copy can never
+    # leave a truncated .azw3 that later looks like a finished book.
+    tmp = target.with_name(target.name + ".part")
+    try:
+        shutil.copyfile(b.staged, tmp)
+        if tmp.stat().st_size != b.staged.stat().st_size:
+            raise RuntimeError(f"复制校验失败: {target}")
+        tmp.replace(target)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     b.shelf = target
 
 
 def record_state(b: Book, state: dict[str, Any]) -> None:
-    state.setdefault("books", {})[b.book_id] = {
+    books = state.get("books")
+    if not isinstance(books, dict):
+        books = state["books"] = {}
+    epub_size = epub_mtime = None
+    if b.epub is not None:
+        stat = b.epub.stat()
+        epub_size = stat.st_size
+        epub_mtime = int(stat.st_mtime)
+    books[b.book_id] = {
         "title": b.title,
         "author": b.author,
-        "epub_size": b.epub.stat().st_size,
-        "epub_mtime": int(b.epub.stat().st_mtime),
+        "epub_size": epub_size,
+        "epub_mtime": epub_mtime,
         "azw3_size": b.staged.stat().st_size if b.staged.exists() else None,
         "shelf_size": b.shelf.stat().st_size if b.shelf and b.shelf.exists() else None,
         "copied_at": int(time.time()),
@@ -1607,10 +1856,32 @@ def convert_and_copy(
     b: Book, root: Path, state: dict[str, Any], *, cancel: threading.Event | None = None
 ) -> None:
     check_cancel(cancel)
-    if b.status == "已入书架":
+    if b.status == "已入书架" and not b.stale:
         print(f"跳过（已在书架）: {b.title}")
         return
-    if not b.staged.exists() or b.stale:
+    # A staged AZW3 built from an older EPUB must not be pushed. Prefer the
+    # recorded size/mtime (stable across vfat mounts) and only compare the
+    # staging mtime when no record exists.
+    staged_outdated = False
+    if b.staged.exists() and b.epub is not None:
+        try:
+            rec_size = int(b.state["epub_size"]) if b.state.get("epub_size") else None
+        except (KeyError, TypeError, ValueError):
+            rec_size = None
+        try:
+            rec_mtime = int(b.state["epub_mtime"]) if b.state.get("epub_mtime") else None
+        except (KeyError, TypeError, ValueError):
+            rec_mtime = None
+        current = b.epub.stat()
+        epub_changed = (rec_size is not None and rec_size != current.st_size) or (
+            rec_mtime is not None and rec_mtime != int(current.st_mtime)
+        )
+        staged_outdated = epub_changed or (
+            rec_size is None
+            and rec_mtime is None
+            and b.staged.stat().st_mtime < current.st_mtime
+        )
+    if not b.staged.exists() or b.stale or staged_outdated:
         convert_book(b, cancel=cancel)
     check_cancel(cancel)
     copy_book_to_shelf(b, root)
@@ -1643,7 +1914,9 @@ def extract_notes_for(b: Book, ledger: dict[str, Any]) -> list[dict[str, Any]]:
                 "chapter_title": chapter.title if chapter else "",
                 "chapter_href": chapter.href if chapter else "",
                 "matched": bool(chapter and unique),
-                "key": c.stable_key(),
+                # Namespace the ledger key so identical clipping text in two
+                # books cannot suppress one upload as already synced.
+                "key": f"{b.book_id}:{c.stable_key()}",
             }
         )
     return records
@@ -1676,13 +1949,15 @@ def write_notes_files(b: Book, records: list[dict[str, Any]]) -> Path:
 def omni_path() -> str | None:
     candidates = [
         os.environ.get("WEREAD_OMNI"),
-        shutil.which("weread-omni"),
+        # Prefer the copies this app manages/repairs over a possibly broken
+        # global install earlier on PATH.
         str(HOME / ".local/bin/weread-omni"),
         str(HOME / ".local/bin/weread-omni.cmd"),
         str(STATE_DIR / "node22" / "weread-omni.cmd"),
         str(STATE_DIR / "node22" / "bin" / "weread-omni"),
         str(STATE_DIR / "node22" / "node_modules" / ".bin" / "weread-omni.cmd"),
         str(STATE_DIR / "node22" / "node_modules" / ".bin" / "weread-omni"),
+        shutil.which("weread-omni"),
     ]
     appdata = os.environ.get("APPDATA")
     if appdata:
@@ -1738,6 +2013,14 @@ def omni_env() -> dict[str, str]:
 
 def omni_argv(omni: str) -> list[str]:
     if IS_WINDOWS and omni.lower().endswith((".cmd", ".bat")):
+        # Avoid cmd.exe: list2cmdline quoting is not cmd-safe and note text
+        # would be parsed for &|^ metacharacters. Run the JS entry directly.
+        root = Path(omni).parent
+        cli = root / "node_modules" / "weread-omni" / "dist" / "cli.js"
+        node = root / "node.exe"
+        node_path = str(node) if node.exists() else shutil.which("node")
+        if cli.is_file() and node_path:
+            return [node_path, str(cli)]
         return ["cmd", "/c", omni]
     return [omni]
 
@@ -1761,7 +2044,12 @@ def omni_json(omni: str, args: list[str], timeout: int = 180) -> Any:
     start = txt.find("{")
     if start < 0:
         raise RuntimeError(f"weread-omni 未返回 JSON: {txt[:300]}")
-    return json.loads(txt[start:])
+    # The CLI may print log lines after the JSON payload; decode one value
+    # instead of requiring the whole remaining output to be JSON.
+    try:
+        return json.JSONDecoder().raw_decode(txt[start:])[0]
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"weread-omni 返回的 JSON 无法解析: {txt[:300]}") from exc
 
 
 def dig_matches(obj: Any) -> list[dict[str, Any]]:
@@ -1818,23 +2106,34 @@ def chapter_title(ch: dict[str, Any]) -> str:
 
 def best_chapter(local_title: str, chapters: list[dict[str, Any]]) -> dict[str, Any] | None:
     lt = norm_title(local_title)
+    if not lt:
+        return None
     best: tuple[float, dict[str, Any]] | None = None
     for ch in chapters:
         ct = norm_title(chapter_title(ch))
         if not ct:
             continue
-        if ct == lt or ct in lt or lt in ct:
+        if ct == lt:
             return ch
         score = SequenceMatcher(None, ct, lt).ratio()
         if best is None or score > best[0]:
             best = (score, ch)
+    for ch in chapters:
+        ct = norm_title(chapter_title(ch))
+        if ct and (ct in lt or lt in ct):
+            return ch
     if best and best[0] >= 0.7:
         return best[1]
     return None
 
 
 def omni_supports_private(omni: str) -> bool:
-    r = run(omni_argv(omni) + ["review", "add", "--help"], check=False, timeout=30, encoding="utf-8", env=omni_env())
+    try:
+        r = run(omni_argv(omni) + ["review", "add", "--help"], check=False, timeout=30, encoding="utf-8", env=omni_env())
+    except Exception:
+        # Assume no --private on failure: never post a thought publicly by
+        # accident just because the help probe could not run.
+        return False
     return "--private" in ((r.stdout or "") + (r.stderr or ""))
 
 
@@ -1892,7 +2191,27 @@ def tui_ok() -> bool:
 
 
 def clear_login_cache() -> None:
-    shutil.rmtree(HOME / ".config/weread/accounts", ignore_errors=True)
+    roots = [HOME / ".config/weread/accounts"]
+    env_root = os.environ.get("WEREAD_CONFIG_DIR")
+    if env_root:
+        base = Path(env_root)
+        for cand in (base / "accounts", base):
+            if not cand.is_dir():
+                continue
+            # Only delete directories that actually contain weread-omni
+            # account stores; never trust the env var path alone.
+            try:
+                looks_right = any(
+                    (d / "clients" / "eink.json").is_file()
+                    for d in cand.iterdir()
+                    if d.is_dir()
+                )
+            except OSError:
+                looks_right = False
+            if looks_right and cand not in roots:
+                roots.append(cand)
+    for root in roots:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def clear_terminal() -> None:
@@ -1941,12 +2260,28 @@ def login_failure_help(detail: str) -> str:
 
 
 def omni_logged_in(omni: str) -> bool:
-    r = run(omni_argv(omni) + ["doctor", "--json"], check=False, timeout=90, encoding="utf-8", env=omni_env())
-    return r.returncode == 0
+    try:
+        r = run(omni_argv(omni) + ["doctor", "--json"], check=False, timeout=90, encoding="utf-8", env=omni_env())
+    except Exception:
+        return omni_eink_tokens() is not None
+    if r.returncode == 0:
+        return True
+    out = ((r.stdout or "") + (r.stderr or "")).lower()
+    if any(k in out for k in ("no weread accounts", "no accounts", "login required", "unauthenticated")):
+        return False
+    # doctor performs a live network call; a temporary outage must not be
+    # mistaken for "not logged in" and trigger a QR re-login. A present token
+    # file alone is not proof of a valid login, but it is the best fallback.
+    return omni_eink_tokens() is not None
 
 
 def qrcode_login(*, clear_after: bool = True) -> bool:
     """终端内显示微信读书登录二维码，等待扫码/确认；成功后清屏。"""
+    if sys.stdin is None or sys.stdout is None or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        # Detached GUI jobs have their stdio redirected to a log file; a QR
+        # printed there can never be scanned and the job would hang forever.
+        eprint("扫码登录需要交互式终端；请重新启动 inkbridge 并在登录页扫码。")
+        return False
     omni = omni_path()
     if not omni:
         eprint("未找到 weread-omni。请先安装（Node >= 22.13）: npm install -g weread-omni")
@@ -1983,10 +2318,24 @@ def qrcode_login(*, clear_after: bool = True) -> bool:
     return False
 
 
-def ensure_omni_login() -> bool:
+def ensure_omni_ready() -> str | None:
+    """返回可运行的 weread-omni；损坏或缺失时自动重装。"""
     omni = omni_path()
+    if omni_works(omni):
+        return omni
+    if omni:
+        eprint("weread-omni 无法运行，尝试重装…")
+    try:
+        return install_omni()
+    except Exception as exc:
+        eprint(f"安装 weread-omni 失败: {exc}")
+        return None
+
+
+def ensure_omni_login() -> bool:
+    omni = ensure_omni_ready()
     if not omni:
-        eprint("未找到 weread-omni。安装: npm install -g weread-omni（Node >= 22.13）。")
+        eprint("未找到可运行的 weread-omni。安装: npm install -g weread-omni（Node >= 22.13）。")
         return False
     if omni_logged_in(omni):
         return True
@@ -1997,12 +2346,19 @@ def upload_records(
     b: Book, records: list[dict[str, Any]], ledger: dict[str, Any], dry_run: bool, root: Path
 ) -> tuple[int, int, int]:
     """返回 (成功, 跳过, 失败)。只写成功后才记账。"""
-    omni = omni_path()
+    if not records:
+        return 0, 0, 0
+    omni = ensure_omni_ready()
     if not omni:
-        eprint("未找到 weread-omni。安装: npm install -g weread-omni（Node >= 22.13），然后 weread-omni login。")
+        eprint("未找到可运行的 weread-omni。安装: npm install -g weread-omni（Node >= 22.13），然后 weread-omni login。")
         return 0, 0, len(records)
-    if not omni_logged_in(omni) and not qrcode_login():
-        return 0, 0, len(records)
+    if not omni_logged_in(omni):
+        if dry_run:
+            # A preview must not pop an interactive QR login.
+            eprint("未登录微信读书，dry-run 无法预览上传；请先执行 --login。")
+            return 0, len(records), 0
+        if not qrcode_login():
+            return 0, 0, len(records)
     supports_private = omni_supports_private(omni)
     try:
         session = WeReadSession(root / "koreader/settings/weread.lua")
@@ -2015,7 +2371,9 @@ def upload_records(
         return 0, 0, len(records)
 
     ok = skipped = failed = 0
-    ann_ledger = ledger.setdefault("annotations", {})
+    ann_ledger = ledger.get("annotations")
+    if not isinstance(ann_ledger, dict):
+        ann_ledger = ledger["annotations"] = {}
     for r in records:
         key = r["key"]
         if not r.get("matched"):
@@ -2221,9 +2579,12 @@ def dialog_menu(title: str, text: str, items: list[tuple[str, str]]) -> str | No
         if not ans:
             return None
         try:
-            return items[int(ans) - 1][0]
-        except (ValueError, IndexError):
+            choice = int(ans)
+        except ValueError:
             return None
+        if 1 <= choice <= len(items):
+            return items[choice - 1][0]
+        return None
     cmd = ["dialog", "--stdout", "--title", title, "--menu", text, "22", "100", str(len(items))]
     for tag, label in items:
         cmd += [tag, label]
@@ -2530,8 +2891,11 @@ def action_notes(books: list[Book], ledger: dict[str, Any], args: argparse.Names
             "非官方 API，有账号风控风险；每条会先精确定位再以 --private 写入。\n\n继续？",
         ):
             return
-    process_notes(chosen, ledger, upload=upload, dry_run=args.dry_run, root=root)
-    dialog_msgbox("完成", f"已处理 {len(chosen)} 本书的笔记。\n输出目录：{NOTES_DIR}")
+    ok, skipped, failed = process_notes(chosen, ledger, upload=upload, dry_run=args.dry_run, root=root)
+    detail = f"已处理 {len(chosen)} 本书的笔记。\n输出目录：{NOTES_DIR}"
+    if upload and not args.dry_run:
+        detail += f"\n上传结果：成功 {ok}，跳过 {skipped}，失败 {failed}"
+    dialog_msgbox("完成", detail)
 
 
 # ---------------------------------------------------------------- dependencies
@@ -2576,7 +2940,12 @@ def find_node() -> tuple[str | None, tuple[int, int, int] | None]:
         if key in seen or not cand.exists():
             continue
         seen.add(key)
-        r = run([str(cand), "-v"], check=False, encoding="utf-8", timeout=15)
+        try:
+            r = run([str(cand), "-v"], check=False, encoding="utf-8", timeout=15)
+        except Exception:
+            # Non-executable file, wrong architecture, or a hung binary:
+            # skip this candidate and keep looking.
+            continue
         ver = _parse_version((r.stdout or "") + (r.stderr or ""))
         if not ver:
             continue
@@ -2605,9 +2974,16 @@ def find_npm(node: str | None) -> str | None:
 
 def _npm_argv(npm: str, args: list[str]) -> list[str]:
     if IS_WINDOWS and npm.lower().endswith((".cmd", ".bat")):
+        root = Path(npm).parent
+        cli = root / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        node = root / "node.exe"
+        node_path = str(node) if node.exists() else shutil.which("node")
+        if cli.is_file() and node_path:
+            return [node_path, str(cli), *args]
         return ["cmd", "/c", npm, *args]
     if npm.lower().endswith("npm-cli.js"):
-        return [".", npm, *args]
+        node = shutil.which("node")
+        return [node, npm, *args] if node else [npm, *args]
     return [npm, *args]
 
 
@@ -2735,17 +3111,43 @@ def download_node_userland() -> Path:
     url = f"https://cdn.npmmirror.com/binaries/node/v{NODE_TARGET}/node-v{NODE_TARGET}-{plat}-{arch}.{ext}"
     archive = downloads / f"node-v{NODE_TARGET}-{plat}-{arch}.{ext}"
     print(f"下载 Node v{NODE_TARGET} ({plat}-{arch})…")
-    urllib.request.urlretrieve(url, archive)
+    with urllib.request.urlopen(url, timeout=120) as resp, open(archive, "wb") as fh:
+        shutil.copyfileobj(resp, fh)
     tmp = STATE_DIR / "node22-extract"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
+    base = tmp.resolve()
     if ext == "zip":
         with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                target = (tmp / info.filename).resolve()
+                if target != base and base not in target.parents:
+                    raise RuntimeError(f"Node 压缩包包含非法路径: {info.filename}")
             z.extractall(tmp)
     else:
         with tarfile.open(archive, "r:gz" if ext == "tar.gz" else "r:xz") as t:
-            t.extractall(tmp)
+            if hasattr(tarfile, "data_filter"):
+                t.extractall(tmp, filter="data")
+            else:
+                for member in t.getmembers():
+                    target = (tmp / member.name).resolve()
+                    if target != base and base not in target.parents:
+                        raise RuntimeError(f"Node 压缩包包含非法路径: {member.name}")
+                    if member.isdev():
+                        raise RuntimeError(f"Node 压缩包含有设备文件: {member.name}")
+                    # Official Node tarballs contain relative symlinks such as
+                    # bin/npm -> ../lib/node_modules/npm/bin/npm-cli.js; allow
+                    # those, but reject links that leave the extract dir.
+                    if member.issym():
+                        link = (target.parent / member.linkname).resolve()
+                    elif member.islnk():
+                        link = (tmp / member.linkname).resolve()
+                    else:
+                        continue
+                    if link != base and base not in link.parents:
+                        raise RuntimeError(f"Node 压缩包含有越界链接: {member.name}")
+                t.extractall(tmp)
     roots = [p for p in tmp.iterdir() if p.is_dir()]
     root = roots[0] if roots else tmp
     if NODE_DIR.exists():
@@ -3294,7 +3696,12 @@ def run_gui(args: argparse.Namespace) -> int:
     finally:
         clear_login_cache()
         shutil.rmtree(STATE_DIR / "tmp", ignore_errors=True)
-        if app is not None and app.mounted_here and app.root_path is not None:
+        if (
+            app is not None
+            and app.mounted_here
+            and app.root_path is not None
+            and not getattr(args, "keep_mounted", False)
+        ):
             try:
                 unmount(app.root_path)
             except Exception:
@@ -3306,7 +3713,9 @@ def delete_koreader_copy(root: Path, b: Book) -> None:
     if b.epub is None or not b.on_koreader:
         return
     epub = b.epub
-    sidecar = epub.with_suffix("").with_suffix(".sdr")
+    # A second with_suffix() would re-interpret any dot inside the title
+    # ("iOS 17.2 - full" -> suffix ".2 - full"), deleting the wrong sidecar.
+    sidecar = epub.with_suffix(".sdr")
     try:
         epub.unlink()
     except FileNotFoundError:
@@ -3544,9 +3953,14 @@ class _GuiApp:
             if self._normal_geo:
                 self.root.geometry(self._normal_geo)
             self._maxed = False
-        else:
-            self._normal_geo = self.root.geometry()
-            self._maxed = True
+            try:
+                self.root.attributes("-fullscreen", False)
+            except Exception:
+                pass
+            return
+        self._normal_geo = self.root.geometry()
+        self._maxed = True
+        if IS_WINDOWS:
             try:
                 import ctypes as _ct
                 class RECT(_ct.Structure):
@@ -3556,8 +3970,15 @@ class _GuiApp:
                 w = rect.right - rect.left
                 h = rect.bottom - rect.top
                 self.root.geometry(f"{w}x{h}+{rect.left}+{rect.top}")
+                return
             except Exception:
-                self.root.attributes("-fullscreen", True)
+                pass
+        # X11/Wayland: overrideredirect windows cannot rely on the window
+        # manager, and -fullscreen cannot be undone by restoring geometry.
+        try:
+            self.root.geometry(f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0")
+        except Exception:
+            self.root.attributes("-fullscreen", True)
 
     def _drag_start(self, event) -> None:
         self._drag_off = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
@@ -3588,6 +4009,16 @@ class _GuiApp:
         self.start_login()
 
     def start_login(self) -> None:
+        # The retry text stays clickable while a QR is being shown; ignore
+        # extra clicks instead of spawning parallel login processes/chains.
+        if self.login is not None and not self.login.finished:
+            return
+        if self.login is not None:
+            try:
+                self.login.stop()
+            except Exception:
+                pass
+            self.login = None
         self.chip_we.configure(text="微信读书 未登录", bg="#b45309")
         self.login_status.set("正在获取微信读书登录二维码…")
         self.login_frame.lift()
@@ -3674,9 +4105,10 @@ class _GuiApp:
             self.session = WeReadSession(None)
             self.session.ensure_auth()
         except Exception as exc:
-            self.status_var.set(f"微信读书会话失败: {exc}")
-            if weread_api_disabled(str(exc)):
-                self.show_api_help(str(exc))
+            # poll_login() already hid the QR overlay; restore it with a
+            # click-to-retry message instead of leaving an empty catalog.
+            self.login_frame.place(relx=0, rely=0, relwidth=1, relheight=1)
+            self.show_login_error(str(exc))
             return
         self.status_var.set("正在读取微信读书书架…")
         self.load_catalog(None)
@@ -3696,6 +4128,9 @@ class _GuiApp:
             self.root.after(2000, self.poll_usb)
             return
         if self.mounting:
+            # The mount worker owns completion; keep the poll alive in case
+            # it stalls, otherwise USB detection stops permanently.
+            self.root.after(1000, self.poll_usb)
             return
         self.mounting = True
         self.chip_usb.configure(text="Kindle 连接中…", bg="#b45309")
@@ -3704,7 +4139,9 @@ class _GuiApp:
             try:
                 root_path, mounted = ensure_mounted()
                 self.root.after(0, lambda: self.after_mount(root_path, mounted))
-            except Exception as exc:
+            except (Exception, SystemExit) as exc:
+                # ensure_mounted() reports expected failures via SystemExit,
+                # which except Exception would let kill the worker thread.
                 self.root.after(0, lambda e=exc: self.mount_failed(str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3738,7 +4175,18 @@ class _GuiApp:
         self.mounted_here = mounted
         self.chip_usb.configure(text="Kindle 已连接", bg="#15803d")
         self.status_var.set("Kindle 已连接，正在刷新状态…")
-        self.load_catalog(root_path)
+
+        # load_catalog() drops the request while a catalog load or job is
+        # running; retry until the UI is idle so books don't stay 未上架.
+        def refresh_when_idle() -> None:
+            if self.session is None:
+                return
+            if self.busy or self.active_job is not None:
+                self.root.after(500, refresh_when_idle)
+                return
+            self.load_catalog(root_path)
+
+        refresh_when_idle()
 
     # ---------------- catalog / cover grid ----------------
 
@@ -3764,8 +4212,18 @@ class _GuiApp:
                 else:
                     self.root.after(0, lambda e=exc: self.status_var.set(f"读取失败: {e}"))
             finally:
-                # 目录刷新期间可能已启动队列任务，不能把 busy 提前清掉。
-                self.root.after(0, lambda: self.set_busy(False) if self.active_job is None else None)
+                # 目录刷新期间可能已排队任务；不能把 busy 提前清掉，
+                # 但刷新结束后必须把队列真正启动，否则任务会一直挂着。
+                def finish_refresh() -> None:
+                    if self.active_job is not None:
+                        return
+                    self.set_busy(False)
+                    if self.pending_jobs:
+                        job = self.pending_jobs.pop(0)
+                        self.active_job = job
+                        self.set_busy(True)
+                        self.root.after(400, lambda j=job: self._start_job(j))
+                self.root.after(0, finish_refresh)
         threading.Thread(target=worker, daemon=True).start()
 
     def fill_all(self, catalog: list[Book]) -> None:
@@ -4131,7 +4589,11 @@ class _GuiApp:
                             self.session, b, None, dest="pi",
                             progress=self.progress_update, cancel=cancel,
                         )
-                    if not b.staged.exists():
+                    staged_outdated = (
+                        b.staged.exists() and b.epub is not None
+                        and b.staged.stat().st_mtime < b.epub.stat().st_mtime
+                    )
+                    if not b.staged.exists() or b.stale or staged_outdated:
                         check_cancel(cancel)
                         self.root.after(0, self._conversion_progress)
                         convert_book(b, cancel=cancel)
@@ -4148,7 +4610,7 @@ class _GuiApp:
                 book_id=b.book_id, target="kindle", cancel=cancel,
             )
             return
-        if b.shelf and b.shelf.exists():
+        if b.shelf and b.shelf.exists() and not b.stale:
             if not self.messagebox.askyesno(
                 "删除 Kindle 文件",
                 f"删除《{b.title}》的 Kindle AZW3 及阅读进度/笔记？\n此操作会删除 .sdr 目录。",
@@ -4205,8 +4667,11 @@ class _GuiApp:
             return
         def job():
             try:
-                process_notes(candidates, self.ledger, upload=True, dry_run=False, root=self.root_path)
-                self.root.after(0, lambda: self.status_var.set("全部笔记同步完成"))
+                ok, skipped, failed = process_notes(
+                    candidates, self.ledger, upload=True, dry_run=False, root=self.root_path
+                )
+                msg = f"笔记同步完成：成功 {ok}，跳过 {skipped}，失败 {failed}"
+                self.root.after(0, lambda m=msg: self.status_var.set(m))
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self.status_var.set(f"同步失败: {e}"))
             finally:
@@ -4228,15 +4693,21 @@ class _GuiApp:
         if b.notes_count == 0:
             self.messagebox.showinfo("没有笔记", "没有 Kindle 笔记；需先在原生阅读器划线或写笔记。", parent=self.root)
             return
+        if not b.new_notes:
+            self.messagebox.showinfo("没有新笔记", "这本书的笔记都已同步。", parent=self.root)
+            return
         if b.epub is None:
             self.messagebox.showerror("缺少 EPUB", "无法定位笔记章节。", parent=self.root)
             return
-        if not self.messagebox.askyesno("同步笔记", f"上传 {b.notes_count} 条笔记到微信读书？", parent=self.root):
+        if not self.messagebox.askyesno("同步笔记", f"上传 {len(b.new_notes)} 条新笔记到微信读书？", parent=self.root):
             return
         def job():
             try:
-                process_notes([b], self.ledger, upload=True, dry_run=False, root=self.root_path)
-                self.root.after(0, lambda: self.status_var.set("笔记同步完成"))
+                ok, skipped, failed = process_notes(
+                    [b], self.ledger, upload=True, dry_run=False, root=self.root_path
+                )
+                msg = f"笔记同步完成：成功 {ok}，跳过 {skipped}，失败 {failed}"
+                self.root.after(0, lambda m=msg: self.status_var.set(m))
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self.status_var.set(f"同步失败: {e}"))
             finally:
@@ -4347,9 +4818,12 @@ class _GuiApp:
         text = f"{prefix}: {exc}"
         self.status_var.set(text)
         try:
+            # Called from a Tk after() callback, so format_exc() would only
+            # log "NoneType: None"; rebuild the traceback from the exception.
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
             with open(STATE_DIR / "inkbridge.log", "a", encoding="utf-8") as fh:
                 fh.write("\n" + time.strftime("%Y-%m-%d %H:%M:%S") + " " + prefix + "\n")
-                fh.write(traceback.format_exc())
+                fh.write(tb)
                 fh.write("\n")
         except Exception:
             pass
@@ -4360,11 +4834,35 @@ class _GuiApp:
 
     def quit(self) -> None:
         if self.login is not None:
+            login, self.login = self.login, None
             try:
-                self.login.stop()
+                login.stop()
             except Exception:
                 pass
-        self.root.destroy()
+        self.pending_jobs.clear()
+        job = self.active_job
+        if job is None:
+            self.root.destroy()
+            return
+        # Cancelling the job (and briefly waiting for it) prevents a copy or
+        # conversion from being killed mid-write when the window closes.
+        try:
+            job["cancel"].set()
+        except Exception:
+            pass
+        self.status_var.set("正在取消进行中的任务…")
+        deadline = time.monotonic() + 5
+
+        def finish() -> None:
+            if self.active_job is not None and time.monotonic() < deadline:
+                self.root.after(100, finish)
+                return
+            try:
+                self.root.destroy()
+            except Exception:
+                pass
+
+        self.root.after(100, finish)
 
 
 # ---------------------------------------------------------------- curses TUI
@@ -4379,7 +4877,18 @@ def install_epub_to_koreader(root: Path, b: Book) -> Path:
     if b.epub is None:
         raise RuntimeError("没有可复制的 EPUB")
     if b.epub.resolve() != target.resolve():
-        shutil.copyfile(b.epub, target)
+        tmp = target.with_name(target.name + ".part")
+        try:
+            shutil.copyfile(b.epub, tmp)
+            if tmp.stat().st_size != b.epub.stat().st_size:
+                raise RuntimeError(f"复制校验失败: {target}")
+            tmp.replace(target)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
     save_json(
         cache / "metadata.json",
         {"book_id": b.book_id, "title": b.title, "author": b.author, "format": "epub",
@@ -4866,17 +5375,26 @@ def curses_app(stdscr, root: Path, state: dict[str, Any], ledger: dict[str, Any]
 
 
 def run_tui(args: argparse.Namespace) -> int:
+    # tkinter/Pillow only matter to the GUI; a headless curses user must not
+    # be blocked by (or forced to sudo-install) the GUI stack.
+    gui_only = {"tkinter", "pillow"}
     missing = [d for d in dependency_status() if d["required"] and not d["ok"]]
-    if missing:
+    blocking = [d for d in missing if d["key"] not in gui_only]
+    if blocking or not CURSES_OK:
         print("缺少必要组件，开始自动安装：")
         for d in missing:
             print(f"  - {d['label']}: {d['detail']}")
+        if not CURSES_OK and IS_WINDOWS:
+            print("  - curses (TUI): 需要 windows-curses")
         try:
             cmd_install(argparse.Namespace(yes=True))
         except Exception as exc:
             eprint(f"自动安装失败: {exc}")
-        missing = [d for d in dependency_status() if d["required"] and not d["ok"]]
-        if missing or not CURSES_OK:
+        remaining = [
+            d for d in dependency_status()
+            if d["required"] and not d["ok"] and d["key"] not in gui_only
+        ]
+        if remaining or not CURSES_OK:
             print("组件仍不完整。" + ("curses 刚安装，请重新启动 inkbridge。" if not CURSES_OK else ""))
             return 2
     # 每次进入都强制重新扫码：先清除本地登录凭证
@@ -4955,7 +5473,10 @@ def interactive(root: Path, state: dict[str, Any], ledger: dict[str, Any], args:
                 dialog_msgbox(f"图书详情 · {chosen.title}", book_detail(chosen, ledger))
         elif tag == "login":
             if ensure_omni_login():
-                dialog_msgbox("登录成功", "微信读书账号已登录，可以上传笔记。")
+                # Without rebuilding the session the rest of this menu run
+                # still believes WeRead is unavailable until a restart.
+                session = open_session(root)
+                dialog_msgbox("登录成功", "微信读书账号已登录，可以下载与上传笔记。")
         elif tag == "download":
             action_download(root, remote, session, state)
         elif tag == "push":
@@ -4969,7 +5490,10 @@ def interactive(root: Path, state: dict[str, Any], ledger: dict[str, Any], args:
             dialog_msgbox("检查完成", "详见终端输出。")
 
 
-def process_notes(books: list[Book], ledger: dict[str, Any], *, upload: bool, dry_run: bool, root: Path) -> None:
+def process_notes(
+    books: list[Book], ledger: dict[str, Any], *, upload: bool, dry_run: bool, root: Path
+) -> tuple[int, int, int]:
+    total_ok = total_skipped = total_failed = 0
     for b in books:
         records = extract_notes_for(b, ledger)
         out = write_notes_files(b, records)
@@ -4978,8 +5502,12 @@ def process_notes(books: list[Book], ledger: dict[str, Any], *, upload: bool, dr
         if upload and not dry_run:
             ok, skipped, failed = upload_records(b, records, ledger, dry_run=False, root=root)
             print(f"  上传结果: 成功 {ok}，跳过 {skipped}，失败 {failed}")
+            total_ok += ok
+            total_skipped += skipped
+            total_failed += failed
         elif upload and dry_run:
             upload_records(b, records, ledger, dry_run=True, root=root)
+    return total_ok, total_skipped, total_failed
 
 
 # ---------------------------------------------------------------- doctor
@@ -4995,7 +5523,7 @@ def doctor(root: Path | None) -> int:
         checks.append((name, good, detail))
         ok = ok and good
 
-    add("python3", sys.version_info >= (3, 9), sys.version.split()[0])
+    add("python3", sys.version_info >= (3, 10), sys.version.split()[0])
     add("ebook-convert", bool(find_ebook_convert()), find_ebook_convert() or "缺失")
     add("curses TUI", CURSES_OK, "可用" if CURSES_OK else "缺失：Windows 执行 pip install windows-curses")
     add("SSH 会话", not ssh_session(), "是（仅字符模式）" if ssh_session() else "否")
@@ -5014,8 +5542,11 @@ def doctor(root: Path | None) -> int:
     omni = omni_path()
     add("weread-omni", bool(omni), omni or "未安装")
     if omni:
-        r = run(omni_argv(omni) + ["doctor", "--json"], check=False, timeout=60, encoding="utf-8", env=omni_env())
-        add("weread-omni 登录", r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()[:200])
+        try:
+            r = run(omni_argv(omni) + ["doctor", "--json"], check=False, timeout=60, encoding="utf-8", env=omni_env())
+            add("weread-omni 登录", r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()[:200])
+        except Exception as exc:
+            add("weread-omni 登录", False, f"无法运行: {exc}")
     for name, good, detail in checks:
         print(f"  [{'OK' if good else 'FAIL'}] {name}: {detail}")
     return 0 if ok else 1
@@ -5116,9 +5647,15 @@ def main() -> int:
     if args.doctor:
         part = find_kindle_partition()
         root = None
+        mounted_here = False
         if part:
-            root, _ = ensure_mounted()
-        return doctor(root)
+            root, mounted_here = ensure_mounted()
+        try:
+            return doctor(root)
+        finally:
+            # --doctor used to leave a mount it created behind.
+            if mounted_here and not args.keep_mounted:
+                unmount(root)
 
     want_interactive = (
         args.list is False and args.convert is None and args.notes is None and args.download is None
@@ -5150,6 +5687,7 @@ def main() -> int:
     ledger = load_json(LEDGER_FILE, {"annotations": {}})
 
     root, mounted_here = ensure_mounted()
+    failed_any = False
     try:
         want_interactive = args.list is False and args.convert is None and args.notes is None and args.download is None
         need_remote = args.list or args.download is not None or want_interactive
@@ -5183,6 +5721,7 @@ def main() -> int:
                     try:
                         download_remote_book(session, b, root)
                     except Exception as exc:
+                        failed_any = True
                         eprint(f"下载失败 {b.title}: {exc}")
             else:
                 print("网络书架没有未下载的书。")
@@ -5206,6 +5745,7 @@ def main() -> int:
                 try:
                     convert_and_copy(b, root, state)
                 except Exception as exc:
+                    failed_any = True
                     eprint(f"处理失败 {b.title}: {exc}")
 
         if args.notes is not None:
@@ -5221,14 +5761,18 @@ def main() -> int:
                 chosen = [b for b in chosen if b.new_notes]
             if not chosen:
                 print("没有可同步的 Kindle 笔记（仅已入书架的书，且需在原生阅读器里划过高亮）。")
-            process_notes(chosen, ledger, upload=args.upload and not args.dry_run, dry_run=args.dry_run, root=root)
+            _ok, _skipped, notes_failed = process_notes(
+                chosen, ledger, upload=args.upload, dry_run=args.dry_run, root=root
+            )
+            if notes_failed:
+                failed_any = True
 
         if args.list is False and args.convert is None and args.notes is None and args.download is None:
             interactive(root, state, ledger, args)
     finally:
         if mounted_here and not args.keep_mounted:
             unmount(root)
-    return 0
+    return 1 if failed_any else 0
 
 
 if __name__ == "__main__":

@@ -141,6 +141,7 @@ inkbridge --login
 ```
 
 未安装时用 `python3 inkbridge.py <参数>`；Windows 用 `python inkbridge.py <参数>`。
+下载、转换或笔记上传失败时命令返回非零，便于脚本判断。
 
 `--gui` / `--tui` 强制界面；SSH + X11 转发可用时自动 GUI，否则字符界面。
 GUI 默认转到后台运行，`--foreground` 保持前台并占用终端。
@@ -171,7 +172,7 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 | Python >= 3.10 | 运行 | Linux: apt / dnf / yum / pacman / zypper / apk；macOS: brew；Windows: winget |
 | Calibre (`ebook-convert`) | EPUB → AZW3 | Linux 包管理器 / brew / winget |
 | Node >= 22.13 | weread-omni 运行时 | 用户级下载，不覆盖系统 Node |
-| [weread-omni](https://github.com/teng-lin/weread-omni) | 非官方微信读书登录/写接口 | npm |
+| [weread-omni](https://github.com/teng-lin/weread-omni) | 非官方微信读书登录/写接口 | npm（运行检查失败时自动重装） |
 | tkinter | GUI | Linux 包管理器；Windows 官方 Python 自带；macOS 需 `brew install python-tk` |
 | Pillow | 封面处理 | Linux 包管理器 / pip |
 | windows-curses | Windows TUI | pip |
@@ -183,6 +184,8 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 - GUI/TUI 退出时再次清除登录凭证和临时构建目录；TUI 退出时额外清屏。
 - 不写入微信读书密码；登录二维码由 weread-omni 生成。
 - 代码不包含任何账号、Cookie、Token。
+- 下载书内第三方图片时不携带微信读书 Cookie；只有 `weread.qq.com` 使用登录态。
+- AZW3/EPUB 复制使用临时文件后原子替换，中断不会留下半截文件。
 - 微信读书接口为**非官方**：可能违反服务条款，存在账号风控风险。
   GUI/TUI 上传笔记前会确认；命令行 `--upload` 不会二次确认，建议先加 `--dry-run`。
 - 在 GUI 中删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
@@ -191,13 +194,14 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 
 ### 登录报 `SyntaxError: Unexpected string`
 
-旧安装器可能损坏了 `weread-omni` 的 `dist/cli.js`。运行：
+旧安装器可能损坏了 `weread-omni` 的 `dist/cli.js`。启动检查、`--login` 和上传前都会检测
+`weread-omni --version` 是否可运行，失败时自动重装。也可手动执行：
 
 ```bash
 inkbridge --install --yes
 ```
 
-安装器会删除损坏的旧包并重装 `weread-omni`，然后校验 `--version` 可运行。
+安装器会删除损坏的旧包和 npm 符号链接，重装后校验 `--version`。
 
 ### 扫码后提示「微信读书 API 未开启」
 

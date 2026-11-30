@@ -21,7 +21,12 @@ if errorlevel 1 goto nopy
 winget install -e --id Python.Python.3.13 --silent --accept-package-agreements --accept-source-agreements
 if errorlevel 1 echo winget reported an error; checking installation anyway.
 
-for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do if exist "%%D\python.exe" set "PYEXE=%%D\python.exe"
+for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+  if exist "%%~fD\python.exe" (
+    "%%~fD\python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" >nul 2>nul
+    if not errorlevel 1 set PYEXE="%%~fD\python.exe"
+  )
+)
 if defined PYEXE goto deps
 py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" >nul 2>nul
 if not errorlevel 1 set "PYEXE=py -3"

@@ -14,6 +14,9 @@
   - 主程序改为 `inkbridge.py`，启动器改为 `inkbridge.sh` / `inkbridge.cmd`。
   - 删除旧版 `kws.py` / `kws.sh` / `kws.cmd`；安装器升级时会主动清理旧文件和旧命令。
 - Linux 系统组件安装自动识别 apt / dnf / yum / pacman / zypper / apk。
+- 代码审查修复：笔记按书名+作者分组并按位置配对、EPUB 嵌套目录/样式回退、过期判断避免 vfat 误判、
+  AZW3/EPUB 原子写入、第三方图片不携带微信读书 Cookie、weread-omni 健康检查与自动重装、
+  GUI 排队任务/USB 轮询恢复、CLI 失败退出码。
 - 修复 weread-omni 安装损坏：npm 的 bin 符号链接曾被包装脚本覆盖，导致
   `dist/cli.js` 变成 shell 脚本，登录时报 `SyntaxError: Unexpected string`。
   现在安装时先清理旧包、删除旧符号链接再写包装脚本；启动检查能识别损坏安装并自动重装。
