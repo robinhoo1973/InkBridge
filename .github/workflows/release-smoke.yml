@@ -1,0 +1,58 @@
+name: release-smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v1.2.0-r1
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install published deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag }}"
+          mkdir -p dl root
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*linux_amd64.deb' --dir dl
+          dpkg-deb -x dl/*.deb root
+          root/usr/bin/inkbridge --version
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install published setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}"
+          New-Item -ItemType Directory -Force dl | Out-Null
+          gh release download $tag -R $env:GITHUB_REPOSITORY --pattern '*windows_amd64_go_setup.exe' --dir dl
+          $install = Join-Path $env:RUNNER_TEMP "inkbridge-release"
+          $setup = Get-ChildItem dl/*setup.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$install"
+          & (Join-Path $install "inkbridge.exe") --version
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install published pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag }}"
+          mkdir -p dl
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*macos_arm64_go.pkg' --dir dl
+          sudo installer -pkg dl/*.pkg -target /
+          /Applications/InkBridge.app/Contents/MacOS/inkbridge --version
