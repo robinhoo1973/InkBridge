@@ -71,6 +71,20 @@ curl.exe -fsSL https://robinhoo1973.github.io/InkBridge/install.cmd -o "%TEMP%\i
 
 安装脚本托管在 GitHub Pages：<https://robinhoo1973.github.io/InkBridge/>。
 
+Go 二进制版（release 发布后；安装包内含 `MANIFEST.json` 与 `SHA256SUMS` 校验）：
+
+```bash
+curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | INKBRIDGE_RUNTIME=go bash
+```
+
+```powershell
+$env:INKBRIDGE_RUNTIME="go"; irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex
+```
+
+指定版本：`INKBRIDGE_TAG=v1.2.0-r1`。安装器会自动选择最新 Go release；没有可用 release 资产时回退 Python `main`。
+Release 同时提供 Windows amd64/arm64、Linux amd64/arm64 的 deb/rpm/tar.gz、macOS arm64/amd64 的 app/dmg。Go 版可用
+`--tui` / `--gui` / `--plain` 选择界面，无参数时优先图形界面。
+
 安装位置与命令：
 
 | 系统 | 程序目录 | 命令 |
