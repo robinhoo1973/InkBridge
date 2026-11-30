@@ -13,7 +13,7 @@ cleanup_home() {
   fi
   for app in "$home/.local/share/InkBridge" "$home/.local/share/kindle-weread-sync"; do
     [ -d "$app" ] || continue
-    for name in inkbridge.py inkbridge.sh inkbridge.cmd kws.py kws.sh kws.cmd; do
+    for name in inkbridge.py inkbridge.sh inkbridge.cmd kws.py kws.sh kws.cmd app.ico app.png; do
       if [ -f "$app/$name" ]; then
         rm -f "$app/$name"
         echo "InkBridge: removed legacy Python file $app/$name"
@@ -22,7 +22,7 @@ cleanup_home() {
   done
 }
 
-for home in /home/* /root; do
+for home in /home/* /Users/* /root; do
   cleanup_home "$home"
 done
 

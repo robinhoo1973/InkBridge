@@ -9,6 +9,7 @@ dist/
 /state/
 /covers/
 *.ico
+!assets/inkbridge.ico
 
 # Go build outputs
 go/inkbridge

@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/cli"
-	"github.com/robinhoo1973/InkBridge/go/internal/legacy"
 	versioninfo "github.com/robinhoo1973/InkBridge/go/internal/version"
 )
 
@@ -20,7 +19,6 @@ func (f *listFlag) Set(v string) error {
 
 func main() {
 	versioninfo.Load()
-	legacy.Cleanup()
 	var opts cli.Options
 	var showVersion, checkDeps, install bool
 	var doctor, login, gui, tui, plain, foreground, yes bool

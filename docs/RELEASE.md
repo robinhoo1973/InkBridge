@@ -27,8 +27,10 @@ python3 .github/actions/release/release-version.py
    `v<version>-r<build>`. A mismatched tag fails before building.
 3. The workflow builds source archives and:
    - Linux amd64/arm64: static CLI/TUI + Fyne helper, `.tar.gz`, `.deb`, `.rpm`
-   - Windows amd64/arm64: console CLI + hidden GUI helper, `.zip`
-   - macOS arm64/intel: CLI/helper, `.tar.gz`, `InkBridge.app.zip`, `.dmg`
+   - Windows amd64/arm64: console CLI + hidden GUI helper, `.zip` and
+     per-user/global Inno Setup `.exe`
+   - macOS arm64/intel: CLI/helper, `.tar.gz`, `InkBridge.app.zip`, `.dmg`,
+     and a `.pkg` installer
    It writes `MANIFEST.json` and `SHA256SUMS`, creates a draft release,
    downloads the draft assets and verifies them, then publishes.
 4. After publication, `record-build` writes `build+1` to `BUILD_STATE` with
@@ -50,9 +52,13 @@ python3 .github/actions/release/release-version.py
 
 ## Runtime notes
 
-Linux GUI binaries need Mesa/X11/Wayland runtime libraries; the launcher
-checks `ldconfig` and installs the distro packages when a terminal is
-available, and `.deb`/`.rpm` declare them as dependencies. The CLI/TUI binary
+Linux GUI binaries need Mesa/X11/Wayland runtime libraries; `.deb`/`.rpm`
+declare them as dependencies. Linux/macOS packages remove the retired Python
+program files and launcher during installation; Windows setup offers per-user
+or all-users installation and removes legacy Python launchers in the install
+directory. Calibre, Node, and weread-omni are retained because the Go build
+still invokes them for conversion and WeRead upload; run `inkbridge --install`
+explicitly if they are missing. The CLI/TUI binary
 is static and needs none of them. Windows arm64 is cross-built with llvm-mingw.
 macOS ships an ad-hoc signed `.app` and `.dmg`; Developer ID signing and
 notarization remain a follow-up gate.

@@ -198,6 +198,7 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.dmg
+            dist/*.pkg
           if-no-files-found: error
 
 
@@ -242,8 +243,39 @@ jobs:
           name: pkg-windows_arm64_go
           path: dist/*.zip
 
+
+  windows-installer:
+    needs: [version, binaries, windows-arm64]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-windows_*_go
+          path: winpkg
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build setup executables
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Expand-Archive -Path (Get-ChildItem winpkg/pkg-windows_amd64_go/*.zip | Select-Object -First 1) -DestinationPath src-amd64 -Force
+          Expand-Archive -Path (Get-ChildItem winpkg/pkg-windows_arm64_go/*.zip | Select-Object -First 1) -DestinationPath src-arm64 -Force
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $version = "${{ needs.version.outputs.version }}"
+          $build = "${{ needs.version.outputs.build }}"
+          & $iscc "/DAppVersion=$version" "/DBuildNumber=$build" "/DSourceDir=$pwd\src-amd64" "/DOutputDir=$pwd\dist" "/DOutputBaseFilename=inkbridge_$version-r${build}_windows_amd64_go_setup" "/DIconFile=$pwd\assets\inkbridge.ico" packaging\inkbridge.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $iscc "/DAppVersion=$version" "/DBuildNumber=$build" "/DSourceDir=$pwd\src-arm64" "/DOutputDir=$pwd\dist" "/DOutputBaseFilename=inkbridge_$version-r${build}_windows_arm64_go_setup" "/DIconFile=$pwd\assets\inkbridge.ico" packaging\inkbridge.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-windows-setup
+          path: dist/*setup.exe
+
   manifest:
-    needs: [version, source, binaries, windows-arm64]
+    needs: [version, source, binaries, windows-arm64, windows-installer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
