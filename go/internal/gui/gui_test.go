@@ -2,11 +2,41 @@ package gui
 
 import (
 	"bytes"
+	"context"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/config"
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/service"
 )
+
+func newTestUI(t *testing.T) *ui {
+	t.Helper()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "kindle")
+	if err := os.MkdirAll(filepath.Join(root, "documents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(dir, "state")
+	paths := config.Paths{
+		StateDir: stateDir, StageDir: filepath.Join(stateDir, "azw3"),
+		NotesDir:  filepath.Join(stateDir, "notes"),
+		StateFile: filepath.Join(stateDir, "state.json"),
+		Ledger:    filepath.Join(stateDir, "ledger.json"),
+	}
+	svc := service.Adopt(root, paths,
+		map[string]any{"books": map[string]any{}},
+		map[string]any{"annotations": map[string]any{}}, "", nil)
+	a := test.NewApp()
+	t.Cleanup(a.Quit)
+	return newUI(a, a.NewWindow("InkBridge"), svc)
+}
 
 func TestQRImage(t *testing.T) {
 	img := qrImage([]string{"█▀", "▄ "})
@@ -49,5 +79,83 @@ func TestInkThemeColors(t *testing.T) {
 		RGBA() (uint32, uint32, uint32, uint32)
 	}); !ok {
 		t.Fatal("background is not a color")
+	}
+}
+
+func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
+	u := newTestUI(t)
+	if u.root == nil || u.grid == nil || u.search == nil {
+		t.Fatal("UI was not built")
+	}
+	root := u.svc.RootPath()
+	books := []*model.Book{
+		{
+			BookID: "b1", Title: "三体", Author: "刘慈欣", Status: "已转换",
+			OnKOReader: true, InWeRead: true,
+			EPUBPath: filepath.Join(root, "koreader", "weread", "cache", "b1", "三体 - full.epub"),
+			Shelf:    filepath.Join(root, "documents", "三体.azw3"),
+			NewNotes: []*model.Clipping{{Text: "笔记"}},
+		},
+		{BookID: "b2", Title: "活着", Author: "余华", Status: "待转换"},
+	}
+	u.applyCatalog(books)
+	if len(u.cards) != 2 || len(u.grid.Objects) != 2 {
+		t.Fatalf("cards = %d, grid = %d", len(u.cards), len(u.grid.Objects))
+	}
+
+	u.search.SetText("三体")
+	u.renderCatalog()
+	if len(u.cards) != 1 || u.cards["b1"] == nil {
+		t.Fatalf("filtered cards = %#v", u.cards)
+	}
+	if u.empty.Visible() {
+		t.Fatal("empty state shown for a matching query")
+	}
+
+	u.search.SetText("不存在的书")
+	u.renderCatalog()
+	if len(u.cards) != 0 || !u.empty.Visible() {
+		t.Fatal("empty state not shown for a missing query")
+	}
+
+	u.search.SetText("")
+	u.renderCatalog()
+	u.selectBook(books[0])
+	if u.koBtn.Text != "删除 KOReader 副本" || u.koBtn.Disabled() {
+		t.Fatalf("KOReader button = %q disabled=%v", u.koBtn.Text, u.koBtn.Disabled())
+	}
+	if u.kindleBtn.Text != "删除 Kindle 文件" || u.kindleBtn.Disabled() {
+		t.Fatalf("Kindle button = %q disabled=%v", u.kindleBtn.Text, u.kindleBtn.Disabled())
+	}
+	if u.notesBtn.Disabled() {
+		t.Fatal("notes button disabled with pending notes")
+	}
+	if u.detailTitle.Text != "三体" || u.detailAuthor.Text != "刘慈欣" {
+		t.Fatalf("detail = %q / %q", u.detailTitle.Text, u.detailAuthor.Text)
+	}
+	if !u.cards["b1"].selected {
+		t.Fatal("selected card not highlighted")
+	}
+
+	u.toggleTheme()
+	if u.dark {
+		t.Fatal("theme did not switch to light")
+	}
+}
+
+func TestUIQueuedJobRemovedFromGrayButton(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	u.jobsMu.Lock()
+	u.queued = append(u.queued, &job{book: b, target: "koreader", ctx: ctx, cancel: cancel})
+	u.worker = true
+	u.jobsMu.Unlock()
+	if !u.toggleJob(b, "koreader") {
+		t.Fatal("queued job was not removed")
+	}
+	if len(u.queued) != 0 {
+		t.Fatalf("queued = %d", len(u.queued))
 	}
 }
