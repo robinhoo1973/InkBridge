@@ -47,7 +47,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile pkg installer
         run: |
-          mkdir -p Dummy.app/Contents/MacOS dist/pkgscripts
+          mkdir -p "$HOME/.local/share/InkBridge" "$HOME/.local/bin" Dummy.app/Contents/MacOS dist/pkgscripts
+          printf 'legacy\n' > "$HOME/.local/share/InkBridge/inkbridge.py"
+          # shellcheck disable=SC2016
+          printf '#!/bin/sh\nexec "$HOME/.local/share/InkBridge/inkbridge.sh" "$@"\n' > "$HOME/.local/bin/inkbridge"
+          chmod +x "$HOME/.local/bin/inkbridge"
           printf '#!/bin/sh\n' > Dummy.app/Contents/MacOS/inkbridge-gui
           chmod +x Dummy.app/Contents/MacOS/inkbridge-gui
           cat > Dummy.app/Contents/Info.plist <<'EOF'
@@ -63,6 +67,11 @@ jobs:
           cp packaging/inkbridge.postinst dist/pkgscripts/postinstall
           chmod +x dist/pkgscripts/postinstall
           pkgbuild --component Dummy.app --install-location /Applications --scripts dist/pkgscripts --identifier com.robinhoo.inkbridge.test --version 1.2.0 dist/test.pkg
+          sudo installer -pkg dist/test.pkg -target /
+          test -x /Applications/Dummy.app/Contents/MacOS/inkbridge-gui
+          test ! -e "$HOME/.local/share/InkBridge/inkbridge.py"
+          test ! -e "$HOME/.local/bin/inkbridge"
+          sudo rm -rf /Applications/Dummy.app
 
   windows-installer:
     runs-on: windows-latest
@@ -75,6 +84,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Programs\InkBridge" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Programs\InkBridge\inkbridge.py" "legacy"
           Set-Content dist/inkbridge.exe "stub"
           Set-Content dist/inkbridge-gui.exe "stub"
           Set-Content dist/README.md "stub"
@@ -82,6 +93,10 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           & $iscc "/DAppVersion=1.2.0" "/DBuildNumber=1" "/DSourceDir=$pwd\dist" "/DOutputDir=$pwd\dist" "/DOutputBaseFilename=inkbridge-ci-setup" "/DIconFile=$pwd\assets\inkbridge.ico" packaging\inkbridge.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $install = Join-Path $env:RUNNER_TEMP "inkbridge-installed"
+          Start-Process -Wait -FilePath "dist\inkbridge-ci-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$install"
+          if (-not (Test-Path (Join-Path $install "inkbridge.exe"))) { throw "setup did not install inkbridge.exe" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\InkBridge\inkbridge.py") { throw "legacy Python file was not removed" }
 
   go-core:
     strategy:
