@@ -3,6 +3,8 @@ name: release
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -20,6 +22,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
       tag: ${{ steps.version.outputs.tag }}
+      unchanged: ${{ steps.source.outputs.unchanged }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +41,25 @@ jobs:
             echo "build=$build"
             echo "tag=v${version}-r${build}"
           } >> "$GITHUB_OUTPUT"
+      - name: Skip if this commit is already the latest release
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "unchanged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          latest_tag=$(git tag --sort=-version:refname --list "v*-r*" | head -1)
+          if [ -n "$latest_tag" ]; then
+            latest_sha=$(git rev-list -n1 "$latest_tag")
+            if [ "$latest_sha" = "$GITHUB_SHA" ]; then
+              echo "unchanged=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::commit $GITHUB_SHA is already released by $latest_tag"
+              exit 0
+            fi
+          fi
+          echo "unchanged=false" >> "$GITHUB_OUTPUT"
       - name: Verify tag
         if: github.ref_type == 'tag'
         run: |
@@ -49,6 +71,7 @@ jobs:
           test "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
 
   source:
+    if: needs.version.outputs.unchanged != 'true'
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -64,6 +87,7 @@ jobs:
           path: dist/*
 
   binaries:
+    if: needs.version.outputs.unchanged != 'true'
     needs: version
     strategy:
       fail-fast: false
@@ -209,6 +233,7 @@ jobs:
 
 
   windows-arm64:
+    if: needs.version.outputs.unchanged != 'true'
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -251,6 +276,7 @@ jobs:
 
 
   windows-installer:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, binaries, windows-arm64]
     runs-on: windows-latest
     steps:
@@ -281,6 +307,7 @@ jobs:
           path: dist/*setup.exe
 
   manifest:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, source, binaries, windows-arm64, windows-installer]
     runs-on: ubuntu-latest
     steps:
@@ -300,6 +327,7 @@ jobs:
           path: dist/*
 
   draft:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, manifest]
     runs-on: ubuntu-latest
     permissions:
@@ -324,6 +352,7 @@ jobs:
           fi
 
   verify:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, draft]
     runs-on: ubuntu-latest
     permissions:
@@ -341,6 +370,7 @@ jobs:
         run: python3 tools/release-manifest.py --dist verify --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --tag "${{ needs.version.outputs.tag }}" --verify
 
   publish:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, verify]
     runs-on: ubuntu-latest
     permissions:
@@ -352,6 +382,7 @@ jobs:
         run: gh release edit "${{ needs.version.outputs.tag }}" -R "$GITHUB_REPOSITORY" --draft=false --latest
 
   record-build:
+    if: needs.version.outputs.unchanged != 'true'
     needs: [version, publish]
     runs-on: ubuntu-latest
     continue-on-error: true
