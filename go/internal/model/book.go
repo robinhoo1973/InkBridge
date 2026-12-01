@@ -16,6 +16,7 @@ type Book struct {
 
 	NotesCount  int
 	WereadNotes int
+	PublicNotes int
 	NewNotes    []*Clipping
 	InWeRead    bool
 	OnKOReader  bool

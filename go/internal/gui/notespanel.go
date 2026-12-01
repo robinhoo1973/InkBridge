@@ -34,9 +34,11 @@ type notesPanel struct {
 	summary   *widget.Label
 	tabs      *container.AppTabs
 	weTab     *container.TabItem
+	pubTab    *container.TabItem
 	kdTab     *container.TabItem
 	mgTab     *container.TabItem
 	weBox     *fyne.Container
+	pubBox    *fyne.Container
 	kdBox     *fyne.Container
 	mgBox     *fyne.Container
 	pullBtn   *widget.Button
@@ -46,6 +48,7 @@ type notesPanel struct {
 
 	book     *model.Book
 	anns     []model.Annotation
+	public   []model.Annotation
 	kindle   []*model.Clipping
 	selected map[string]bool
 	gen      atomic.Int64
@@ -68,12 +71,14 @@ func (u *ui) buildNotesPanel() {
 	head := container.NewHBox(container.NewVBox(p.title, p.meta), layout.NewSpacer(), container.NewGridWrap(fyne.NewSize(32, 32), closeBtn))
 
 	p.weBox = container.NewVBox()
+	p.pubBox = container.NewVBox()
 	p.kdBox = container.NewVBox()
 	p.mgBox = container.NewVBox()
 	p.weTab = container.NewTabItem("微信读书", container.NewPadded(container.NewVScroll(p.weBox)))
+	p.pubTab = container.NewTabItem("书友", container.NewPadded(container.NewVScroll(p.pubBox)))
 	p.kdTab = container.NewTabItem("Kindle", container.NewPadded(container.NewVScroll(p.kdBox)))
 	p.mgTab = container.NewTabItem("合并", container.NewPadded(container.NewVScroll(p.mgBox)))
-	p.tabs = container.NewAppTabs(p.weTab, p.kdTab, p.mgTab)
+	p.tabs = container.NewAppTabs(p.weTab, p.pubTab, p.kdTab, p.mgTab)
 
 	p.pullBtn = widget.NewButtonWithIcon("拉取笔记", theme.DownloadIcon(), func() { u.pullNotes(p) })
 	p.exportBtn = widget.NewButtonWithIcon("导出", theme.ContentCopyIcon(), func() { u.exportNotes(p) })
@@ -139,12 +144,14 @@ func (u *ui) showNotes(b *model.Book) {
 	p.summary.SetText("")
 	p.selected = map[string]bool{}
 	p.anns = nil
+	p.public = nil
 	u.renderNotes(p)
 	p.overlay.Show()
 	p.overlay.Refresh()
 
 	go func() {
 		anns, err := u.svc.CachedNotes(b)
+		public, pubErr := u.svc.CachedPublicNotes(b)
 		fyne.Do(func() {
 			if p.gen.Load() != gen {
 				return
@@ -154,14 +161,21 @@ func (u *ui) showNotes(b *model.Book) {
 				return
 			}
 			p.anns = anns
+			p.public = public
+			b.PublicNotes = len(public)
 			p.selected = map[string]bool{}
 			for _, a := range anns {
-				p.selected[a.Key] = true
+				if a.Uploadable() {
+					p.selected[a.Key] = true
+				}
 			}
-			if len(anns) == 0 {
-				p.status.SetText("尚未拉取微信读书笔记。点“拉取笔记”获取划线与批注。")
-			} else {
-				p.status.SetText(fmt.Sprintf("本地缓存 %d 条微信读书笔记", len(anns)))
+			switch {
+			case len(anns) == 0 && len(public) == 0:
+				p.status.SetText("尚未拉取微信读书笔记。点“拉取笔记”获取我的笔记与书友公开内容。")
+			case len(public) == 0 && pubErr != nil:
+				p.status.SetText(fmt.Sprintf("本地缓存 %d 条我的笔记；读取书友缓存失败：%v", len(anns), pubErr))
+			default:
+				p.status.SetText(fmt.Sprintf("本地缓存 %d 条我的笔记 · %d 条书友公开内容", len(anns), len(public)))
 			}
 			u.renderNotes(p)
 		})
@@ -185,7 +199,7 @@ func (u *ui) showSyncCenter() {
 	for _, b := range u.catalog {
 		// Any book on the WeRead shelf may have cloud notes that have not
 		// been pulled yet, so the center must not require a local cache hit.
-		if !b.InWeRead && b.NotesCount == 0 && b.WereadNotes == 0 && len(b.NewNotes) == 0 {
+		if !b.InWeRead && b.NotesCount == 0 && b.WereadNotes == 0 && b.PublicNotes == 0 && len(b.NewNotes) == 0 {
 			continue
 		}
 		count++
@@ -199,6 +213,9 @@ func (u *ui) showSyncCenter() {
 		meta := fmt.Sprintf("Kindle %d 条", b.NotesCount)
 		if b.WereadNotes > 0 {
 			meta += fmt.Sprintf("  ·  微信读书缓存 %d 条", b.WereadNotes)
+		}
+		if b.PublicNotes > 0 {
+			meta += fmt.Sprintf("  ·  书友公开 %d 条（只读）", b.PublicNotes)
 		}
 		if len(b.NewNotes) > 0 {
 			meta += fmt.Sprintf("  ·  待上传 %d 条", len(b.NewNotes))
@@ -238,14 +255,19 @@ func (u *ui) pullNotes(p *notesPanel) {
 		return
 	}
 	p.busy = true
-	p.status.SetText("正在从微信读书拉取划线与批注…")
+	p.status.SetText("正在从微信读书拉取我的笔记与书友公开内容…")
 	u.setNotesBusy(p, true)
 	book := p.book
 	gen := p.gen.Load()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 		anns, err := u.svc.PullNotes(ctx, book)
+		var public []model.Annotation
+		var pubErr error
+		if err == nil {
+			public, pubErr = u.svc.PullPublicNotes(ctx, book)
+		}
 		fyne.Do(func() {
 			if p.gen.Load() != gen {
 				return
@@ -253,16 +275,68 @@ func (u *ui) pullNotes(p *notesPanel) {
 			p.busy = false
 			u.setNotesBusy(p, false)
 			if err != nil {
-				p.status.SetText("拉取失败：" + err.Error())
+				p.status.SetText("拉取我的笔记失败：" + err.Error())
 				return
 			}
 			p.anns = anns
+			p.public = public
 			p.selected = map[string]bool{}
 			for _, a := range anns {
-				p.selected[a.Key] = true
+				if a.Uploadable() {
+					p.selected[a.Key] = true
+				}
 			}
-			p.status.SetText(fmt.Sprintf("已拉取 %d 条微信读书笔记；原书未修改", len(anns)))
+			status := fmt.Sprintf("已拉取 %d 条我的笔记 · %d 条书友公开内容；原书未修改", len(anns), len(public))
+			if pubErr != nil {
+				status += "；书友内容警告：" + pubErr.Error()
+			}
+			p.status.SetText(status)
 			book.WereadNotes = len(anns)
+			book.PublicNotes = len(public)
+			u.renderNotes(p)
+			u.refreshCatalog(false)
+		})
+	}()
+}
+
+// pullPublicNotes is the retry path for the read-only public tab.
+func (u *ui) pullPublicNotes(p *notesPanel) {
+	if p.book == nil || p.busy {
+		return
+	}
+	if !u.svc.HasSession() {
+		dialog.ShowInformation("微信读书未登录", "请先扫码登录，再拉取书友内容。", u.win)
+		return
+	}
+	p.busy = true
+	p.status.SetText("正在拉取书友公开内容…")
+	u.setNotesBusy(p, true)
+	book := p.book
+	gen := p.gen.Load()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		public, err := u.svc.PullPublicNotes(ctx, book)
+		fyne.Do(func() {
+			if p.gen.Load() != gen {
+				return
+			}
+			p.busy = false
+			u.setNotesBusy(p, false)
+			if err != nil {
+				p.status.SetText("拉取书友内容警告：" + err.Error())
+				if len(public) == 0 {
+					u.renderNotes(p)
+					return
+				}
+			}
+			p.public = public
+			book.PublicNotes = len(public)
+			if err != nil {
+				p.status.SetText(fmt.Sprintf("已拉取 %d 条书友公开内容；警告：%v", len(public), err))
+			} else {
+				p.status.SetText(fmt.Sprintf("已拉取 %d 条书友公开内容（只读）", len(public)))
+			}
 			u.renderNotes(p)
 			u.refreshCatalog(false)
 		})
@@ -290,8 +364,8 @@ func (u *ui) sendNotesBook(p *notesPanel) {
 	if len(anns) == 0 {
 		anns = p.anns
 	}
-	if len(anns) == 0 {
-		p.status.SetText("没有可生成的笔记；先拉取微信读书笔记")
+	if len(anns) == 0 && len(p.public) == 0 {
+		p.status.SetText("没有可生成的笔记；先拉取微信读书笔记或书友公开内容")
 		return
 	}
 	p.busy = true
@@ -314,8 +388,12 @@ func (u *ui) sendNotesBook(p *notesPanel) {
 				dialog.ShowError(err, u.win)
 				return
 			}
+			extra := ""
+			if len(p.public) > 0 {
+				extra = fmt.Sprintf("\n含 %d 条书友公开内容（只读附录）", len(p.public))
+			}
 			p.status.SetText("已生成笔记书：" + out)
-			dialog.ShowInformation("笔记书已生成", "《"+book.Title+"》读书笔记\n"+out, u.win)
+			dialog.ShowInformation("笔记书已生成", "《"+book.Title+"》读书笔记\n"+out+extra, u.win)
 		})
 	}()
 }
@@ -323,7 +401,7 @@ func (u *ui) sendNotesBook(p *notesPanel) {
 func (u *ui) selectedNotes(p *notesPanel) []model.Annotation {
 	out := make([]model.Annotation, 0, len(p.anns))
 	for _, a := range p.anns {
-		if p.selected[a.Key] {
+		if a.Uploadable() && p.selected[a.Key] {
 			out = append(out, a)
 		}
 	}
@@ -352,13 +430,93 @@ func (u *ui) renderNotes(p *notesPanel) {
 		return
 	}
 	p.weTab.Text = fmt.Sprintf("微信读书 %d", len(p.anns))
+	p.pubTab.Text = fmt.Sprintf("书友 %d", len(p.public))
 	p.kdTab.Text = fmt.Sprintf("Kindle %d", len(p.kindle))
 	p.mgTab.Text = fmt.Sprintf("合并 %d", len(p.anns)+len(p.kindle))
 	u.renderWeRead(p)
+	u.renderPublic(p)
 	u.renderKindle(p)
 	u.renderMerged(p)
 	p.tabs.Refresh()
 	u.renderNotesSummary(p)
+}
+
+func (u *ui) renderPublic(p *notesPanel) {
+	p.pubBox.Objects = p.pubBox.Objects[:0]
+	head := container.NewBorder(nil, nil, nil,
+		widget.NewButtonWithIcon("拉取书友内容", theme.DownloadIcon(), func() { u.pullPublicNotes(p) }),
+		widget.NewLabelWithStyle("只读公开内容 · 不进入上传队列", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
+	p.pubBox.Add(head)
+	p.pubBox.Add(widget.NewSeparator())
+	if len(p.public) == 0 {
+		msg := widget.NewLabel("还没有书友公开内容。\n点“拉取书友内容”获取公开书评、热门划线和公开想法。")
+		msg.Wrapping = fyne.TextWrapWord
+		p.pubBox.Add(msg)
+		p.pubBox.Refresh()
+		return
+	}
+	for _, group := range []struct{ kind, label string }{
+		{"bestbookmark", "热门划线"},
+		{"thought", "书友想法"},
+		{"review", "书友书评"},
+	} {
+		var rows []model.Annotation
+		for _, a := range p.public {
+			kind := a.SourceKind
+			if kind == "" {
+				switch a.Kind {
+				case "highlight":
+					kind = "bestbookmark"
+				case "review":
+					kind = "review"
+				default:
+					kind = "thought"
+				}
+			}
+			if kind == group.kind {
+				rows = append(rows, a)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		p.pubBox.Add(widget.NewLabelWithStyle(group.label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		for _, a := range rows {
+			body := container.NewVBox()
+			if a.Text != "" || group.kind != "review" {
+				text := a.Text
+				if text == "" {
+					text = "（无划线原文）"
+				}
+				quote := widget.NewLabel(text)
+				quote.Wrapping = fyne.TextWrapWord
+				body.Add(quote)
+			}
+			if a.Note != "" {
+				note := widget.NewLabel("内容：" + a.Note)
+				note.Wrapping = fyne.TextWrapWord
+				body.Add(note)
+			}
+			meta := a.OwnerLabel()
+			var extra []string
+			if a.Users > 0 {
+				extra = append(extra, fmt.Sprintf("%d 人划线", a.Users))
+			}
+			if a.Likes > 0 {
+				extra = append(extra, fmt.Sprintf("%d 赞", a.Likes))
+			}
+			if a.ChapterTitle != "" {
+				extra = append(extra, a.ChapterTitle)
+			}
+			if len(extra) > 0 {
+				meta += " · " + strings.Join(extra, " · ")
+			}
+			body.Add(widget.NewLabelWithStyle(meta, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
+			p.pubBox.Add(container.NewPadded(body))
+			p.pubBox.Add(widget.NewSeparator())
+		}
+	}
+	p.pubBox.Refresh()
 }
 
 func (u *ui) renderWeRead(p *notesPanel) {
@@ -447,8 +605,8 @@ func (u *ui) renderMerged(p *notesPanel) {
 		p.mgBox.Refresh()
 		return
 	}
-	p.mgBox.Add(widget.NewLabelWithStyle(fmt.Sprintf("微信读书 %d 条 · Kindle %d 条", len(p.anns), len(p.kindle)), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
-	p.mgBox.Add(widget.NewLabel("合并视图只做本地对照；不覆盖、不删除任何一边。"))
+	p.mgBox.Add(widget.NewLabelWithStyle(fmt.Sprintf("我的微信读书 %d 条 · Kindle %d 条 · 书友公开 %d 条", len(p.anns), len(p.kindle), len(p.public)), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	p.mgBox.Add(widget.NewLabel("合并视图只对照我的笔记；书友内容在“书友”页签，只读且不会上传。"))
 	seen := map[string]bool{}
 	for _, a := range p.anns {
 		text := a.Text
@@ -480,7 +638,7 @@ func (u *ui) renderNotesSummary(p *notesPanel) {
 		return
 	}
 	n := len(u.selectedNotes(p))
-	p.summary.SetText(fmt.Sprintf("已选 %d 条微信读书笔记 · 共 %d 条 · Kindle %d 条", n, len(p.anns), len(p.kindle)))
+	p.summary.SetText(fmt.Sprintf("已选 %d 条我的笔记 · 我的 %d 条 · 书友 %d 条 · Kindle %d 条", n, len(p.anns), len(p.public), len(p.kindle)))
 	if p.uploadBtn != nil {
 		if p.book != nil && len(p.book.NewNotes) > 0 {
 			p.uploadBtn.Enable()

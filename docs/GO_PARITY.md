@@ -44,9 +44,9 @@
 | 工具栏 | `笔记同步`（双向）、`刷新`、`搜索:` + 输入框 |
 | 封面网格 | 112x150 封面、固定两行书名、KOReader/Kindle 图标、笔记/同步文本；148px 最小卡宽、8px 间距、末行左对齐，卡片约 256px 高 |
 | 卡片交互 | 点封面/书名/卡片选中；KOReader 图标下载/重下/删除/取消；Kindle 图标推送/删除/取消；笔记与同步文本打开右侧笔记面板 |
-| 笔记面板 | 微信读书 / Kindle / 合并三页；选择微信读书笔记；拉取、导出 Markdown/JSON、拉到 Kindle、上传 Kindle 笔记；未登录/Kindle 未连接时给出可执行提示 |
+| 笔记面板 | 我的微信读书 / 书友 / Kindle / 合并四页；我的笔记可选择、导出、拉到 Kindle；书友公开内容只读并标注作者；上传 Kindle 笔记；未登录/Kindle 未连接时给出可执行提示 |
 | 笔记同步中心 | 按书列出两边笔记数量，逐本打开面板；拉取与上传入口分开 |
-| 笔记书 | 生成独立《书名 - 读书笔记》EPUB → AZW3，不替换原书、不删除 `.sdr` |
+| 笔记书 | 生成独立《书名 - 读书笔记》EPUB → AZW3；书友公开内容进入独立只读附录，不替换原书、不删除 `.sdr` |
 | 选中状态 | 首本书自动选中；蓝色 2px 边框；底部详情栏同步更新 |
 | 详情栏 | `书名 | 作者 | KoReader | Kindle | 笔记 本地N / 云端M | 同步状态` |
 | 状态栏 | 左侧状态文本，右侧不定进度/章节进度条 |
@@ -87,7 +87,8 @@
 | My Clippings 解析 | `internal/clippings`，分组配对、作者匹配、稳定 key | `clippings_test.go` |
 | Kindle 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
 | 微信读书笔记拉取 | `internal/weread.Bookmarks/Reviews` + `internal/annotations`，当前账号 `mine=1`、只读缓存、去重、导出；下载书籍时自动拉取 | `weread/notes_test.go`、`annotations_test.go` |
-| 笔记书 | `internal/epub.BuildNotesBook` + `internal/convert`，独立 EPUB/AZW3 | `notesbook_test.go`、实机待验收 |
+| 书友公开内容 | `internal/weread.BestBookmarks/PublicReviews/ReadReviews` + `annotations.PullPublic`，公开书评/热门划线/公开想法、作者标注、独立缓存、只读、上传白名单外 | `weread/public_notes_test.go`、`annotations/public_test.go` |
+| 笔记书 | `internal/epub.BuildNotesBookWithPublic` + `internal/convert`，独立 EPUB/AZW3、书友公开附录 | `notesbook_test.go`、实机待验收 |
 | 笔记上传 | `internal/omni` + `go-weread`，章节匹配、原生 addBookmark/review、ledger 记账 | `omni_test.go`、`service_test.go` |
 | 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |
 | 状态/台账 | `internal/state` 原子 JSON，格式兼容 Python | `state_test.go` |

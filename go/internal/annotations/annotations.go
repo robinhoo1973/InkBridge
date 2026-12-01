@@ -51,7 +51,7 @@ func Pull(src Fetcher, bookID string) ([]model.Annotation, error) {
 			Key: key, BookID: bookID, Source: "weread", Kind: "highlight",
 			RemoteID: b.BookmarkID, ChapterUID: b.ChapterUID,
 			ChapterTitle: b.ChapterTitle, Range: b.Range,
-			Text: b.MarkText, CreatedAt: b.CreateTime, IsMine: true,
+			Text: b.MarkText, CreatedAt: b.CreateTime, IsMine: true, Visibility: "mine",
 		}
 		order = append(order, key)
 	}
@@ -81,7 +81,7 @@ func Pull(src Fetcher, bookID string) ([]model.Annotation, error) {
 			Key: key, BookID: bookID, Source: "weread", Kind: "note",
 			RemoteID: r.ReviewID, ChapterUID: r.ChapterUID,
 			ChapterTitle: title, Range: r.Range,
-			Text: r.Abstract, Note: r.Content, CreatedAt: r.CreateTime, IsMine: true,
+			Text: r.Abstract, Note: r.Content, CreatedAt: r.CreateTime, IsMine: true, Visibility: "mine",
 		}
 		order = append(order, key)
 	}

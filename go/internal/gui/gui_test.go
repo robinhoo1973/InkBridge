@@ -223,7 +223,7 @@ func TestNotesPanelOpensAndCloses(t *testing.T) {
 		t.Fatalf("panel header = %q / %q", u.notes.title.Text, u.notes.meta.Text)
 	}
 	u.notes.gen.Add(1) // invalidate the async cache load from showNotes
-	u.notes.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章"}}
+	u.notes.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true}}
 	u.notes.selected = map[string]bool{"w:b1:1:1-2": true}
 	u.renderNotes(u.notes)
 	if len(u.notes.weBox.Objects) == 0 || u.notes.weTab.Text != "微信读书 1" {
@@ -231,6 +231,17 @@ func TestNotesPanelOpensAndCloses(t *testing.T) {
 	}
 	if got := u.notes.summary.Text; !strings.Contains(got, "已选 1") {
 		t.Fatalf("summary = %q", got)
+	}
+	u.notes.public = []model.Annotation{{
+		Key: "pub:b1:thought:r1", Text: "热门划线", Note: "书友想法",
+		Author: "张三", Visibility: "public", SourceKind: "thought", Kind: "note",
+	}}
+	u.renderNotes(u.notes)
+	if u.notes.pubTab.Text != "书友 1" || len(u.notes.pubBox.Objects) == 0 {
+		t.Fatalf("public tab = %q objects=%d", u.notes.pubTab.Text, len(u.notes.pubBox.Objects))
+	}
+	if got := u.notes.summary.Text; !strings.Contains(got, "书友 1") || !strings.Contains(got, "已选 1") {
+		t.Fatalf("summary with public = %q", got)
 	}
 	u.hideNotes()
 	if u.notes.overlay.Visible() {

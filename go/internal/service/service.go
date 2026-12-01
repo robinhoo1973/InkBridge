@@ -448,9 +448,43 @@ func (a *App) PullNotes(ctx context.Context, b *model.Book) ([]model.Annotation,
 	return anns, nil
 }
 
+// PullPublicNotes fetches read-only public WeRead content: popular
+// highlights, public thoughts under them, and public book reviews. It uses a
+// separate cache and never marks the rows as mine.
+func (a *App) PullPublicNotes(ctx context.Context, b *model.Book) ([]model.Annotation, error) {
+	session := a.session()
+	if session == nil {
+		return nil, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	anns, pullErr := annotations.PullPublic(session, b.BookID)
+	var saveErr error
+	if pullErr == nil || len(anns) > 0 {
+		saveErr = annotations.SavePublic(a.Paths.StateDir, b.BookID, anns)
+		if saveErr == nil {
+			_, saveErr = annotations.ExportPublic(a.Paths.NotesDir, b, anns)
+		}
+	}
+	b.PublicNotes = len(anns)
+	if saveErr != nil {
+		if pullErr != nil {
+			return anns, fmt.Errorf("%v；保存书友笔记失败: %w", pullErr, saveErr)
+		}
+		return anns, fmt.Errorf("保存书友笔记失败: %w", saveErr)
+	}
+	return anns, pullErr
+}
+
 // CachedNotes reads the last pulled cloud notes without touching the network.
 func (a *App) CachedNotes(b *model.Book) ([]model.Annotation, error) {
 	return annotations.Load(a.Paths.StateDir, b.BookID)
+}
+
+// CachedPublicNotes reads the separate read-only public-notes cache.
+func (a *App) CachedPublicNotes(b *model.Book) ([]model.Annotation, error) {
+	return annotations.LoadPublic(a.Paths.StateDir, b.BookID)
 }
 
 // ExportCachedNotes writes Markdown/JSON for an explicit note list.
@@ -469,7 +503,8 @@ func (a *App) BuildNotesBook(ctx context.Context, b *model.Book, anns []model.An
 			return "", err
 		}
 	}
-	if len(anns) == 0 {
+	public, _ := annotations.LoadPublic(a.Paths.StateDir, b.BookID)
+	if len(anns) == 0 && len(public) == 0 {
 		return "", fmt.Errorf("没有可生成的微信读书笔记: %s", b.Title)
 	}
 	if err := ctx.Err(); err != nil {
@@ -479,7 +514,7 @@ func (a *App) BuildNotesBook(ctx context.Context, b *model.Book, anns []model.An
 		return "", err
 	}
 	epubPath := filepath.Join(a.Paths.NotesDir, b.BookID, "weread-notes.epub")
-	if err := epub.BuildNotesBook(b.BookID, b.Title, b.Author, epubPath, anns); err != nil {
+	if err := epub.BuildNotesBookWithPublic(b.BookID, b.Title, b.Author, epubPath, anns, public); err != nil {
 		return "", err
 	}
 	nb := &model.Book{
