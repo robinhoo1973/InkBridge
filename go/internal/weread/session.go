@@ -2,6 +2,7 @@ package weread
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	we "github.com/robinhoo1973/go-weread"
+
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
@@ -25,7 +28,7 @@ const (
 	UA     = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0"
 )
 
-// Tokens are the E-Ink client credentials stored by weread-omni.
+// Tokens are the E-Ink client credentials shared with go-weread.
 type Tokens struct {
 	VID          string
 	AccessToken  string
@@ -42,7 +45,7 @@ type Session struct {
 }
 
 // NewSession builds a session from a KOReader weread.lua file and/or the
-// weread-omni E-Ink account store. An empty settingsPath is allowed.
+// go-weread/native E-Ink account store. An empty settingsPath is allowed.
 func NewSession(settingsPath string) (*Session, error) {
 	s := &Session{
 		Cookies: map[string]string{},
@@ -54,9 +57,13 @@ func NewSession(settingsPath string) (*Session, error) {
 			s.Cookies = cfg
 		}
 	}
-	s.Tokens = EinkTokens()
+	if creds, err := we.LoadCredentials(""); err == nil {
+		s.Tokens = &Tokens{VID: creds.VID, AccessToken: creds.AccessToken, RefreshToken: creds.RefreshToken}
+	} else {
+		s.Tokens = EinkTokens()
+	}
 	if s.Cookies["wr_skey"] == "" && s.Tokens == nil {
-		return nil, fmt.Errorf("未登录微信读书：请先在 inkbridge 中扫码登录 weread-omni")
+		return nil, fmt.Errorf("未登录微信读书：请先在 inkbridge 中扫码登录微信读书")
 	}
 	return s, nil
 }
@@ -183,8 +190,34 @@ func (s *Session) cookieHeader() string {
 // EnsureAuth mirrors ensure_auth.
 func (s *Session) EnsureAuth() {
 	if s.Tokens != nil && !s.webInited {
-		_ = s.InitWebCookies()
+		if err := s.InitWebCookies(); err != nil {
+			if refreshNativeTokens(s) {
+				_ = s.InitWebCookies()
+			}
+		}
 	}
+}
+
+// refreshNativeTokens mints a fresh access token through go-weread when the
+// web-reader exchange rejects an expired token.
+func refreshNativeTokens(s *Session) bool {
+	creds, err := we.LoadCredentials("")
+	if err != nil {
+		return false
+	}
+	client, err := we.NewMobileClient(*creds)
+	if err != nil {
+		return false
+	}
+	client.CredentialsPath = we.CredentialsPath()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fresh, err := client.Refresh(ctx)
+	if err != nil {
+		return false
+	}
+	s.Tokens = &Tokens{VID: fresh.VID, AccessToken: fresh.AccessToken, RefreshToken: fresh.RefreshToken}
+	return true
 }
 
 // InitWebCookies exchanges E-Ink tokens for a web wr_skey.
@@ -320,7 +353,9 @@ func (s *Session) RequestJSON(rawURL string, data any, referer string, retry boo
 			if !retry {
 				return nil, fmt.Errorf("微信读书登录态已失效（错误码 %d），请重新扫码登录", code)
 			}
-			if s.Tokens != nil && !s.webInited {
+			if s.Tokens != nil {
+				refreshNativeTokens(s)
+				s.webInited = false
 				if err := s.InitWebCookies(); err != nil {
 					if err := s.Renew(); err != nil {
 						return nil, err

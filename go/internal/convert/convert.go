@@ -1,16 +1,18 @@
 package convert
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
+
+	kf8 "github.com/robinhoo1973/go-azw3/azw3"
+	kf8epub "github.com/robinhoo1973/go-azw3/epub"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/state"
@@ -27,80 +29,63 @@ func FatName(title string) string {
 	return name
 }
 
-// FindEbookConvert mirrors find_ebook_convert.
-func FindEbookConvert() string {
-	for _, name := range []string{"ebook-convert", "ebook-convert.exe"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-	if runtime.GOOS == "darwin" {
-		home, _ := os.UserHomeDir()
-		for _, cand := range []string{
-			"/Applications/calibre.app/Contents/MacOS/ebook-convert",
-			filepath.Join(home, "Applications", "calibre.app", "Contents", "MacOS", "ebook-convert"),
-		} {
-			if _, err := os.Stat(cand); err == nil {
-				return cand
-			}
-		}
-	}
-	if runtime.GOOS == "windows" {
-		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
-			if base := os.Getenv(env); base != "" {
-				cand := filepath.Join(base, "Calibre2", "ebook-convert.exe")
-				if _, err := os.Stat(cand); err == nil {
-					return cand
-				}
-			}
-		}
-	}
-	return ""
-}
-
-// ConvertBook mirrors convert_book. It writes a temporary AZW3 and only
-// replaces the staged file after a successful conversion.
+// ConvertBook converts the generated EPUB to AZW3/KF8 with the pure-Go
+// go-azw3 library. It writes a temporary file and only replaces the staged
+// file after a successful conversion.
 func ConvertBook(ctx context.Context, b *model.Book) error {
 	if b.EPUBPath == "" {
 		return fmt.Errorf("没有可转换的 EPUB: %s", b.Title)
 	}
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	if err := runCtx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(b.Staged), 0o755); err != nil {
 		return err
 	}
-	converter := FindEbookConvert()
-	if converter == "" {
-		return fmt.Errorf("未找到 ebook-convert（请安装 Calibre 并加入 PATH）")
-	}
 	tmp := strings.TrimSuffix(b.Staged, filepath.Ext(b.Staged)) + ".tmp.azw3"
-	logPath := strings.TrimSuffix(tmp, filepath.Ext(tmp)) + ".log"
 	_ = os.Remove(tmp)
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	args := []string{converter, b.EPUBPath, tmp, "--output-profile", "kindle_pw3"}
-	cmd := exec.CommandContext(runCtx, args[0], args[1:]...)
-	var output []byte
-	output, err := cmd.CombinedOutput()
-	_ = os.WriteFile(logPath, output, 0o644)
-	defer os.Remove(logPath)
-	if runCtx.Err() != nil {
-		_ = os.Remove(tmp)
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("转换超时（30 分钟）: %s", b.Title)
-		}
-		return runCtx.Err()
+	book, err := kf8epub.Read(b.EPUBPath)
+	if err != nil {
+		return fmt.Errorf("读取 EPUB 失败: %s: %w", b.Title, err)
 	}
+	warnings, err := kf8.Write(book, tmp, kf8.Options{
+		Title: b.Title, Author: b.Author, DocType: "EBOK", Context: runCtx,
+	})
 	if err != nil {
 		_ = os.Remove(tmp)
-		tail := string(output)
-		if len(tail) > 2000 {
-			tail = tail[len(tail)-2000:]
+		if runCtx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("转换超时（30 分钟）: %s", b.Title)
 		}
-		return fmt.Errorf("转换失败: %s\n%s", b.Title, strings.TrimSpace(tail))
+		if runCtx.Err() != nil {
+			return runCtx.Err()
+		}
+		return fmt.Errorf("转换失败: %s: %w", b.Title, err)
+	}
+	if len(warnings) > 0 {
+		fmt.Fprintf(os.Stderr, "AZW3 警告 %s:\n%s\n", b.Title, strings.Join(warnings, "\n"))
+	}
+	if err := runCtx.Err(); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	info, statErr := os.Stat(tmp)
-	if statErr != nil || info.Size() == 0 {
+	if statErr != nil || info.Size() < 68 {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("转换失败，输出为空: %s", b.Title)
+	}
+	head := make([]byte, 68)
+	f, err := os.Open(tmp)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_, readErr := io.ReadFull(f, head)
+	_ = f.Close()
+	if readErr != nil || !bytes.Contains(head, []byte("BOOKMOBI")) {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("转换失败，AZW3 文件头无效: %s", b.Title)
 	}
 	return os.Rename(tmp, b.Staged)
 }

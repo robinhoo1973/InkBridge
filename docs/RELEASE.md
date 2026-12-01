@@ -56,9 +56,9 @@ Linux GUI binaries need Mesa/X11/Wayland runtime libraries; `.deb`/`.rpm`
 declare them as dependencies. Linux/macOS packages remove the retired Python
 program files and launcher during installation; Windows setup offers per-user
 or all-users installation and removes legacy Python launchers in the install
-directory. Calibre, Node, and weread-omni are retained because the Go build
-still invokes them for conversion and WeRead upload; run `inkbridge --install`
-explicitly if they are missing. The CLI/TUI binary
-is static and needs none of them. Windows arm64 is cross-built with llvm-mingw.
+directory. The Go build uses the pure-Go go-azw3 and go-weread modules, so
+Calibre, Node, and weread-omni are no longer required or installed. The CLI/TUI
+binary is static and needs no external converter. Windows arm64 is cross-built
+with llvm-mingw.
 macOS ships an ad-hoc signed `.app` and `.dmg`; Developer ID signing and
 notarization remain a follow-up gate.

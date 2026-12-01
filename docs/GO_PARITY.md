@@ -1,12 +1,13 @@
 # Go 版功能对齐清单
 
-范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。发布基线为
-`v1.2.0-r1`；r1 资产覆盖下载、转换、笔记、GUI/TUI、doctor、安装与三平台包。
+范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r1`
+是切换纯 Go 库之前发布的资产；当前 main 使用 `go-azw3` + `go-weread`，
+下一 build 才会把它们打进安装包。
 状态说明：
 
 - **对齐**：Go 具备同等用户可见行为。
 - **有意差异**：行为或实现不同，但由明确需求决定，不降低功能。
-- **外部依赖**：Python 与 Go 都调用同一外部工具。
+- **外部依赖**：Go 版无外部 CLI 依赖。
 
 ## 入口
 
@@ -25,9 +26,9 @@
 | 笔记 | `--notes all/ID/书名` | 同名参数 | 对齐 |
 | 上传笔记 | `--upload` | `--upload` | 对齐 |
 | 预演 | `--dry-run` | `--dry-run` | 对齐 |
-| 环境检查 | `--doctor` | `--doctor`；分区、挂载、缓存、Clippings、Calibre、Node、omni、登录 | 对齐 |
-| 检查组件 | `--check-deps` | `--check-deps` | 对齐 |
-| 安装组件 | `--install` | `--install` | 对齐 |
+| 环境检查 | `--doctor` | `--doctor`；分区、挂载、缓存、Clippings、原生登录态 | 对齐 |
+| 检查组件 | `--check-deps` | `--check-deps`；报告纯 Go 运行时 | 对齐 |
+| 安装组件 | `--install` | `--install` 为兼容 no-op | 有意差异 |
 | 扫码登录 | `--login` | `--login` | 对齐 |
 | 保持挂载 | `--keep-mounted` | `--keep-mounted` | 对齐 |
 | 非交互确认 | `--yes` | `--yes`（Go 路径无需确认，参数兼容） | 有意差异 |
@@ -53,7 +54,7 @@
 | 主题 | 跟随系统初始值，支持 `INKBRIDGE_THEME=dark|light`；Python 无手动切换按钮，Go 同样不显示 |
 | 应用图标/窗口标题 | 内嵌 256px 图标，标题含版本 |
 | 原生窗口装饰 | Fyne 原生标题栏，替代 Python 自绘 Windows/Linux chrome | 有意差异（跨平台原生控件） |
-| 启动时组件自动安装 | 不在启动时检查/安装 Python 组件；使用 `--install` | 有意差异（业主明确要求） |
+| 启动时组件自动安装 | 不再需要；纯 Go 运行时无外部组件 | 对齐 |
 | 登录缓存 | 每次启动进入扫码页；复用有效凭据，不删除 omni 账户缓存 | 有意差异（避免破坏其他 omni 使用） |
 
 ## TUI
@@ -79,11 +80,11 @@
 | 微信读书签名与请求 | `internal/weread`，MD5、URL-safe query、shard 解码 | `sign_test.go`、`session_test.go` |
 | 网络书架 | `FetchShelfBooks`，封面、格式、状态 | `library_test.go` |
 | EPUB 构建 | `internal/epub`，章节、图片、CSS、封面、目录、原子输出 | `build_test.go` |
-| Calibre 转换 | `internal/convert`，AZW3、暂存、原子复制、state 记录 | `convert_test.go` |
+| AZW3 转换 | `internal/convert` + `go-azw3`，纯 Go KF8、暂存、原子复制、state 记录 | `convert_test.go` |
 | My Clippings 解析 | `internal/clippings`，分组配对、作者匹配、稳定 key | `clippings_test.go` |
 | 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
-| 笔记上传 | `internal/omni`，章节匹配、review add、ledger 记账 | `omni_test.go`、`service_test.go` |
-| 登录 | `omni.StartLogin` 流式二维码 | `omni_test.go` |
+| 笔记上传 | `internal/omni` + `go-weread`，章节匹配、原生 addBookmark/review、ledger 记账 | `omni_test.go`、`service_test.go` |
+| 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |
 | 状态/台账 | `internal/state` 原子 JSON，格式兼容 Python | `state_test.go` |
 | 封面 | `service.Cover`，WeRead 域名白名单 + 磁盘缓存 | 手动/GUI |
 | 统一工作流 | `internal/service`，GUI/TUI/CLI 共用 | `service_test.go` |
@@ -105,14 +106,12 @@
 
 ## 外部依赖
 
-Python 与 Go 的转换/上传都依赖：
+无。Go 版不再调用或安装 Calibre、Node、weread-omni。
 
-- Calibre `ebook-convert`：EPUB -> AZW3。
-- Node >= 22.13：运行 weread-omni。
-- weread-omni：扫码登录、笔记上传。
-
-安装器只删除 InkBridge 自己的旧 Python 文件，不删除这三个外部工具；删除会直接破坏转换/上传功能。
-Go 使用 `--install` 按需安装，不在 GUI/TUI 启动时自动检查。
+- EPUB → AZW3：`go-azw3`（纯 Go KF8 writer）。
+- 微信读书登录/笔记/想法：`go-weread`（原生 HTTP 客户端）。
+- 两个库独立仓库、独立 tag；InkBridge 通过 `go.mod` 固定版本。
+- 微信读书接口仍是非公开接口；接口变更或 `-2041` 人工验证直接报错，不回落外部 CLI。
 
 ## 验证命令
 

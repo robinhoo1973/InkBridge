@@ -75,7 +75,7 @@ Depends: libgl1, libx11-6, libwayland-client0, libxkbcommon0
 Maintainer: InkBridge <noreply@github.com>
 Homepage: https://github.com/robinhoo1973/InkBridge
 Description: Kindle and WeRead sync tool
- EPUB/AZW3 sync, Calibre conversion, Kindle notes export and WeRead upload.
+ EPUB/AZW3 sync, native KF8 conversion, Kindle notes export and WeRead upload.
 """,
         encoding="utf-8",
     )
@@ -103,7 +103,7 @@ License: MIT
 URL: https://github.com/robinhoo1973/InkBridge
 BuildArch: {rpm_arch}
 %description
-EPUB/AZW3 sync, Calibre conversion, Kindle notes export and WeRead upload.
+EPUB/AZW3 sync, native KF8 conversion, Kindle notes export and WeRead upload.
 %install
 cp -a %{{_sourcedir}}/root/. %{{buildroot}}/
 %post

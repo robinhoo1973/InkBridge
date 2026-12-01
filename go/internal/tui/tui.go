@@ -13,7 +13,6 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
 	"github.com/robinhoo1973/InkBridge/go/internal/version"
-	"github.com/robinhoo1973/InkBridge/go/internal/weread"
 )
 
 // Item is one catalog row.
@@ -586,13 +585,9 @@ func (s *screen) finishLogin() {
 		return
 	}
 	if detail == "" {
-		detail = "weread-omni 返回非零退出码"
+		detail = "微信读书登录返回非零退出码"
 	}
-	help := weread.LoginFailureHelp(detail)
-	if help == "" {
-		help = "weread-omni 返回非零退出码"
-	}
-	s.loginErr = "登录失败或已取消，按 R 重试，Q 退出\n\n" + help
+	s.loginErr = "登录失败或已取消，按 R 重试，Q 退出\n\n" + detail
 }
 
 func (s *screen) applyItems(items []Item) {
@@ -781,7 +776,7 @@ func (s *screen) drawLogin(w, h int) {
 			put(centerX(line, w), 3+i, line, termbox.ColorDefault, termbox.ColorDefault, attr)
 		}
 	} else {
-		msg := "正在启动 weread-omni 登录…"
+		msg := "正在启动微信读书登录…"
 		put(centerX(msg, w), h/2, msg, termbox.ColorDefault, termbox.ColorDefault, 0)
 	}
 	foot := "微信扫码登录，成功后自动继续   Q 退出"

@@ -17,24 +17,24 @@ Ported with tests:
 - `internal/state`: atomic JSON load/save compatible with Python state files.
 - `internal/weread`: HTTP sessions, shard decode, shelf, asset fetch.
 - `internal/epub`: EPUB builder and asset rewriting.
-- `internal/convert`: Calibre AZW3 conversion and atomic Kindle copy.
+- `internal/convert`: pure-Go AZW3/KF8 conversion via `go-azw3`, atomic Kindle copy.
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.
-- `internal/notes` + `internal/omni`: local notes export and weread-omni upload.
-- `internal/deps`: Calibre/Node/weread-omni checks and installers.
+- `internal/notes` + `internal/omni`: local notes export and native `go-weread` upload.
 - `internal/kindle`: Linux/macOS/Windows partition and mount handling.
 - `internal/service`: UI-independent mount/session/catalog/job workflows.
 - `internal/tui`: termbox catalog, double-line frame, detail view, QR login,
   spinner, status colors and CJK-aware columns.
 - `internal/gui`: Fyne cover grid, search, detail actions, QR login, USB
   polling, serial job queue, cancellation and dark/light InkBridge themes.
-- `cmd/inkbridge`: CLI for list/download/convert/notes/doctor/login/install,
+- `cmd/inkbridge`: CLI for list/download/convert/notes/doctor/login,
   plus `--tui` and `--gui`.
 
 Release status:
 
-- `v1.2.0-r1` is published with Linux deb/rpm/tar, Windows zip/setup
-  (amd64/arm64), macOS app/dmg/pkg (arm64/amd64), source, MANIFEST and
-  SHA256SUMS.
+- `v1.2.0-r1` is the last binary built before the pure-Go library switch.
+  Current `main` uses `go-azw3` and `go-weread`; the next build ships them.
+  Release assets: Linux deb/rpm/tar, Windows zip/setup (amd64/arm64), macOS
+  app/dmg/pkg (arm64/amd64), source, MANIFEST and SHA256SUMS.
 - Optional Windows Authenticode/macOS Developer ID notarization remains; it is
   distribution hardening, not a functional gap.
 - The Python implementation is driveable for rollback, but no installer or Go
@@ -44,12 +44,14 @@ Release status:
 
 Prefer maintained libraries over hand-written infrastructure:
 
-- `archive/zip`, `archive/tar`, `compress/gzip`: EPUB and Node archives.
+- `archive/zip`, `archive/tar`, `compress/gzip`: EPUB and release archives.
 - `net/http`: WeRead HTTP, assets, redirects, content sniffing.
 - `golang.org/x/net/html`: EPUB text extraction.
 - `golang.org/x/text/unicode/norm`: exact NFKC matching Python's oracle.
 - TUI: vendored `termbox-go` v1.0.0 + `go-runewidth` for cell-accurate CJK.
 - GUI: `Fyne` v2.8 for a single Go binary with native windows and themes.
+- Conversion: `github.com/robinhoo1973/go-azw3` (pure Go KF8 writer).
+- WeRead: `github.com/robinhoo1973/go-weread` (native QR login, notes).
 
 ## Build and test
 

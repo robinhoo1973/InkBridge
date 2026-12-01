@@ -20,7 +20,7 @@
 - **封面书架 GUI**：Fyne 封面网格、搜索、详情与队列/取消；深色/浅色主题跟随系统。
 - **Kindle 笔记回写**：解析 `My Clippings.txt`，按原文定位到微信读书章节，写入划线/笔记；支持逐本或全部同步。
 - **三种界面**：Fyne GUI、termbox TUI、非交互 CLI；SSH 无 X11 时自动使用字符界面。
-- **精简启动**：Go 二进制启动时不做 Python 式组件检查；需要时显式运行 `inkbridge --install`。
+- **精简启动**：纯 Go 运行时，启动和转换都不调用 Calibre/Node/weread-omni。
 
 ## 展示
 
@@ -93,7 +93,7 @@ Release 同时提供 Windows amd64/arm64（zip + setup 安装器，可选当前�
 | Windows | `%LOCALAPPDATA%\Programs\InkBridge` | `inkbridge` |
 
 Linux/macOS 会把 `~/.local/bin` 加入 PATH；Windows 会把安装目录加入用户 PATH。新开终端后可在任意位置运行。
-安装阶段会删除旧版 Python 启动器、`inkbridge.py/.sh/.cmd` 和 `kws.*`；Go 安装器不会自动安装 Calibre/Node/weread-omni。
+安装阶段会删除旧版 Python 启动器、`inkbridge.py/.sh/.cmd` 和 `kws.*`；Go 运行时不再安装或调用 Calibre/Node/weread-omni。
 
 ### 从仓库直接运行
 
@@ -109,12 +109,10 @@ go build -o inkbridge-gui ./cmd/inkbridge-gui
 Linux 构建 GUI 需要 `libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev`；
 Windows 需要 MinGW，macOS 需要 Xcode command line tools。
 
-### 手动组件
+### 运行时依赖
 
-```bash
-inkbridge --check-deps   # 只检查
-inkbridge --install      # 显式安装缺失的 Calibre / Node / weread-omni
-```
+Go 版为纯 Go 运行时，不调用 Calibre、Node 或 weread-omni。
+`inkbridge --check-deps` 只报告这一点；`--install` 保留为兼容参数。
 
 ## 使用
 
@@ -151,14 +149,14 @@ GUI 默认转到后台运行，`--foreground` 保持前台并占用终端。
 
 ```text
 微信读书账号
-   │  扫码登录（weread-omni，e-ink 接口）
+   │  扫码登录（原生 go-weread，e-ink 接口）
    ▼
 微信读书书架 / 章节接口
    │  本地组装
    ▼
 EPUB ──────────────► KOReader 微信读书插件缓存
    │
-   │  Calibre ebook-convert
+   │  go-azw3（纯 Go KF8 写入）
    ▼
 AZW3 ──────────────► Kindle documents/ 原生书架
    ▲
@@ -168,19 +166,20 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 
 ## 依赖
 
-| 组件 | 用途 | 自动安装 |
+| 组件 | 用途 | 来源 |
 |---|---|---|
 | Go 成品二进制 | 运行 | release/deb/rpm/setup/pkg |
-| Calibre (`ebook-convert`) | EPUB → AZW3 | 显式 `inkbridge --install` |
-| Node >= 22.13 | weread-omni 运行时 | 显式 `inkbridge --install` |
-| [weread-omni](https://github.com/teng-lin/weread-omni) | 非官方微信读书登录/写接口 | 显式 `inkbridge --install` |
+| [go-azw3](https://github.com/robinhoo1973/go-azw3) | EPUB → AZW3/KF8 | Go module，静态链接 |
+| [go-weread](https://github.com/robinhoo1973/go-weread) | 扫码登录、笔记/想法上传 | Go module，静态链接 |
 | GUI 运行库 | Fyne | deb/rpm 依赖；tar 用户需系统 Mesa/X11/Wayland |
+
+不再需要 Calibre、Node、npm 或 weread-omni。
 
 ## 安全与隐私
 
 - 已登录时复用本地登录态；无登录态才显示扫码。
 - 笔记上传前确认；删除 Kindle 文件/阅读进度前确认。
-- 不写入微信读书密码；登录二维码由 weread-omni 生成。
+- 不写入微信读书密码；登录二维码由原生 go-weread 生成。
 - 代码不包含任何账号、Cookie、Token。
 - 下载书内第三方图片时不携带微信读书 Cookie；只有 `weread.qq.com` 使用登录态。
 - AZW3/EPUB 复制使用临时文件后原子替换，中断不会留下半截文件。
@@ -189,16 +188,6 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 - 在 GUI 中删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
 
 ## 常见问题
-
-### 登录报 `SyntaxError: Unexpected string`
-
-旧安装器可能损坏了 `weread-omni` 的 `dist/cli.js`。Go 不会在启动时自动重装；显式执行：
-
-```bash
-inkbridge --install
-```
-
-安装器会删除损坏的旧包和 npm 符号链接，重装后校验 `--version`。
 
 ### 扫码后提示「微信读书 API 未开启」
 
@@ -218,8 +207,8 @@ API Key 属于个人凭证，不要发给他人。
 - 微信读书 PDF 格式暂不下载。
 - 远程组装 EPUB 的版式/图片保真度低于官方 App。
 - 付费书仅能获取当前账号已授权的内容。
-- Windows 企业代理若做 HTTPS 解密，需系统信任企业根证书；weread-omni 子进程自动启用 `--use-system-ca`。
-- 当前 `weread-omni` 0.1.2 的 `review add` 没有 `--private`；想法正文会跳过上传，只上传划线。
+- 原生 KF8 输出仍需真实 Kindle 验收封面、目录、图片、划线/笔记。
+- 微信读书写接口为非公开接口；接口变更或 `-2041` 人工验证会直接报错，不回落 Node。
 
 ## 开发
 
@@ -251,4 +240,4 @@ GitHub: [@robinhoo1973](https://github.com/robinhoo1973)
 
 ---
 
-非官方项目，与腾讯、微信读书、Amazon、Kindle、KOReader、Calibre 无隶属关系。请仅用于个人已授权内容。
+非官方项目，与腾讯、微信读书、Amazon、Kindle、KOReader 无隶属关系。请仅用于个人已授权内容。

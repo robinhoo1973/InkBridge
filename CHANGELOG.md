@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — pure-Go runtime
+
+- EPUB → AZW3/KF8 now uses the pure-Go `go-azw3` library; Calibre/`ebook-convert`
+  is no longer required.
+- WeRead QR login, token refresh, bookmarks, and private thoughts now use the
+  pure-Go `go-weread` library; Node and weread-omni are no longer required.
+- Existing weread-omni E-Ink credentials are read on migration.
+- `--check-deps` reports the pure-Go runtime; `--install` is a no-op.
+
 ## 1.2.0-r1 (Go)
 
 - Go GUI 按 Python 版布局复刻：顶栏状态 chip、工具栏、封面网格、底部详情栏、状态栏。

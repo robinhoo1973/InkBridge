@@ -13,7 +13,6 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/deps"
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
@@ -76,17 +75,18 @@ func Run(opts Options) int {
 	}
 	if opts.Login {
 		if err := omni.Login(paths.StateDir); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			if text := omni.ErrorText(err); text != "" {
+				fmt.Fprintln(os.Stderr, text)
+			} else {
+				fmt.Fprintln(os.Stderr, err)
+			}
 			return 1
 		}
 		return 0
 	}
 	if opts.Install {
-		if err := deps.Install(paths); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		return runCheckDeps(paths)
+		fmt.Println("InkBridge 为纯 Go 运行时，无需安装 Calibre、Node 或 weread-omni。")
+		return 0
 	}
 	if opts.CheckDeps {
 		return runCheckDeps(paths)
@@ -469,32 +469,16 @@ func runDoctor(paths config.Paths) int {
 		}
 	}
 
-	for _, status := range deps.Statuses(paths) {
-		fmt.Printf("  [%s] %s: %s\n", okMark(status.OK), status.Label, status.Detail)
-		ok = ok && status.OK
-	}
-	omniPath := omni.Find(paths.StateDir)
-	if omniPath != "" {
-		loggedIn := omni.LoggedIn(paths.StateDir)
-		fmt.Printf("  [%s] weread-omni 登录: %s\n", okMark(loggedIn), boolText(loggedIn))
-		ok = ok && loggedIn
-	}
-	hasTokens := weread.EinkTokens() != nil
-	fmt.Printf("  [%s] weread 登录令牌: %s\n", okMark(hasTokens), boolText(hasTokens))
+	hasCredentials := omni.LoggedIn(paths.StateDir) || weread.EinkTokens() != nil
+	fmt.Printf("  [%s] 微信读书登录: %s\n", okMark(hasCredentials), boolText(hasCredentials))
+	ok = ok && hasCredentials
+	fmt.Printf("  [%s] 微信读书凭据: %s\n", okMark(hasCredentials), boolText(hasCredentials))
 	return boolExit(!ok)
 }
 
-func runCheckDeps(paths config.Paths) int {
-	ok := true
-	for _, status := range deps.Statuses(paths) {
-		mark := "OK"
-		if !status.OK {
-			mark = "MISS"
-			ok = false
-		}
-		fmt.Printf("  [%s] %s: %s\n", mark, status.Label, status.Detail)
-	}
-	return boolExit(!ok)
+func runCheckDeps(_ config.Paths) int {
+	fmt.Println("  [OK] 纯 Go 运行时：无 Calibre、Node、weread-omni 外部依赖")
+	return 0
 }
 
 func okMark(ok bool) string {
@@ -653,6 +637,12 @@ func runNotes(root string, paths config.Paths, stateData, ledger map[string]any,
 		fmt.Println("没有可同步的 Kindle 笔记")
 		return 0
 	}
+	if opts.Upload && !opts.DryRun && !omni.LoggedIn(paths.StateDir) {
+		if err := omni.Login(paths.StateDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	failed := false
 	for _, b := range chosen {
 		if opts.DryRun {
@@ -668,9 +658,14 @@ func runNotes(root string, paths config.Paths, stateData, ledger map[string]any,
 		}
 		fmt.Printf("%s: 新笔记 %d 条 -> %s\n", b.Title, len(records), out)
 		if opts.Upload && !opts.DryRun {
-			ok, skipped, failedCount := omni.Upload(paths.StateDir, settings, b, records, ledger, func() error {
+			ok, skipped, failedCount, uploadErr := omni.Upload(paths.StateDir, settings, b, records, ledger, func() error {
 				return state.Save(paths.Ledger, ledger)
 			})
+			if uploadErr != nil {
+				fmt.Fprintf(os.Stderr, "  上传失败 %s: %v\n", b.Title, uploadErr)
+				failed = true
+				continue
+			}
 			fmt.Printf("  上传结果: 成功 %d，跳过 %d，失败 %d\n", ok, skipped, failedCount)
 			if failedCount > 0 {
 				failed = true

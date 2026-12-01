@@ -98,6 +98,10 @@ func (a *App) reloadSessionLocked() {
 		return
 	}
 	session.EnsureAuth()
+	if session.Cookies["wr_skey"] == "" {
+		a.Session = nil
+		return
+	}
 	a.Session = session
 }
 
@@ -125,7 +129,7 @@ func (a *App) session() *weread.Session {
 // HasSession reports whether a WeRead session is available.
 func (a *App) HasSession() bool { return a.session() != nil }
 
-// ReloadSession picks up a fresh weread-omni login.
+// ReloadSession picks up fresh native WeRead credentials.
 func (a *App) ReloadSession() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -352,14 +356,11 @@ func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
 	return out, records, a.SaveState()
 }
 
-// Upload pushes exported notes through weread-omni. Callers should ensure the
+// Upload pushes exported notes through the native go-weread client. Callers should ensure the
 // user is logged in; Upload never launches an interactive login.
 func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed int, err error) {
 	if len(records) == 0 {
 		return 0, 0, 0, nil
-	}
-	if !omni.Healthy(a.Paths.StateDir) {
-		return 0, 0, len(records), fmt.Errorf("weread-omni 无法运行；请执行 inkbridge --install 或手动修复")
 	}
 	if !omni.LoggedIn(a.Paths.StateDir) {
 		return 0, 0, len(records), fmt.Errorf("微信读书未登录，无法上传笔记")
@@ -367,7 +368,11 @@ func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed
 	a.mu.Lock()
 	settings := a.Settings
 	a.mu.Unlock()
-	ok, skipped, failed = omni.Upload(a.Paths.StateDir, settings, b, records, a.Ledger, a.SaveState)
+	var uploadErr error
+	ok, skipped, failed, uploadErr = omni.Upload(a.Paths.StateDir, settings, b, records, a.Ledger, a.SaveState)
+	if uploadErr != nil {
+		return ok, skipped, failed, uploadErr
+	}
 	if err := a.SaveState(); err != nil {
 		return ok, skipped, failed, err
 	}

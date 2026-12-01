@@ -27,7 +27,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	_ "golang.org/x/image/webp"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/deps"
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
@@ -1059,7 +1058,7 @@ func (u *ui) loginFailed(detail string) {
 	api := weread.APIDisabled(detail)
 	msg := strings.TrimSpace(detail)
 	if msg == "" {
-		msg = "weread-omni 返回非零退出码"
+		msg = "微信读书登录返回非零退出码"
 	}
 	fyne.Do(func() {
 		u.loginStatus.SetText("登录失败；可重试")
@@ -1213,39 +1212,4 @@ func (u *ui) pollUSB() {
 			})
 		}()
 	}
-}
-
-// ------------------------------------------------------------------- doctor
-
-func (u *ui) showDoctor() {
-	u.setStatus("正在检查环境…")
-	go func() {
-		statuses := deps.Statuses(u.svc.Paths)
-		fyne.Do(func() {
-			box := container.NewVBox()
-			for _, s := range statuses {
-				mark := "✗"
-				if s.OK {
-					mark = "✓"
-				}
-				box.Add(widget.NewLabel(fmt.Sprintf("%s %s — %s", mark, s.Label, s.Detail)))
-			}
-			box.Add(widget.NewButton("自动安装缺失组件", func() {
-				go func() {
-					err := deps.Install(u.svc.Paths)
-					fyne.Do(func() {
-						if err != nil {
-							dialog.ShowError(err, u.win)
-							return
-						}
-						u.status.SetText(u.catalogStatus())
-						dialog.ShowInformation("安装完成", "依赖已检查/安装。", u.win)
-					})
-				}()
-			}))
-			box.Add(widget.NewButton("重新扫码登录 weread-omni", u.showLogin))
-			dialog.ShowCustom("环境检查", "关闭", box, u.win)
-			u.setStatus("%s", u.catalogStatus())
-		})
-	}()
 }
