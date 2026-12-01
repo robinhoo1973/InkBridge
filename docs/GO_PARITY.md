@@ -1,7 +1,8 @@
 # Go 版功能对齐清单
 
-范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r3`
-使用纯 Go 的 `go-azw3` + `go-weread`，不再安装或调用 Calibre/Node/omni。
+范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。当前 Go 版
+使用纯 Go 的 `go-azw3` + `go-weread`，不再安装或调用 Calibre/Node/omni；
+`v1.3.0` 增加微信读书笔记拉取与独立笔记书。
 状态说明：
 
 - **对齐**：Go 具备同等用户可见行为。
@@ -40,9 +41,12 @@
 | 能力 | Go 实现 |
 | --- | --- |
 | 顶栏 | 应用图标、标题、微信读书/Kindle 状态 chip；窗口按钮使用原生装饰 |
-| 工具栏 | `同步所有笔记`、`刷新`、`搜索:` + 输入框 |
+| 工具栏 | `笔记同步`、`同步所有笔记`、`刷新`、`搜索:` + 输入框 |
 | 封面网格 | 112x150 封面、两行书名、KOReader/Kindle 图标、笔记/同步文本；按宽度铺 7 列 |
-| 卡片交互 | 点封面/书名/卡片选中；KOReader 图标下载/重下/删除/取消；Kindle 图标推送/删除/取消；笔记与同步文本打开笔记同步 |
+| 卡片交互 | 点封面/书名/卡片选中；KOReader 图标下载/重下/删除/取消；Kindle 图标推送/删除/取消；笔记与同步文本打开右侧笔记面板 |
+| 笔记面板 | 微信读书 / Kindle / 合并三页；选择微信读书笔记；拉取、导出 Markdown/JSON、拉到 Kindle、上传 Kindle 笔记；未登录/Kindle 未连接时给出可执行提示 |
+| 笔记同步中心 | 按书列出两边笔记数量，逐本打开面板；拉取与上传入口分开 |
+| 笔记书 | 生成独立《书名 - 读书笔记》EPUB → AZW3，不替换原书、不删除 `.sdr` |
 | 选中状态 | 首本书自动选中；蓝色 2px 边框；底部详情栏同步更新 |
 | 详情栏 | `书名 | 作者 | KoReader | Kindle | 笔记 N 条 | 同步状态` |
 | 状态栏 | 左侧状态文本，右侧不定进度/章节进度条 |
@@ -81,7 +85,9 @@
 | EPUB 构建 | `internal/epub`，章节、图片、CSS、封面、目录、原子输出 | `build_test.go` |
 | AZW3 转换 | `internal/convert` + `go-azw3`，纯 Go KF8、暂存、原子复制、state 记录 | `convert_test.go` |
 | My Clippings 解析 | `internal/clippings`，分组配对、作者匹配、稳定 key | `clippings_test.go` |
-| 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
+| Kindle 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
+| 微信读书笔记拉取 | `internal/weread.Bookmarks/Reviews` + `internal/annotations`，只读缓存、去重、导出 | `weread/notes_test.go`、`annotations_test.go` |
+| 笔记书 | `internal/epub.BuildNotesBook` + `internal/convert`，独立 EPUB/AZW3 | `notesbook_test.go`、实机待验收 |
 | 笔记上传 | `internal/omni` + `go-weread`，章节匹配、原生 addBookmark/review、ledger 记账 | `omni_test.go`、`service_test.go` |
 | 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |
 | 状态/台账 | `internal/state` 原子 JSON，格式兼容 Python | `state_test.go` |

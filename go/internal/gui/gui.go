@@ -127,7 +127,10 @@ type ui struct {
 	detailBar    *widget.Label
 	bodyBg       *canvas.Rectangle
 	syncAllBtn   *widget.Button
+	notesBtn     *widget.Button
 	refreshBtn   *widget.Button
+
+	notes *notesPanel
 
 	loginOverlay fyne.CanvasObject
 	loginBg      *canvas.Rectangle
@@ -178,7 +181,8 @@ func (u *ui) build() {
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
 	u.syncAllBtn = widget.NewButtonWithIcon("同步所有笔记", theme.MailSendIcon(), u.syncAll)
-	toolbar := container.NewHBox(u.syncAllBtn, u.refreshBtn, widget.NewLabel("搜索:"),
+	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.showSyncCenter)
+	toolbar := container.NewHBox(u.notesBtn, u.syncAllBtn, u.refreshBtn, widget.NewLabel("搜索:"),
 		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
@@ -228,7 +232,8 @@ func (u *ui) build() {
 	))
 	u.loginOverlay = container.NewStack(u.loginBg, loginContent)
 	u.loginOverlay.Hide()
-	body := container.NewStack(u.bodyBg, u.catalogView, u.loginOverlay)
+	u.buildNotesPanel()
+	body := container.NewStack(u.bodyBg, u.catalogView, u.notes.overlay, u.loginOverlay)
 
 	u.updateDeviceChip()
 	u.applyTheme()
@@ -269,6 +274,7 @@ func (u *ui) applyTheme() {
 	for _, card := range u.cards {
 		card.applyTheme()
 	}
+	u.applyNotesTheme()
 }
 
 func (u *ui) updateDeviceChip() {
@@ -388,9 +394,15 @@ func (u *ui) setBusy(busy bool) {
 		}
 		if busy {
 			u.syncAllBtn.Disable()
+			if u.notesBtn != nil {
+				u.notesBtn.Disable()
+			}
 			u.refreshBtn.Disable()
 		} else {
 			u.syncAllBtn.Enable()
+			if u.notesBtn != nil {
+				u.notesBtn.Enable()
+			}
 			u.refreshBtn.Enable()
 		}
 	})
@@ -539,8 +551,12 @@ func bookDetailLine(b *model.Book, root string) string {
 	if author == "" {
 		author = "—"
 	}
-	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 %d 条  |  %s",
-		b.Title, author, ko, kindle, b.NotesCount, sync)
+	cloud := ""
+	if b.WereadNotes > 0 {
+		cloud = fmt.Sprintf("  |  微信读书 %d 条", b.WereadNotes)
+	}
+	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 %d 条%s  |  %s",
+		b.Title, author, ko, kindle, b.NotesCount, cloud, sync)
 }
 
 func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {

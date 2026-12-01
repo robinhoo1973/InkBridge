@@ -19,6 +19,7 @@
 - **KOReader 支持**：EPUB 直接放入微信读书插件缓存，插件 / KOReader 可读。
 - **封面书架 GUI**：Fyne 封面网格、搜索、详情与队列/取消；深色/浅色主题跟随系统。
 - **Kindle 笔记回写**：解析 `My Clippings.txt`，按原文定位到微信读书章节，写入划线/笔记；支持逐本或全部同步。
+- **微信读书笔记拉取**：把已有划线、想法、批注缓存到本地，可导出 Markdown/JSON；可生成独立《读书笔记》AZW3 推到 Kindle，不修改原书。
 - **三种界面**：Fyne GUI、termbox TUI、非交互 CLI；SSH 无 X11 时自动使用字符界面。
 - **精简启动**：纯 Go 运行时，启动和转换都不调用 Calibre/Node/weread-omni。
 
@@ -123,9 +124,9 @@ Go 版为纯 Go 运行时，不调用 Calibre、Node 或 weread-omni。
 3. 点击封面卡片上的图标：
    - 书本图标（KoReader）：蓝色表示已缓存，灰色表示未下载；点击已缓存确认删除，未缓存则下载。
    - `K` 图标（Kindle）：橙色表示已在原生书架，灰色表示未上架；点击已上架确认删除 AZW3 和 `.sdr`，未上架则转换推送。
-   - 📝N / 同步状态：同步该书 Kindle 笔记到微信读书。
+   - 笔记文本：打开该书笔记面板；`云N` 表示微信读书缓存，`笔N` 表示 Kindle 笔记，两者都有时显示 `笔N云M`。
    - 灰色图标：点击加入下载队列；再次点击已排队的书目会移出队列；正在下载或转换时再次点击会先确认再取消。
-4. 工具栏：**同步所有笔记**、**刷新**、搜索框。
+4. 工具栏：**笔记同步**、**同步所有笔记**、**刷新**、搜索框。笔记面板内：拉取微信读书笔记、导出、拉到 Kindle、上传 Kindle 笔记。
 
 ### 非交互命令
 
@@ -162,7 +163,12 @@ AZW3 ──────────────► Kindle documents/ 原生书�
    ▲
    │  My Clippings.txt + 章节文本定位
 Kindle 笔记 ───────► 微信读书划线 / 笔记
+
+微信读书划线 / 批注 ──► 本地笔记缓存 ──► Markdown / JSON
+                                   └──► 独立《读书笔记》AZW3
 ```
+
+拉取只读、只新增；不覆盖原书、不删除远端笔记。上传仍需在笔记面板内确认。
 
 ## 依赖
 
@@ -170,7 +176,7 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 |---|---|---|
 | Go 成品二进制 | 运行 | release/deb/rpm/setup/pkg |
 | [go-azw3](https://github.com/robinhoo1973/go-azw3) | EPUB → AZW3/KF8 | Go module，静态链接 |
-| [go-weread](https://github.com/robinhoo1973/go-weread) | 扫码登录、笔记/想法上传 | Go module，静态链接 |
+| [go-weread](https://github.com/robinhoo1973/go-weread) | 扫码登录、笔记/想法读取与上传 | Go module，静态链接 |
 | GUI 运行库 | Fyne | deb/rpm 依赖；tar 用户需系统 Mesa/X11/Wayland |
 
 不再需要 Calibre、Node、npm 或 weread-omni。

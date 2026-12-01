@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0-r1 — 微信读书笔记拉取
+
+- 新增只读笔记拉取：`/web/book/bookmarklist` + `/web/review/list`，缓存划线、想法与批注，不修改原书。
+- 新增右侧笔记面板：微信读书 / Kindle / 合并三页，支持选择、导出 Markdown/JSON、上传 Kindle 笔记。
+- 新增“拉到 Kindle”：生成独立《书名 - 读书笔记》EPUB，再转 AZW3；原书和 `.sdr` 阅读进度不变。
+- 新增“笔记同步中心”：按书查看两边笔记数量，逐本打开面板；拉取与上传方向分开。
+- 卡片笔记入口改为打开面板；有云端缓存时显示 `云N` 或 `笔N云M`。
+- go-weread 发布 v0.2.0，新增网页只读 `Bookmarks` / `Reviews`。
+- 明确边界：只做新增拉取与新增上传；微信读书更新/删除接口未验证，不做镜像删除。
+
 ## 1.2.0-r3
 
 - Cover grid columns stretch to fill the window width.

@@ -20,20 +20,24 @@ Ported with tests:
 - `internal/convert`: pure-Go AZW3/KF8 conversion via `go-azw3`, atomic Kindle copy.
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.
 - `internal/notes` + `internal/omni`: local notes export and native `go-weread` upload.
+- `internal/annotations`: read-only WeRead bookmark/review cache, dedupe, Markdown/JSON export.
+- `internal/epub` notes book: standalone “读书笔记” EPUB, converted to AZW3 separately.
 - `internal/kindle`: Linux/macOS/Windows partition and mount handling.
 - `internal/service`: UI-independent mount/session/catalog/job workflows.
 - `internal/tui`: termbox catalog, double-line frame, detail view, QR login,
   spinner, status colors and CJK-aware columns.
 - `internal/gui`: Fyne cover grid, search, detail actions, QR login, USB
-  polling, serial job queue, cancellation and dark/light InkBridge themes.
+  polling, serial job queue, cancellation, dark/light themes, notes panel and
+  sync-center overview.
 - `cmd/inkbridge`: CLI for list/download/convert/notes/doctor/login,
   plus `--tui` and `--gui`.
 
 Release status:
 
-- `v1.2.0-r3` is published with the pure-Go `go-azw3` and `go-weread`
-  libraries. Linux deb/rpm/tar, Windows zip/setup (amd64/arm64), macOS
-  app/dmg/pkg (arm64/amd64), source, MANIFEST and SHA256SUMS.
+- `v1.3.0-r1` adds read-only WeRead note pull, the GUI notes panel/sync
+  center, and standalone “读书笔记” EPUB/AZW3 output. Linux deb/rpm/tar,
+  Windows zip/setup (amd64/arm64), macOS app/dmg/pkg (arm64/amd64), source,
+  MANIFEST and SHA256SUMS.
 - Optional Windows Authenticode/macOS Developer ID notarization remains; it is
   distribution hardening, not a functional gap.
 - The Python implementation is driveable for rollback, but no installer or Go

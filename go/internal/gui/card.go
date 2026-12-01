@@ -71,8 +71,8 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
 	c.kindle = newImageAction(cardIcon("kindle", true), cardIcon("kindle", false),
 		b.Shelf != "", hex("#f59e0b"), func() { u.toggleKindle(b) })
-	c.notesLabel = newTapLabel(notesCountText(b), theme.Color(theme.ColorNameForeground), func() { u.toggleNotes(b) })
-	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.toggleNotes(b) })
+	c.notesLabel = newTapLabel(notesCountText(b), theme.Color(theme.ColorNameForeground), func() { u.showNotes(b) })
+	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.showNotes(b) })
 
 	actions := container.NewCenter(container.NewHBox(c.ko, c.kindle, c.notesLabel, c.syncLabel))
 	inner := container.NewVBox(coverBox, c.title, actions)
@@ -118,8 +118,14 @@ func shortCardTitle(title string) string {
 }
 
 func notesCountText(b *model.Book) string {
+	if b.NotesCount == 0 && b.WereadNotes > 0 {
+		return fmt.Sprintf("云%d", b.WereadNotes)
+	}
 	if b.NotesCount == 0 {
 		return "—"
+	}
+	if b.WereadNotes > 0 {
+		return fmt.Sprintf("笔%d云%d", b.NotesCount, b.WereadNotes)
 	}
 	return fmt.Sprintf("笔%d", b.NotesCount)
 }

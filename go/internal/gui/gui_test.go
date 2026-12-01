@@ -180,6 +180,41 @@ func TestCardTitleIsTwoLinesMax(t *testing.T) {
 	}
 }
 
+func TestNotesCountUsesCloudWhenKindleEmpty(t *testing.T) {
+	if got := notesCountText(&model.Book{WereadNotes: 3}); got != "云3" {
+		t.Fatalf("notes count = %q", got)
+	}
+	if got := notesCountText(&model.Book{NotesCount: 2, WereadNotes: 3}); got != "笔2云3" {
+		t.Fatalf("notes count = %q", got)
+	}
+}
+
+func TestNotesPanelOpensAndCloses(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+	u.showNotes(b)
+	if u.notes == nil || !u.notes.overlay.Visible() {
+		t.Fatal("notes panel did not open")
+	}
+	if u.notes.title.Text != "三体" || u.notes.meta.Text != "刘慈欣" {
+		t.Fatalf("panel header = %q / %q", u.notes.title.Text, u.notes.meta.Text)
+	}
+	u.notes.gen.Add(1) // invalidate the async cache load from showNotes
+	u.notes.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章"}}
+	u.notes.selected = map[string]bool{"w:b1:1:1-2": true}
+	u.renderNotes(u.notes)
+	if len(u.notes.weBox.Objects) == 0 || u.notes.weTab.Text != "微信读书 1" {
+		t.Fatalf("notes tab = %q objects=%d", u.notes.weTab.Text, len(u.notes.weBox.Objects))
+	}
+	if got := u.notes.summary.Text; !strings.Contains(got, "已选 1") {
+		t.Fatalf("summary = %q", got)
+	}
+	u.hideNotes()
+	if u.notes.overlay.Visible() {
+		t.Fatal("notes panel did not close")
+	}
+}
+
 func TestCoverGridFillsWidth(t *testing.T) {
 	layout := &coverGridLayout{minWidth: 148, height: 238, gap: 8}
 	objects := make([]fyne.CanvasObject, 7)
