@@ -58,13 +58,32 @@ func TestScanAndAttach(t *testing.T) {
 	}
 }
 
+func TestBuildCatalogSortsByTitle(t *testing.T) {
+	root := t.TempDir()
+	cfg := DefaultConfig(t.TempDir())
+	local := []*model.Book{{BookID: "1", Title: "B"}, {BookID: "2", Title: "A"}}
+	out := BuildCatalog(root, local, nil, cfg)
+	if len(out) != 2 || out[0].Title != "A" || out[1].Title != "B" {
+		t.Fatalf("catalog order = %#v", out)
+	}
+}
+
 func TestBuildCatalog(t *testing.T) {
 	root := t.TempDir()
 	cfg := DefaultConfig(t.TempDir())
 	local := []*model.Book{{BookID: "1", Title: "本地"}}
 	remote := []*model.Book{{BookID: "1", Title: "网络", CoverURL: "cover"}, {BookID: "2", Title: "新书", Staged: filepath.Join(root, "x.azw3")}}
 	out := BuildCatalog(root, local, remote, cfg)
-	if len(out) != 2 || !out[0].InWeRead || out[0].CoverURL != "cover" {
+	if len(out) != 2 {
+		t.Fatalf("catalog = %#v", out)
+	}
+	var merged *model.Book
+	for _, b := range out {
+		if b.BookID == "1" {
+			merged = b
+		}
+	}
+	if merged == nil || !merged.InWeRead || merged.CoverURL != "cover" {
 		t.Fatalf("catalog = %#v", out)
 	}
 }

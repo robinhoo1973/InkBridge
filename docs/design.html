@@ -505,7 +505,7 @@ html[data-theme="light"] .toast{background:#1f2937;border-color:#374151;color:#f
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 2.5h7.5L13 5v8.5H3z"/><path d="M5 5h4M5 7.5h5M5 10h3"/>
       </svg>
-      <span id="syncAllLabel">同步所有笔记</span>
+      <span id="syncAllLabel">笔记同步</span>
     </button>
     <button class="tbtn" id="refreshBtn">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -834,7 +834,7 @@ function detailText(b){
   let sync='—';
   if(d.localAll>0) sync=d.pending>0?`未同步${d.pending}`:'已同步';
   const notes=d.localAll;
-  return `${b.t}  |  ${b.a}  |  KoReader: ${ko}  |  Kindle: ${kd}  |  笔记 ${notes} 条  |  ${sync}`;
+  return `${b.t}  |  ${b.a}  |  KoReader: ${ko}  |  Kindle: ${kd}  |  笔记 本地${notes} / 云端${d.remote.length}  |  ${sync}`;
 }
 function bookNoteChip(b){
   const d=derive(b);
@@ -914,7 +914,7 @@ function handleCardAct(b,act){
 }
 function applyMode(){
   $('#toolbar').innerHTML = S.mode==='current'
-    ? `<button class="tbtn" id="syncAllBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h7.5L13 5v8.5H3z"/><path d="M5 5h4M5 7.5h5M5 10h3"/></svg><span>同步所有笔记</span></button>
+    ? `<button class="tbtn" id="syncAllBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h7.5L13 5v8.5H3z"/><path d="M5 5h4M5 7.5h5M5 10h3"/></svg><span>笔记同步</span></button>
        <button class="tbtn" id="refreshBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/></svg>刷新</button>
        <span class="search-label">搜索:</span><div class="search-box"><input id="search" type="text" placeholder="书名 / 作者" autocomplete="off"></div><span class="tool-hint"></span>`
     : `<button class="tbtn" id="openSyncBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 12.5h6.4a2.7 2.7 0 0 0 .4-5.4A4 4 0 0 0 4 6.7a2.9 2.9 0 0 0 .8 5.8z"/><path d="M8 9v4M6.5 10.5L8 9l1.5 1.5"/></svg>笔记同步 <span class="badge" id="syncBadge">3</span></button>

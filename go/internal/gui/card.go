@@ -158,13 +158,16 @@ func shortCount(prefix string, n int) string {
 }
 
 func syncStateText(b *model.Book) string {
-	if b.NotesCount == 0 {
-		return "—"
+	if len(b.NewNotes) > 0 {
+		return shortCount("待", len(b.NewNotes))
 	}
-	if len(b.NewNotes) == 0 {
+	if b.WereadNotes > 0 {
+		return shortCount("云", b.WereadNotes)
+	}
+	if b.NotesCount > 0 {
 		return "✓"
 	}
-	return shortCount("待", len(b.NewNotes))
+	return "—"
 }
 
 // CreateRenderer implements fyne.Widget.

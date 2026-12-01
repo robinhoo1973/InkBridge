@@ -189,6 +189,29 @@ func TestNotesCountUsesCloudWhenKindleEmpty(t *testing.T) {
 	}
 }
 
+func TestLoginChipShowsLoggingIn(t *testing.T) {
+	u := newTestUI(t)
+	u.loginActive = true
+	u.updateLoginChip()
+	if u.loginChip.text.Text != "微信读书 登录中" {
+		t.Fatalf("login chip = %q", u.loginChip.text.Text)
+	}
+	u.loginActive = false
+	u.updateLoginChip()
+	if u.loginChip.text.Text != "微信读书 未登录" {
+		t.Fatalf("login chip = %q", u.loginChip.text.Text)
+	}
+}
+
+func TestCardCloudCountWhenNoPendingUpload(t *testing.T) {
+	if got := syncStateText(&model.Book{NotesCount: 2, WereadNotes: 3}); got != "云3" {
+		t.Fatalf("sync state = %q", got)
+	}
+	if got := syncStateText(&model.Book{NotesCount: 2, WereadNotes: 3, NewNotes: []*model.Clipping{{Text: "x"}}}); got != "待1" {
+		t.Fatalf("sync state = %q", got)
+	}
+}
+
 func TestNotesPanelOpensAndCloses(t *testing.T) {
 	u := newTestUI(t)
 	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}

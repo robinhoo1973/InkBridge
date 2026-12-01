@@ -250,6 +250,11 @@ func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model
 			out = append(out, b)
 		}
 	}
+	// Keep a stable title order across refreshes. Without this, removing a
+	// device copy changes merge order and the grid appears to reshuffle.
+	sort.SliceStable(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title)
+	})
 	return out
 }
 

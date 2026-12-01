@@ -138,7 +138,6 @@ type ui struct {
 	progressHost  *fyne.Container
 	detailBar     *widget.Label
 	bodyBg        *canvas.Rectangle
-	syncAllBtn    *widget.Button
 	notesBtn      *widget.Button
 	refreshBtn    *widget.Button
 
@@ -192,9 +191,8 @@ func (u *ui) build() {
 	u.search = widget.NewEntry()
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
-	u.syncAllBtn = widget.NewButtonWithIcon("上传全部笔记", theme.MailSendIcon(), u.syncAll)
-	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.showSyncCenter)
-	toolbar := container.NewHBox(u.notesBtn, u.syncAllBtn, u.refreshBtn, widget.NewLabel("搜索:"),
+	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.syncSelectedNotes)
+	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, widget.NewLabel("搜索:"),
 		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
@@ -347,18 +345,26 @@ func (u *ui) shutdown() {
 	u.loginMu.Unlock()
 }
 
-func (u *ui) updateLoginChip() {
-	if u.loginChip == nil {
-		return
+func (u *ui) setLoginChip(label string, fill color.Color) {
+	if u.loginChip != nil {
+		u.loginChip.Set(label, fill)
 	}
-	label, fill := "微信读书 已登录", hex("#15803d")
-	if !u.svc.HasSession() {
-		label, fill = "微信读书 未登录", hex("#b45309")
-	}
-	u.loginChip.Set(label, fill)
 	if u.customLogin != nil {
 		u.customLogin.Set(label, fill)
 	}
+}
+
+func (u *ui) updateLoginChip() {
+	u.loginMu.Lock()
+	active := u.loginActive
+	u.loginMu.Unlock()
+	label, fill := "微信读书 已登录", hex("#15803d")
+	if active {
+		label, fill = "微信读书 登录中", hex("#b45309")
+	} else if !u.svc.HasSession() {
+		label, fill = "微信读书 未登录", hex("#b45309")
+	}
+	u.setLoginChip(label, fill)
 }
 
 func (u *ui) setStatus(format string, args ...any) {
@@ -425,17 +431,15 @@ func (u *ui) hideProgress() {
 
 func (u *ui) setBusy(busy bool) {
 	fyne.Do(func() {
-		if u.syncAllBtn == nil || u.refreshBtn == nil {
+		if u.refreshBtn == nil {
 			return
 		}
 		if busy {
-			u.syncAllBtn.Disable()
 			if u.notesBtn != nil {
 				u.notesBtn.Disable()
 			}
 			u.refreshBtn.Disable()
 		} else {
-			u.syncAllBtn.Enable()
 			if u.notesBtn != nil {
 				u.notesBtn.Enable()
 			}
@@ -587,12 +591,8 @@ func bookDetailLine(b *model.Book, root string) string {
 	if author == "" {
 		author = "—"
 	}
-	cloud := ""
-	if b.WereadNotes > 0 {
-		cloud = fmt.Sprintf("  |  微信读书 %d 条", b.WereadNotes)
-	}
-	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 %d 条%s  |  %s",
-		b.Title, author, ko, kindle, b.NotesCount, cloud, sync)
+	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 本地%d / 云端%d  |  %s",
+		b.Title, author, ko, kindle, b.NotesCount, b.WereadNotes, sync)
 }
 
 func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {
@@ -761,6 +761,8 @@ func (u *ui) runJob(j *job) {
 		u.setStatus("已删除 Kindle 文件：%s", b.Title)
 	case "notes":
 		u.syncNotes(j)
+	case "sync-both":
+		u.syncBoth(j)
 	}
 }
 
@@ -924,34 +926,66 @@ func (u *ui) requireUploadLogin() bool {
 	return false
 }
 
-func (u *ui) syncAll() {
-	if u.svc.RootPath() == "" {
-		dialog.ShowInformation("Kindle 未连接", "请先连接 Kindle USB。", u.win)
+func (u *ui) syncSelectedNotes() {
+	b := u.selected
+	if b == nil {
+		dialog.ShowInformation("没有选中的书", "先选择一本书，再同步笔记。", u.win)
 		return
 	}
-	if !u.requireUploadLogin() {
+	canPull := u.svc.HasSession()
+	canPush := u.svc.RootPath() != "" && b.Shelf != "" && len(b.NewNotes) > 0
+	if !canPull && !canPush {
+		dialog.ShowInformation("没有可同步的笔记", "微信读书未登录，Kindle 也没有待上传笔记。", u.win)
 		return
 	}
-	candidates := make([]*model.Book, 0)
-	total := 0
-	for _, b := range u.catalog {
-		if b.Shelf != "" && len(b.NewNotes) > 0 {
-			candidates = append(candidates, b)
-			total += len(b.NewNotes)
-		}
-	}
-	if len(candidates) == 0 {
-		dialog.ShowInformation("没有待同步笔记", "所有 Kindle 笔记都已同步，或还没有划线。", u.win)
+	if canPush && !canPull {
+		dialog.ShowInformation("微信读书未登录", "上传 Kindle 笔记前请先扫码登录。", u.win)
+		u.showLogin()
 		return
 	}
-	dialog.ShowConfirm("同步所有笔记", fmt.Sprintf("共 %d 本书、%d 条新笔记。\n上传到微信读书？", len(candidates), total), func(ok bool) {
-		if !ok {
-			return
-		}
-		for _, b := range candidates {
-			u.enqueue(b, "notes", "正在同步笔记…")
+	var lines []string
+	if canPull {
+		lines = append(lines, "微信读书 → 本地：拉取云端笔记")
+	}
+	if canPush {
+		lines = append(lines, fmt.Sprintf("本地 → 微信读书：上传 %d 条 Kindle 笔记", len(b.NewNotes)))
+	}
+	lines = append(lines, "", "上传会写入微信读书账号；拉取不修改原书。")
+	dialog.ShowConfirm("笔记同步", strings.Join(lines, "\n"), func(ok bool) {
+		if ok {
+			u.enqueue(b, "sync-both", "正在双向同步笔记…")
 		}
 	}, u.win)
+}
+
+func (u *ui) syncBoth(j *job) {
+	b := j.book
+	pulled := 0
+	if u.svc.HasSession() {
+		u.indeterminate("正在拉取微信读书笔记…")
+		anns, err := u.svc.PullNotes(j.ctx, b)
+		if err != nil {
+			u.jobError("拉取笔记失败", err)
+			return
+		}
+		pulled = len(anns)
+	}
+	if u.svc.RootPath() == "" || b.Shelf == "" || len(b.NewNotes) == 0 {
+		u.setStatus("已拉取 %d 条微信读书笔记；没有待上传的 Kindle 笔记", pulled)
+		return
+	}
+	u.indeterminate("正在上传 Kindle 笔记…")
+	_, records, err := u.svc.Notes(b)
+	if err != nil {
+		u.jobError("导出 Kindle 笔记失败", err)
+		return
+	}
+	ok, skipped, failed, err := u.svc.Upload(b, records)
+	if err != nil {
+		u.jobError("上传笔记失败", err)
+		return
+	}
+	u.setStatus("笔记双向同步完成：拉取 %d 条，上传成功 %d，跳过 %d，失败 %d", pulled, ok, skipped, failed)
 }
 
 // ------------------------------------------------------------------- login
@@ -976,7 +1010,7 @@ func (u *ui) showLogin() {
 	}
 	u.loginActive = true
 	u.loginMu.Unlock()
-	u.loginChip.Set("微信读书 未登录", hex("#b45309"))
+	u.setLoginChip("微信读书 登录中", hex("#b45309"))
 	u.loginStatus.SetText("正在获取微信读书登录二维码…")
 	u.loginRetry.Hide()
 	u.loginHelp.SetText("")
@@ -1078,7 +1112,7 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 						u.loginMu.Unlock()
 						u.loginOverlay.Hide()
 						u.catalogView.Show()
-						u.loginChip.Set("微信读书 已登录", hex("#15803d"))
+						u.updateLoginChip()
 						u.setStatus("登录成功，正在读取微信读书书架…")
 					})
 					go func() {
@@ -1108,6 +1142,11 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 }
 
 func (u *ui) loginFailed(detail string) {
+	u.loginMu.Lock()
+	u.loginActive = false
+	u.login = nil
+	u.loginMu.Unlock()
+	u.setLoginChip("微信读书 未登录", hex("#b45309"))
 	api := weread.APIDisabled(detail)
 	msg := strings.TrimSpace(detail)
 	if msg == "" {
