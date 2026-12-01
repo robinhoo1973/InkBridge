@@ -55,14 +55,18 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			dir := filepath.Join(cache, entry.Name())
 			epubs, _ := filepath.Glob(filepath.Join(dir, "*- full.epub"))
 			sort.Strings(epubs)
-			if len(epubs) == 0 {
-				continue
+			metaf := filepath.Join(dir, "metadata.json")
+			meta := state.Load(metaf, map[string]any{})
+			epub := ""
+			if len(epubs) > 0 {
+				epub = epubs[0]
 			}
-			epub := epubs[0]
-			meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
 			title := asString(meta["title"])
-			if title == "" {
+			if title == "" && epub != "" {
 				title = strings.TrimSuffix(filepath.Base(epub), " - full.epub")
+			}
+			if title == "" {
+				continue
 			}
 			author := asString(meta["author"])
 			bid := asString(meta["book_id"])
@@ -74,10 +78,14 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				BookID: bid, Title: title, Author: author, EPUBPath: epub,
 				CacheDir: dir, Staged: filepath.Join(cfg.StageDir, bid+".azw3"),
 				Shelf: existing(shelf), CoverURL: firstString(meta, "coverUrl", "cover"),
-				OnKOReader: true, Source: "local", Format: "epub",
+				Source: "local", Format: "azw3",
 			}
 			entryState, _ := bookState[bid].(map[string]any)
-			applyStale(b, entryState)
+			if b.EPUBPath == "" {
+				applyNoEPUBStatus(b, entryState)
+			} else {
+				applyStale(b, entryState)
+			}
 			applyGeneratorVersion(b, meta)
 			applyNoteMismatch(b, meta, cfg.StateDir)
 			b.PublicNotes = publicNoteCount(cfg.StateDir, b.BookID)
@@ -100,24 +108,31 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			dir := filepath.Join(piRoot, entry.Name())
 			epubs, _ := filepath.Glob(filepath.Join(dir, "*.epub"))
 			sort.Strings(epubs)
-			if len(epubs) == 0 {
-				continue
-			}
-			epub := epubs[0]
 			meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+			epub := ""
+			if len(epubs) > 0 {
+				epub = epubs[0]
+			}
 			title := asString(meta["title"])
-			if title == "" {
+			if title == "" && epub != "" {
 				title = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(epub), " - full.epub"), ".epub")
+			}
+			if title == "" {
+				continue
 			}
 			shelf := filepath.Join(root, "documents", convert.FatName(title)+".azw3")
 			b := &model.Book{
 				BookID: entry.Name(), Title: title, Author: asString(meta["author"]), EPUBPath: epub, CacheDir: dir,
 				Staged: filepath.Join(cfg.StageDir, entry.Name()+".azw3"),
-				Shelf:  existing(shelf), Source: "local", Format: "epub",
+				Shelf:  existing(shelf), Source: "local", Format: "azw3",
 				CoverURL: firstString(meta, "coverUrl", "cover"),
 			}
 			entryState, _ := bookState[entry.Name()].(map[string]any)
-			applyStale(b, entryState)
+			if b.EPUBPath == "" {
+				applyNoEPUBStatus(b, entryState)
+			} else {
+				applyStale(b, entryState)
+			}
 			applyGeneratorVersion(b, meta)
 			applyNoteMismatch(b, meta, cfg.StateDir)
 			b.PublicNotes = publicNoteCount(cfg.StateDir, b.BookID)
@@ -146,8 +161,9 @@ func applyNoteMismatch(b *model.Book, meta map[string]any, stateDir string) {
 	}
 	builtMine := intValue(meta["my_notes"])
 	builtPublic := intValue(meta["public_notes"])
-	if builtMine == nil || builtPublic == nil ||
-		*builtMine != int64(len(mine)) || *builtPublic != int64(len(public)) {
+	publicChanged := builtPublic == nil || *builtPublic != int64(len(public))
+	cloudMore := builtMine == nil || len(mine) > int(*builtMine)
+	if publicChanged || cloudMore {
 		b.Stale = true
 		b.Status = "有更新"
 	}
@@ -169,6 +185,18 @@ func publicNoteCount(stateDir, bookID string) int {
 		return 0
 	}
 	return len(anns)
+}
+
+func applyNoEPUBStatus(b *model.Book, entry map[string]any) {
+	switch {
+	case b.Shelf != "":
+		b.Status = "已入书架"
+	case fileExists(b.Staged):
+		b.Status = "已转换待复制"
+	default:
+		b.Status = "未下载"
+	}
+	_ = entry
 }
 
 func applyGeneratorVersion(b *model.Book, meta map[string]any) {

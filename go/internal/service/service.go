@@ -197,7 +197,7 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 		if public, loadErr := annotations.LoadPublic(a.Paths.StateDir, b.BookID); loadErr == nil {
 			b.PublicNotes = len(public)
 		}
-		if b.WereadNotes != b.LocalNotes || b.PublicNotes != b.LocalPublicNotes {
+		if b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes {
 			b.Stale = true
 		}
 	}
@@ -319,14 +319,6 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
 	}
 	targetDir := filepath.Join(a.Paths.StateDir, "epub", b.BookID)
-	a.mu.Lock()
-	root := a.Root
-	a.mu.Unlock()
-	if root != "" && root != NoKindleRoot {
-		if info, err := os.Stat(filepath.Join(root, "koreader")); err == nil && info.IsDir() {
-			targetDir = filepath.Join(root, "koreader", "weread", "cache", b.BookID)
-		}
-	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return b, err
 	}
@@ -335,7 +327,6 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
 			b.EPUBPath = out
 			b.CacheDir = targetDir
-			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 			b.Status = "待转换"
 			a.downloadNotes(ctx, b, targetDir)
 			return b, nil
@@ -351,7 +342,6 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 			}
 			b.EPUBPath = out
 			b.CacheDir = targetDir
-			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 			b.Status = "待转换"
 			a.downloadNotes(ctx, b, targetDir)
 			return b, nil
@@ -367,7 +357,6 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 	}
 	b.EPUBPath = out
 	b.CacheDir = targetDir
-	b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 	b.Status = "待转换"
 	b.Stale = true
 	a.downloadNotes(ctx, b, targetDir)
@@ -382,6 +371,34 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		"public_notes":      public,
 		"downloaded_at":     time.Now().Unix(),
 	})
+}
+
+// removeIntermediateEPUB deletes the EPUB after AZW3 conversion while keeping
+// a chapter index for later Kindle-note matching.
+func (a *App) removeIntermediateEPUB(b *model.Book) {
+	if b.EPUBPath == "" {
+		return
+	}
+	idx, err := epub.Load(b.EPUBPath)
+	if err != nil || idx == nil {
+		return
+	}
+	dir := filepath.Dir(b.EPUBPath)
+	if err := epub.SaveIndex(filepath.Join(dir, "epub-index.json"), idx); err != nil {
+		return
+	}
+	if err := os.Remove(b.EPUBPath); err != nil {
+		return
+	}
+	b.EPUBPath = ""
+	meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["cached_full_book"] = ""
+	meta["cached_file"] = ""
+	meta["epub_deleted_at"] = time.Now().Unix()
+	_ = state.Save(filepath.Join(dir, "metadata.json"), meta)
 }
 
 // ForceUpdate is the red-dot action: pull the latest notes, bypass the EPUB
@@ -404,7 +421,9 @@ func (a *App) ForceUpdate(ctx context.Context, b *model.Book, progress func(done
 	} else if err := convert.ConvertBook(ctx, b); err != nil {
 		return err
 	}
-	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
+	dir := filepath.Dir(b.EPUBPath)
+	a.removeIntermediateEPUB(b)
+	a.writeNoteCounts(dir, b)
 	_, _ = a.BuildNotesBook(ctx, b, nil)
 	return a.SaveState()
 }
@@ -418,7 +437,14 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 		return fmt.Errorf("未检测到 Kindle")
 	}
 	if b.EPUBPath == "" {
-		return fmt.Errorf("请先下载: %s", b.Title)
+		if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+			if err := convert.CopyBookToShelf(b, root); err != nil {
+				return err
+			}
+			_, _ = a.BuildNotesBook(ctx, b, nil)
+			return a.SaveState()
+		}
+		return fmt.Errorf("EPUB 已删除，需要重新同步更新: %s", b.Title)
 	}
 	if !generatedByCurrent(filepath.Dir(b.EPUBPath)) || !a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
 		if !a.HasSession() {
@@ -432,12 +458,14 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
 		return err
 	}
+	dir := filepath.Dir(b.EPUBPath)
 	if b.EPUBPath != "" {
-		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
+		a.downloadNotes(ctx, b, dir)
 	}
 	// Deliver the companion notes book alongside the book when notes exist.
 	_, _ = a.BuildNotesBook(ctx, b, nil)
-	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
+	a.removeIntermediateEPUB(b)
+	a.writeNoteCounts(dir, b)
 	return a.SaveState()
 }
 
@@ -445,6 +473,10 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 // AZW3 in the staging directory.
 func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	if b.EPUBPath == "" {
+		if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+			_, _ = a.BuildNotesBook(ctx, b, nil)
+			return nil
+		}
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
 		}
@@ -459,16 +491,19 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	} else {
 		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
 	}
+	dir := filepath.Dir(b.EPUBPath)
 	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
 		_, _ = a.BuildNotesBook(ctx, b, nil)
-		a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
+		a.removeIntermediateEPUB(b)
+		a.writeNoteCounts(dir, b)
 		return nil
 	}
 	if err := convert.ConvertBook(ctx, b); err != nil {
 		return err
 	}
 	_, _ = a.BuildNotesBook(ctx, b, nil)
-	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
+	a.removeIntermediateEPUB(b)
+	a.writeNoteCounts(dir, b)
 	return nil
 }
 
@@ -657,6 +692,75 @@ func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
 		return "", nil, err
 	}
 	return out, records, a.SaveState()
+}
+
+// SyncBookResult summarizes one queued full sync.
+type SyncBookResult struct {
+	MyNotes, PublicNotes      int
+	Rebuilt                   bool
+	Uploaded, Skipped, Failed int
+}
+
+// SyncBook pulls both note sources, rebuilds stale files when needed, and
+// uploads only local notes absent from the cloud. It is the worker behind the
+// toolbar queue.
+func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, total int, label string)) (SyncBookResult, error) {
+	var res SyncBookResult
+	if !a.HasSession() {
+		return res, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
+	}
+	anns, err := a.PullNotes(ctx, b)
+	if err != nil {
+		return res, err
+	}
+	res.MyNotes = len(anns)
+	public, _ := a.PullPublicNotes(ctx, b)
+	res.PublicNotes = len(public)
+
+	needRebuild := b.Stale || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
+	if b.EPUBPath != "" {
+		dir := filepath.Dir(b.EPUBPath)
+		if !generatedByCurrent(dir) || !a.noteCountsCurrent(dir, b) {
+			needRebuild = true
+		}
+	}
+	if needRebuild {
+		if _, err := a.download(ctx, b, progress, true); err != nil {
+			return res, err
+		}
+		b.Stale = true
+		if root := a.RootPath(); root != "" {
+			if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+				return res, err
+			}
+		} else if err := convert.ConvertBook(ctx, b); err != nil {
+			return res, err
+		}
+		dir := filepath.Dir(b.EPUBPath)
+		a.removeIntermediateEPUB(b)
+		a.writeNoteCounts(dir, b)
+		_, _ = a.BuildNotesBook(ctx, b, nil)
+		res.Rebuilt = true
+	}
+
+	if a.RootPath() != "" && len(b.NewNotes) > 0 {
+		_, records, err := a.Notes(b)
+		if err != nil {
+			return res, err
+		}
+		missing, present := notes.FilterNotInCloud(records, anns)
+		if err := a.MarkNotesSynced(b, present); err != nil {
+			return res, err
+		}
+		if len(missing) > 0 {
+			ok, skipped, failed, err := a.Upload(b, missing)
+			res.Uploaded, res.Skipped, res.Failed = ok, skipped, failed
+			if err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, a.SaveState()
 }
 
 // MarkNotesSynced records notes that already exist in the cloud so they are

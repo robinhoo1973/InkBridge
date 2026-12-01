@@ -130,8 +130,8 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	if card == nil {
 		t.Fatal("selected card missing")
 	}
-	if !card.ko.active || !card.kindle.active {
-		t.Fatalf("card actions = ko:%v kindle:%v", card.ko.active, card.kindle.active)
+	if !card.kindle.active {
+		t.Fatal("Kindle card action is inactive")
 	}
 	if card.cloudPublic.text.Text != "友3" || card.cloudMine.text.Text != "我2" ||
 		card.localPublic.text.Text != "友1" || card.localMine.text.Text != "我2" {
@@ -139,7 +139,7 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 			card.localPublic.text.Text, card.localMine.text.Text)
 	}
 	detail := u.detailBar.Text
-	for _, want := range []string{"三体", "刘慈欣", "KoReader: 已缓存", "Kindle: 已转换", "未同步1"} {
+	for _, want := range []string{"三体", "刘慈欣", "Kindle: 已转换", "未同步1"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("detail %q missing %q", detail, want)
 		}
@@ -351,5 +351,37 @@ func TestCardFitsMinimumWidth(t *testing.T) {
 	})
 	if size := card.MinSize(); size.Width > 148 {
 		t.Fatalf("card min width = %.1f, want <= 148", size.Width)
+	}
+}
+
+func TestBadgeDotsFollowCountDirection(t *testing.T) {
+	u := newTestUI(t)
+	cloudMore := newBookCard(u, &model.Book{
+		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
+	})
+	if !cloudMore.dotOverlay.Visible() || !cloudMore.cloudMine.dot.Visible() || !cloudMore.cloudPublic.dot.Visible() {
+		t.Fatal("red dots missing for cloud-more/public mismatch")
+	}
+	localMore := newBookCard(u, &model.Book{
+		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
+	})
+	if localMore.dotOverlay.Visible() {
+		t.Fatal("blue-only local surplus must not show the cover red dot")
+	}
+	if !localMore.localMine.dot.Visible() {
+		t.Fatal("blue local badge dot missing")
+	}
+}
+
+func TestSyncQueueShortestFirst(t *testing.T) {
+	books := []*model.Book{
+		{BookID: "2", Title: "需要重建", Stale: true, EPUBPath: "x.epub"},
+		{BookID: "3", Title: "仅笔记差异", WereadNotes: 1, LocalNotes: 2, EPUBPath: "x.epub"},
+		{BookID: "1", Title: "已同步", WereadNotes: 1, LocalNotes: 1, PublicNotes: 1, LocalPublicNotes: 1},
+	}
+	got := syncQueue(books)
+	if len(got) != 2 || got[0].book.BookID != "3" || got[0].direction != syncUpload ||
+		got[1].book.BookID != "2" || got[1].direction != syncDownload {
+		t.Fatalf("queue = %#v", got)
 	}
 }

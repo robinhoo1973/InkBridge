@@ -7,6 +7,7 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/notes"
 	"github.com/robinhoo1973/InkBridge/go/internal/state"
@@ -60,13 +61,13 @@ func TestCatalogLoadsPublicCount(t *testing.T) {
 	}
 }
 
-func TestCatalogLocalAndDeleteKOReader(t *testing.T) {
+func TestCatalogLocalAndDeleteLegacyKOReader(t *testing.T) {
 	app, _, epub := newTestApp(t)
 	books, err := app.Catalog(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(books) != 1 || books[0].BookID != "b1" || !books[0].OnKOReader {
+	if len(books) != 1 || books[0].BookID != "b1" || books[0].OnKOReader {
 		t.Fatalf("catalog = %#v", books)
 	}
 	sidecar := filepath.Join(filepath.Dir(epub), "测试 - full.sdr")
@@ -172,5 +173,25 @@ func TestMarkNotesSynced(t *testing.T) {
 	entry, _ := ann["b1:key1"].(map[string]any)
 	if entry == nil || entry["cloud_present"] != true {
 		t.Fatalf("ledger = %#v", ann)
+	}
+}
+
+func TestRemoveIntermediateEPUBKeepsIndex(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	dir := t.TempDir()
+	ep := filepath.Join(dir, "book.epub")
+	if err := epub.BuildNotesBook("b1", "书名", "作者", ep, []model.Annotation{{Text: "alpha text here"}}); err != nil {
+		t.Fatal(err)
+	}
+	b := &model.Book{BookID: "b1", Title: "书名", EPUBPath: ep, CacheDir: dir}
+	app.removeIntermediateEPUB(b)
+	if b.EPUBPath != "" {
+		t.Fatalf("EPUBPath = %q", b.EPUBPath)
+	}
+	if _, err := os.Stat(ep); !os.IsNotExist(err) {
+		t.Fatal("intermediate EPUB was not deleted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "epub-index.json")); err != nil {
+		t.Fatal("chapter index missing")
 	}
 }

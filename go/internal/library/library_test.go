@@ -134,3 +134,20 @@ func TestNoteCountMismatchMarksStale(t *testing.T) {
 		t.Fatalf("mismatch book = %#v", books)
 	}
 }
+
+func TestScanMetadataWithoutIntermediateEPUB(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	cache := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"book_id":"b1","title":"书名","generator_version":2,"my_notes":0,"public_notes":0}`
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	books := ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
+	if len(books) != 1 || books[0].EPUBPath != "" || books[0].BookID != "b1" {
+		t.Fatalf("metadata-only book = %#v", books)
+	}
+}

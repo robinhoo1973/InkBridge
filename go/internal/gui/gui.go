@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,6 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/InkBridge/go/internal/notes"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	"github.com/robinhoo1973/InkBridge/go/internal/version"
@@ -563,7 +563,7 @@ func (u *ui) updateBookDisplay(b *model.Book) {
 	if b == nil {
 		return
 	}
-	if b.WereadNotes != b.LocalNotes || b.PublicNotes != b.LocalPublicNotes {
+	if b.PublicNotes != b.LocalPublicNotes || mineCloudMore(b) {
 		b.Stale = true
 		b.Status = "有更新"
 	}
@@ -584,10 +584,6 @@ func (u *ui) selectBook(b *model.Book) {
 }
 
 func bookDetailLine(b *model.Book, root string) string {
-	ko := "未下载"
-	if b.OnKOReader {
-		ko = "已缓存"
-	}
 	kindle := "Kindle 未连接"
 	if root != "" {
 		kindle = b.Status
@@ -606,8 +602,8 @@ func bookDetailLine(b *model.Book, root string) string {
 	if author == "" {
 		author = "—"
 	}
-	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 本地%d / 云端%d / 书友%d  |  %s",
-		b.Title, author, ko, kindle, b.NotesCount, b.WereadNotes, b.PublicNotes, sync)
+	return fmt.Sprintf("%s  |  %s  |  Kindle: %s  |  笔记 本地%d / 云端%d / 书友%d  |  %s",
+		b.Title, author, kindle, b.NotesCount, b.WereadNotes, b.PublicNotes, sync)
 }
 
 func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {
@@ -637,17 +633,6 @@ func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {
 		u.coverMu.Unlock()
 		fyne.Do(func() { apply(decoded) })
 	}()
-}
-
-func bookState(b *model.Book) string {
-	ko, kindle := "·", "·"
-	if b.OnKOReader {
-		ko = "✓"
-	}
-	if b.Shelf != "" {
-		kindle = "✓"
-	}
-	return fmt.Sprintf("KOReader %s    Kindle %s    %s", ko, kindle, b.Status)
 }
 
 // ---------------------------------------------------------------- job queue
@@ -727,13 +712,6 @@ func (u *ui) workerLoop() {
 func (u *ui) runJob(j *job) {
 	b := j.book
 	switch j.target {
-	case "koreader":
-		u.setStatus("正在下载到 KoReader…%s", b.Title)
-		if _, err := u.svc.Download(j.ctx, b, u.setProgress); err != nil {
-			u.jobError("下载到 KOReader 失败", err)
-			return
-		}
-		u.setStatus("已下载到 KoReader: %s", b.Title)
 	case "kindle":
 		if u.svc.RootPath() == "" {
 			u.indeterminate("Kindle 未连接，正在下载并转换为 AZW3…")
@@ -758,14 +736,6 @@ func (u *ui) runJob(j *job) {
 			return
 		}
 		u.setStatus("已推送到 Kindle：%s", b.Title)
-	case "delete-koreader":
-		u.indeterminate("正在删除 KoReader 缓存…")
-		u.setStatus("正在删除 KoReader 缓存…")
-		if err := u.svc.DeleteKOReader(b); err != nil {
-			u.jobError("删除失败", err)
-			return
-		}
-		u.setStatus("已删除 KoReader 缓存")
 	case "force-update":
 		u.indeterminate("正在强制更新 EPUB/AZW3…")
 		if err := u.svc.ForceUpdate(j.ctx, b, u.setProgress); err != nil {
@@ -781,8 +751,19 @@ func (u *ui) runJob(j *job) {
 			return
 		}
 		u.setStatus("已删除 Kindle 文件：%s", b.Title)
-	case "sync-both":
-		u.syncBoth(j)
+	case "sync-full":
+		u.indeterminate("正在同步笔记与文件…")
+		res, err := u.svc.SyncBook(j.ctx, b, u.setProgress)
+		if err != nil {
+			u.jobError("同步失败", err)
+			return
+		}
+		extra := ""
+		if res.Rebuilt {
+			extra = "；已重建 EPUB/AZW3"
+		}
+		u.setStatus("同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s",
+			res.MyNotes, res.PublicNotes, res.Uploaded, res.Skipped, res.Failed, extra)
 	}
 }
 
@@ -820,34 +801,6 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 		return true
 	}
 	return false
-}
-
-func (u *ui) toggleKO(b *model.Book) {
-	if b == nil {
-		return
-	}
-	u.selectBook(b)
-	if u.toggleJob(b, "koreader") {
-		return
-	}
-	root := u.svc.RootPath()
-	if root == "" && b.EPUBPath != "" {
-		u.setStatus("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送")
-		return
-	}
-	if b.OnKOReader && root != "" {
-		dialog.ShowConfirm("删除 KoReader 缓存", fmt.Sprintf("删除《%s》的 KoReader EPUB？", b.Title), func(ok bool) {
-			if ok {
-				u.enqueue(b, "delete-koreader", "正在删除 KoReader 缓存…")
-			}
-		}, u.win)
-		return
-	}
-	if root == "" {
-		u.enqueue(b, "koreader", "Kindle 未连接，先下载 EPUB 到本地…")
-		return
-	}
-	u.enqueue(b, "koreader", "正在下载到 KoReader…")
 }
 
 func (u *ui) toggleKindle(b *model.Book) {
@@ -888,93 +841,101 @@ func (u *ui) forceUpdate(b *model.Book) {
 }
 
 func (u *ui) syncSelectedNotes() {
-	b := u.selected
-	if b == nil {
-		dialog.ShowInformation("没有选中的书", "先选择一本书，再同步笔记。", u.win)
-		return
-	}
-	canPull := u.svc.HasSession()
-	canPush := u.svc.RootPath() != "" && b.Shelf != "" && len(b.NewNotes) > 0
-	if !canPull && !canPush {
-		dialog.ShowInformation("没有可同步的笔记", "微信读书未登录，Kindle 也没有待上传笔记。", u.win)
-		return
-	}
-	if canPush && !canPull {
-		dialog.ShowInformation("微信读书未登录", "上传 Kindle 笔记前请先扫码登录。", u.win)
+	if !u.svc.HasSession() {
+		dialog.ShowInformation("微信读书未登录", "请先扫码登录，再同步笔记。", u.win)
 		u.showLogin()
 		return
 	}
-	var lines []string
-	if canPull {
-		lines = append(lines, "微信读书 → 本地：拉取我的笔记与书友公开内容")
+	plans := syncQueue(u.catalog)
+	if len(plans) == 0 {
+		u.setStatus("所有书的笔记和文件都已同步")
+		return
 	}
-	if canPush {
-		lines = append(lines, fmt.Sprintf("本地 → 微信读书：上传本地 %d 条中与云端不同的我的笔记", len(b.NewNotes)))
+	var names []string
+	for i, p := range plans {
+		if i == 5 {
+			names = append(names, fmt.Sprintf("等 %d 本", len(plans)))
+			break
+		}
+		names = append(names, fmt.Sprintf("《%s》%s", p.book.Title, p.direction))
 	}
-	lines = append(lines, "", "同名笔记不会重复上传；公开书友内容不会上传。")
-	dialog.ShowConfirm("笔记同步", strings.Join(lines, "\n"), func(ok bool) {
-		if ok {
-			u.enqueue(b, "sync-both", "正在双向同步笔记…")
+	msg := fmt.Sprintf("按最短预计耗时排队同步 %d 本书：\n%s\n\n公开书友内容只下载；我的笔记只上传云端没有的部分。",
+		len(plans), strings.Join(names, "、"))
+	dialog.ShowConfirm("笔记同步", msg, func(ok bool) {
+		if !ok {
+			return
+		}
+		for _, p := range plans {
+			u.enqueue(p.book, "sync-full", "正在排队同步："+p.book.Title)
 		}
 	}, u.win)
 }
 
-func (u *ui) syncBoth(j *job) {
-	b := j.book
-	pulled, public := 0, 0
-	var cloud []model.Annotation
-	var pullErr, publicErr error
-	if u.svc.HasSession() {
-		u.indeterminate("正在拉取微信读书笔记…")
-		anns, err := u.svc.PullNotes(j.ctx, b)
-		if err != nil {
-			pullErr = err
-		} else {
-			pulled = len(anns)
-			cloud = anns
+type syncDirection string
+
+const (
+	syncDownload syncDirection = "下载"
+	syncUpload   syncDirection = "上传"
+	syncBoth     syncDirection = "双向"
+)
+
+type syncPlan struct {
+	book      *model.Book
+	direction syncDirection
+	cost      int
+}
+
+// planSync decides whether a book needs cloud-to-local download, local-to-cloud
+// upload, or both. Public notes only support download.
+func planSync(b *model.Book) (syncPlan, bool) {
+	if b == nil {
+		return syncPlan{}, false
+	}
+	download := b.Stale || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
+	upload := b.WereadNotes < b.LocalNotes || len(b.NewNotes) > 0
+	dir := syncDirection("")
+	switch {
+	case download && upload:
+		dir = syncBoth
+	case download:
+		dir = syncDownload
+	case upload:
+		dir = syncUpload
+	default:
+		return syncPlan{}, false
+	}
+	cost := 1
+	if download {
+		cost = 2
+		if b.EPUBPath == "" || b.Stale {
+			cost = 3
 		}
-		u.indeterminate("正在拉取书友公开内容…")
-		publicAnns, err := u.svc.PullPublicNotes(j.ctx, b)
-		if err != nil {
-			publicErr = err
+	}
+	return syncPlan{book: b, direction: dir, cost: cost}, true
+}
+
+// syncQueue orders books by shortest expected work first, so a time-limited
+// run completes as many books as possible: upload-only before bidirectional,
+// and downloads that need a rebuild last. Ties use the smaller note count.
+func syncQueue(books []*model.Book) []syncPlan {
+	var plans []syncPlan
+	for _, b := range books {
+		if p, ok := planSync(b); ok {
+			plans = append(plans, p)
 		}
-		public = len(publicAnns)
 	}
-	warning := ""
-	if publicErr != nil {
-		warning = "；书友内容警告：" + publicErr.Error()
-	}
-	if pullErr != nil {
-		msg := fmt.Sprintf("拉取我的笔记失败：%v；书友公开内容 %d 条%s", pullErr, public, warning)
-		u.setStatus("%s", msg)
-		fyne.Do(func() { dialog.ShowError(fmt.Errorf("%s", msg), u.win) })
-		return
-	}
-	if u.svc.RootPath() == "" || b.Shelf == "" || len(b.NewNotes) == 0 {
-		u.setStatus("已拉取 %d 条我的笔记 · %d 条书友公开内容%s；没有待上传的 Kindle 笔记", pulled, public, warning)
-		return
-	}
-	u.indeterminate("正在上传 Kindle 笔记…")
-	_, records, err := u.svc.Notes(b)
-	if err != nil {
-		u.jobError("导出 Kindle 笔记失败", err)
-		return
-	}
-	records, present := notes.FilterNotInCloud(records, cloud)
-	if err := u.svc.MarkNotesSynced(b, present); err != nil {
-		u.jobError("标记云端已有笔记失败", err)
-		return
-	}
-	if len(records) == 0 {
-		u.setStatus("笔记已是最新：我的 %d 条 · 书友 %d 条；没有需要上传的差异", pulled, public)
-		return
-	}
-	ok, skipped, failed, err := u.svc.Upload(b, records)
-	if err != nil {
-		u.jobError("上传笔记失败", err)
-		return
-	}
-	u.setStatus("笔记双向同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s", pulled, public, ok, skipped, failed, warning)
+	sort.SliceStable(plans, func(i, j int) bool {
+		if plans[i].cost != plans[j].cost {
+			return plans[i].cost < plans[j].cost
+		}
+		ni := plans[i].book.WereadNotes + plans[i].book.PublicNotes
+		nj := plans[j].book.WereadNotes + plans[j].book.PublicNotes
+		if ni != nj {
+			return ni < nj
+		}
+		return plans[i].book.Title < plans[j].book.Title
+	})
+	return plans
 }
 
 // ------------------------------------------------------------------- login

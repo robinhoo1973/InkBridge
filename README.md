@@ -1,7 +1,7 @@
 # InkBridge · 墨桥
 
 **Bridge WeRead and your e-reader.**  
-把微信读书的书与笔记接到 Kindle 原生书架和 KOReader，一个命令完成下载、转换、推送与笔记回写。
+把微信读书的书与笔记接到 Kindle 原生书架，一个命令完成下载、转换、推送与笔记回写。
 
 <p align="center">
   <img src="docs/images/gui-light.png" alt="InkBridge GUI 浅色" width="860">
@@ -16,7 +16,7 @@
 - **微信读书书架直连**：扫码登录，读取账号书架、封面与书籍信息。
 - **EPUB 下载**：按微信读书阅读接口获取章节，本地组装 EPUB；支持图片、CSS、TXT 书；内嵌注字转换为可点击脚注。
 - **Kindle 原生书架**：EPUB → AZW3，写入 `documents/`，原生阅读器直接可见。
-- **KOReader 支持**：EPUB 直接放入微信读书插件缓存，插件 / KOReader 可读。
+- **EPUB 仅作中转**：无法直接生成 AZW3 时先用 EPUB 中转；转换成功后删除中间 EPUB，只保留 AZW3 与章节索引。
 - **封面书架 GUI**：Fyne 封面网格、搜索、详情与队列/取消；深色/浅色主题跟随系统。
 - **Kindle 笔记回写**：解析 `My Clippings.txt`，按原文定位到微信读书章节，写入划线/笔记；支持逐本或全部同步。
 - **微信读书笔记拉取**：把当前账号已有划线、想法、批注缓存到本地，可导出 Markdown/JSON；可生成独立《读书笔记》AZW3 推到 Kindle，不修改原书。下载书籍时自动拉取该书笔记。
@@ -35,7 +35,7 @@
 
 ![InkBridge TUI 终端界面示意](docs/images/tui.png)
 
-TUI 终端界面示意（示例书目）。↑↓ 选择、回车查看详情、W 推送 KoReader、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
+TUI 终端界面示意（示例书目）。↑↓ 选择、回车查看详情、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
 
 交互式设计稿：`docs/design.html`（浏览器打开，含登录、USB 未连接、删除确认状态）。
 
@@ -84,7 +84,7 @@ curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | bash
 irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex
 ```
 
-指定版本：`INKBRIDGE_TAG=v1.2.0-r1`。安装器自动选择最新 Go release；没有可用 release 资产时回退 Python `main`。
+指定版本：`INKBRIDGE_TAG=v2.0.0-r1`。安装器自动选择最新 Go release；没有可用 release 资产时回退 Python `main`。
 Release 同时提供 Windows amd64/arm64（zip + setup 安装器，可选当前用户或所有用户）、Linux amd64/arm64 的 deb/rpm/tar.gz、macOS arm64/amd64 的 app/dmg/pkg。Go 版可用
 `--tui` / `--gui` / `--plain` 选择界面，无参数时优先图形界面。
 
@@ -124,7 +124,6 @@ Go 版为纯 Go 运行时，不调用 Calibre、Node 或 weread-omni。
 1. 强制重新登录微信读书，终端或 GUI 内显示二维码。
 2. 加载微信读书书架；Kindle 未连接时仍可浏览，连接后自动刷新本地状态。
 3. 点击封面卡片上的图标：
-   - 书本图标（KoReader）：蓝色表示已缓存，灰色表示未下载；点击已缓存确认删除，未缓存则下载。
    - `K` 图标（Kindle）：橙色表示已在原生书架，灰色表示未上架；点击已上架确认删除 AZW3 和 `.sdr`，未上架则转换推送。
    - 笔记徽标：云+青色=微信读书书友公开，云+琥珀=微信读书我的笔记，存储盘+青色=本地书友，存储盘+琥珀=本地我的笔记；点击打开笔记面板。
    - 灰色图标：点击加入下载队列；再次点击已排队的书目会移出队列；正在下载或转换时再次点击会先确认再取消。
@@ -157,7 +156,6 @@ GUI 默认转到后台运行，`--foreground` 保持前台并占用终端。
 微信读书书架 / 章节接口
    │  本地组装
    ▼
-EPUB ──────────────► KOReader 微信读书插件缓存
    │
    │  go-azw3（纯 Go KF8 写入）
    ▼

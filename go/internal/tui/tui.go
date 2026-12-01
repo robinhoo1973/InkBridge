@@ -17,15 +17,14 @@ import (
 
 // Item is one catalog row.
 type Item struct {
-	ID         string
-	Title      string
-	Author     string
-	Status     string
-	Notes      int
-	NewNotes   int
-	OnShelf    bool
-	OnKOReader bool
-	Data       any
+	ID       string
+	Title    string
+	Author   string
+	Status   string
+	Notes    int
+	NewNotes int
+	OnShelf  bool
+	Data     any
 }
 
 // Action receives the selected item.
@@ -298,8 +297,6 @@ func (s *screen) handleCatalog(ev termbox.Event) {
 		s.quit = true
 	case 'r', 'R':
 		s.startRefresh("刷新中…")
-	case 'w', 'W':
-		s.runAction(s.app.Download, "正在下载到 KoReader…")
 	case 'k', 'K':
 		s.runAction(s.app.Convert, "正在转换并推送到 Kindle…")
 	case 's', 'S':
@@ -654,15 +651,14 @@ func (s *screen) drawCatalog(w, h int) {
 	put(centerX(title, w), 1, fit(title, w-2), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
 	inner := w - 2
 
-	notesW, syncW, koW, kW := 4, 9, 8, 6
-	fixed := notesW + syncW + koW + kW + 10
+	notesW, syncW, kW := 4, 9, 6
+	fixed := notesW + syncW + kW + 10
 	avail := max(30, inner-fixed)
 	titleW := max(20, int(float64(avail)*0.70))
 	authorW := max(8, avail-titleW)
 	header := joinColumns([]string{
 		pad("书名", titleW), pad("作者", authorW),
-		pad("KoReader", koW), pad("Kindle", kW),
-		pad("笔记", notesW), pad("同步", syncW),
+		pad("Kindle", kW), pad("笔记", notesW), pad("同步", syncW),
 	})
 	put(1, 3, fit(header, inner), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrUnderline)
 	visible := max(1, h-8)
@@ -687,7 +683,7 @@ func (s *screen) drawCatalog(w, h int) {
 		}
 		line := joinColumns([]string{
 			pad(item.Title, titleW), pad(item.Author, authorW),
-			center(mark(item.OnKOReader), koW), center(mark(item.OnShelf), kW),
+			center(mark(item.OnShelf), kW),
 			center(notes, notesW), center(sync, syncW),
 		})
 		attr := termbox.Attribute(0)
@@ -696,7 +692,7 @@ func (s *screen) drawCatalog(w, h int) {
 		}
 		put(1, 4+row, fit(line, inner), termbox.ColorDefault, termbox.ColorDefault, attr)
 	}
-	left := "↑↓选择  回车详情  W→KoReader  K→Kindle  S同步笔记  R刷新  Q退出"
+	left := "↑↓选择  回车详情  K→Kindle  S同步笔记  R刷新  Q退出"
 	leftAttr := termbox.Attribute(0)
 	if s.confirm != nil {
 		left = s.confirm.label

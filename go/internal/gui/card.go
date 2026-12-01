@@ -30,7 +30,6 @@ type bookCard struct {
 	dotOverlay  *fyne.Container
 	bg          *canvas.Rectangle
 	title       *widget.Label
-	ko          *iconAction
 	kindle      *iconAction
 	cloudPublic *countBadge
 	cloudMine   *countBadge
@@ -84,8 +83,6 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.title.Wrapping = fyne.TextWrapOff
 	titleBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(130, 42), c.title))
 
-	c.ko = newImageAction(cardIcon("koreader", true), cardIcon("koreader", false),
-		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
 	c.kindle = newImageAction(cardIcon("kindle", true), cardIcon("kindle", false),
 		b.Shelf != "", hex("#f59e0b"), func() { u.toggleKindle(b) })
 
@@ -97,7 +94,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.localPublic = newCountBadge(countIcon("storage", publicColor), publicColor, badgeCount("友", b.LocalPublicNotes), badgeTap)
 	c.localMine = newCountBadge(countIcon("storage", mineColor), mineColor, badgeCount("我", b.LocalNotes), badgeTap)
 	badges := container.NewGridWithColumns(2, c.cloudPublic, c.cloudMine, c.localPublic, c.localMine)
-	downloads := container.NewHBox(c.ko, c.kindle)
+	downloads := container.NewHBox(c.kindle)
 	actions := container.NewHBox(downloads, layout.NewSpacer(), badges)
 	// Explicit spacers give the cover breathing room from the top border and
 	// keep the count grid separated from the two-line title.
@@ -107,15 +104,20 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	)
 	c.content = container.NewStack(c.bg, container.NewPadded(inner))
 	c.ExtendBaseWidget(c)
+	c.refreshCounts()
 	c.applyTheme()
 	return c
 }
 
-// needsUpdate shows the red cache-refresh dot for books whose EPUB/AZW3 was
-// produced by an older generator and must be rebuilt.
+// needsUpdate shows the red cover dot. Blue local-only surplus never reaches
+// the cover: it is shown on the local badge instead.
 func needsUpdate(b *model.Book) bool {
-	return b != nil && (b.Stale || b.Status == "有更新")
+	return b != nil && (b.Stale || b.Status == "有更新" ||
+		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes)
 }
+
+func mineCloudMore(b *model.Book) bool { return b.WereadNotes > b.LocalNotes }
+func mineLocalMore(b *model.Book) bool { return b.LocalNotes > b.WereadNotes }
 
 func cardSpacer(height float32) fyne.CanvasObject {
 	r := canvas.NewRectangle(color.Transparent)
@@ -236,7 +238,6 @@ func (c *bookCard) applyTheme() {
 		c.coverText.Refresh()
 		c.coverTitle.Refresh()
 	}
-	c.ko.applyTheme()
 	c.kindle.applyTheme()
 }
 
@@ -245,6 +246,12 @@ func (c *bookCard) refreshCounts() {
 	c.cloudMine.SetText(badgeCount("我", c.book.WereadNotes))
 	c.localPublic.SetText(badgeCount("友", c.book.LocalPublicNotes))
 	c.localMine.SetText(badgeCount("我", c.book.LocalNotes))
+	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
+	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
+	c.cloudPublic.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
+	c.localPublic.SetDot(color.Transparent, false)
+	c.cloudMine.SetDot(red, mineCloudMore(c.book))
+	c.localMine.SetDot(blue, mineLocalMore(c.book))
 	if needsUpdate(c.book) {
 		c.dotOverlay.Show()
 	} else {

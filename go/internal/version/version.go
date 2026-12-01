@@ -10,7 +10,7 @@ import (
 
 // Version/Build are overridden by release builds via -ldflags.
 var (
-	Version = "1.2.0"
+	Version = "2.0.0"
 	Build   = "0"
 )
 
@@ -27,7 +27,7 @@ type buildInfo struct {
 }
 
 // Load overlays a generated build-info.json and environment overrides while
-// keeping the embedded 1.2.0 fallback for a plain clone.
+// keeping the embedded 2.0.0 fallback for a plain clone.
 func Load() {
 	if data, err := os.ReadFile(find("build-info.json")); err == nil {
 		var info buildInfo

@@ -63,12 +63,12 @@ cd go
 go test ./...
 go build -o inkbridge ./cmd/inkbridge
 go build -o inkbridge-gui ./cmd/inkbridge-gui
-./inkbridge --version          # 1.2.0 locally; 1.2.0-rN from a release build
+./inkbridge --version          # 2.0.0 locally; 2.0.0-rN from a release build
 ./inkbridge --tui --root /media/$USER/Kindle
 ./inkbridge --gui --root /media/$USER/Kindle
 ```
 
-`v1.3.1` fixes short-row centering, two-line title overflow, and the Windows
+`v2.0.0` removes KOReader output, adds four note counters, stale-file rebuilds, and the queued shortest-first sync; `v1.3.1` fixed short-row centering, two-line title overflow, and the Windows
 DWM titlebar lookup.
 
 `inkbridge` with no arguments launches the GUI when a display is available and

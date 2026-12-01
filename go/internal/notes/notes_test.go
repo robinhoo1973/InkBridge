@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
@@ -80,5 +81,25 @@ func TestFilterNotInCloud(t *testing.T) {
 	}
 	if len(present) != 2 || present[0].Text != "已有划线" || present[1].Note != "同一条想法" {
 		t.Fatalf("present = %#v", present)
+	}
+}
+
+func TestExtractUsesSavedIndexWithoutEPUB(t *testing.T) {
+	dir := t.TempDir()
+	epubPath := filepath.Join(dir, "book.epub")
+	writeEPUB(t, epubPath)
+	idx, err := epub.Load(epubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := epub.SaveIndex(filepath.Join(dir, "epub-index.json"), idx); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(epubPath)
+	b := &model.Book{BookID: "b1", Title: "书名", Author: "作者", CacheDir: dir}
+	b.NewNotes = []*model.Clipping{{ClipTitle: "书名", ClipAuthor: "作者", Kind: "highlight", Text: "alpha text here"}}
+	recs := Extract(b)
+	if len(recs) != 1 || !recs[0].Matched || recs[0].ChapterTitle != "第一章" {
+		t.Fatalf("records = %#v", recs)
 	}
 }

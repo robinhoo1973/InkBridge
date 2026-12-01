@@ -67,3 +67,18 @@ func TestEpubIndex(t *testing.T) {
 		t.Fatalf("FindText = %#v, %v", ch, unique)
 	}
 }
+
+func TestIndexRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json")
+	idx := &Index{Chapters: []Chapter{{Title: "第一章", Href: "a.xhtml", Text: "alpha text here"}}}
+	if err := SaveIndex(path, idx); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadIndex(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch, unique := loaded.FindText("alpha text"); ch == nil || !unique {
+		t.Fatalf("loaded chapter = %#v, unique=%v", ch, unique)
+	}
+}

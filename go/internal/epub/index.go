@@ -3,9 +3,11 @@ package epub
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"sort"
@@ -47,6 +49,32 @@ var (
 	anchorRE    = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>(.*?)</a>`)
 	tagRE       = regexp.MustCompile(`(?s)<[^>]+>`)
 )
+
+// SaveIndex stores the chapter index so notes can still be matched after the
+// intermediate EPUB is deleted.
+func SaveIndex(path string, idx *Index) error {
+	if idx == nil {
+		return fmt.Errorf("EPUB 索引为空")
+	}
+	data, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+// LoadIndex reads a chapter index saved by SaveIndex.
+func LoadIndex(path string) (*Index, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var idx Index
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return nil, err
+	}
+	return &idx, nil
+}
 
 // Load parses an EPUB into chapters, mirroring the Python EpubIndex.
 func Load(file string) (*Index, error) {

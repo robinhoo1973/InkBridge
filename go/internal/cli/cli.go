@@ -230,7 +230,7 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 			items = append(items, tui.Item{
 				ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
 				Notes: b.NotesCount, NewNotes: len(b.NewNotes),
-				OnShelf: b.Shelf != "", OnKOReader: b.OnKOReader, Data: b,
+				OnShelf: b.Shelf != "", Data: b,
 			})
 		}
 		if app != nil {
@@ -250,7 +250,7 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 					out = append(out, tui.Item{
 						ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
 						Notes: b.NotesCount, NewNotes: len(b.NewNotes),
-						OnShelf: b.Shelf != "", OnKOReader: b.OnKOReader, Data: b,
+						OnShelf: b.Shelf != "", Data: b,
 					})
 				}
 				return out, nil
@@ -379,7 +379,6 @@ func tuiBookDetail(item tui.Item) string {
 	sb.WriteString("bookId：" + b.BookID + "\n")
 	sb.WriteString(fmt.Sprintf("格式：%s    来源：%s\n\n", firstNonEmpty(b.Format, "?"), firstNonEmpty(b.Source, "?")))
 	sb.WriteString(fmt.Sprintf("W 微信读书 ：%s\n", boolTextDetail(b.InWeRead, "✓ 在书架", "· 不在网络书架")))
-	sb.WriteString(fmt.Sprintf("O KoReader ：%s\n", boolTextDetail(b.OnKOReader, "已缓存", "未下载")))
 	if b.EPUBPath != "" {
 		sb.WriteString("EPUB：" + b.EPUBPath + "\n")
 	}
@@ -454,13 +453,6 @@ func runDoctor(paths config.Paths) int {
 		}
 	}
 	if root != "" {
-		cache := paths.CacheDir(root)
-		if info, err := os.Stat(cache); err == nil && info.IsDir() {
-			fmt.Printf("  [OK] KOReader 缓存: %s\n", cache)
-		} else {
-			ok = false
-			fmt.Printf("  [FAIL] KOReader 缓存: %s（缺失）\n", cache)
-		}
 		if info, err := os.Stat(paths.ClipFile(root)); err == nil && !info.IsDir() {
 			fmt.Printf("  [OK] My Clippings.txt: %s\n", paths.ClipFile(root))
 		} else {
@@ -525,8 +517,8 @@ func runList(root string, stateData, ledger map[string]any, session *weread.Sess
 	catalog := library.BuildCatalog(root, books, remote, cfg)
 	fmt.Printf("微信读书 %d 本 | 本地 %d 本\n", countInWeRead(catalog), len(books))
 	for _, b := range catalog {
-		fmt.Printf("  %-32s  %-12s  K:%s  O:%s  笔记:%d  %s\n",
-			b.Title, b.Author, mark(b.Shelf != ""), mark(b.OnKOReader), b.NotesCount, b.Status)
+		fmt.Printf("  %-32s  %-12s  K:%s  笔记:%d  %s\n",
+			b.Title, b.Author, mark(b.Shelf != ""), b.NotesCount, b.Status)
 	}
 	return 0
 }
@@ -573,9 +565,6 @@ func runDownload(root, stateDir string, stateData map[string]any, session *werea
 			continue
 		}
 		targetDir := filepath.Join(stateDir, "epub", b.BookID)
-		if _, err := os.Stat(filepath.Join(root, "koreader")); err == nil {
-			targetDir = filepath.Join(root, "koreader", "weread", "cache", b.BookID)
-		}
 		if err := os.MkdirAll(targetDir, 0o755); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			failed = true
@@ -598,13 +587,13 @@ func runDownload(root, stateDir string, stateData map[string]any, session *werea
 		}
 		b.EPUBPath = out
 		b.CacheDir = targetDir
-		b.OnKOReader = strings.Contains(targetDir, "koreader")
 		b.Status = "待转换"
 		if err := state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
 			"book_id": b.BookID, "title": b.Title, "author": b.Author,
 			"format": "epub", "cached_full_book": out, "cached_file": out,
 			"cached_chapters": map[string]any{}, "source": "weread-network",
-			"downloaded_at": time.Now().Unix(),
+			"generator_version": epub.GeneratorVersion,
+			"downloaded_at":     time.Now().Unix(),
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			failed = true

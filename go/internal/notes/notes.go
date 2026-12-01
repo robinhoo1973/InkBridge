@@ -32,6 +32,9 @@ func Extract(b *model.Book) []Record {
 	if b.EPUBPath != "" {
 		idx, _ = epub.Load(b.EPUBPath)
 	}
+	if idx == nil && b.CacheDir != "" {
+		idx, _ = epub.LoadIndex(filepath.Join(b.CacheDir, "epub-index.json"))
+	}
 	records := make([]Record, 0, len(b.NewNotes))
 	for _, c := range b.NewNotes {
 		var chapter *epub.Chapter

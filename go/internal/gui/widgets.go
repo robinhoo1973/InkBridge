@@ -253,13 +253,13 @@ func (r *dotRenderer) Objects() []fyne.CanvasObject { return r.objects }
 func (r *dotRenderer) Destroy() {}
 
 // countBadge is one of the four card count indicators: cloud/storage icon
-// followed by a compact number.
+// followed by a compact number and an optional red/blue state dot.
 type countBadge struct {
 	widget.BaseWidget
-	icon    *canvas.Image
-	text    *canvas.Text
-	content *fyne.Container
-	onTap   func()
+	icon  *canvas.Image
+	text  *canvas.Text
+	dot   *canvas.Circle
+	onTap func()
 }
 
 func newCountBadge(res fyne.Resource, fill color.Color, label string, onTap func()) *countBadge {
@@ -270,19 +270,32 @@ func newCountBadge(res fyne.Resource, fill color.Color, label string, onTap func
 	b.text = canvas.NewText(label, fill)
 	b.text.TextSize = 10
 	b.text.TextStyle = fyne.TextStyle{Bold: true}
-	b.text.Alignment = fyne.TextAlignCenter
-	b.content = container.NewHBox(b.icon, b.text)
+	b.text.Alignment = fyne.TextAlignLeading
+	b.dot = canvas.NewCircle(color.Transparent)
+	b.dot.Hide()
 	b.ExtendBaseWidget(b)
 	return b
 }
 
 func (b *countBadge) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(b.content)
+	return &countBadgeRenderer{badge: b, objects: []fyne.CanvasObject{b.icon, b.text, b.dot}}
 }
 
 func (b *countBadge) SetText(text string) {
 	b.text.Text = text
 	b.text.Refresh()
+}
+
+// SetDot shows a small state dot. Public mismatches use red; a local-only
+// surplus uses blue.
+func (b *countBadge) SetDot(fill color.Color, visible bool) {
+	if visible {
+		b.dot.FillColor = fill
+		b.dot.Show()
+		b.dot.Refresh()
+	} else {
+		b.dot.Hide()
+	}
 }
 
 func (b *countBadge) Tapped(*fyne.PointEvent) {
@@ -292,3 +305,32 @@ func (b *countBadge) Tapped(*fyne.PointEvent) {
 }
 
 func (b *countBadge) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+type countBadgeRenderer struct {
+	badge   *countBadge
+	objects []fyne.CanvasObject
+}
+
+func (r *countBadgeRenderer) Layout(size fyne.Size) {
+	r.badge.icon.Move(fyne.NewPos(0, (size.Height-12)/2))
+	r.badge.icon.Resize(fyne.NewSize(12, 12))
+	r.badge.text.Move(fyne.NewPos(14, 0))
+	r.badge.text.Resize(fyne.NewSize(size.Width-14, size.Height))
+	r.badge.dot.Move(fyne.NewPos(size.Width-6, 0))
+	r.badge.dot.Resize(fyne.NewSize(6, 6))
+}
+
+func (r *countBadgeRenderer) MinSize() fyne.Size {
+	w := fyne.MeasureText(r.badge.text.Text, r.badge.text.TextSize, r.badge.text.TextStyle).Width
+	return fyne.NewSize(14+w+4, 14)
+}
+
+func (r *countBadgeRenderer) Refresh() {
+	r.badge.icon.Refresh()
+	r.badge.text.Refresh()
+	r.badge.dot.Refresh()
+}
+
+func (r *countBadgeRenderer) Objects() []fyne.CanvasObject { return r.objects }
+
+func (r *countBadgeRenderer) Destroy() {}
