@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
+	"github.com/robinhoo1973/InkBridge/go/internal/version"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
 )
 
@@ -78,15 +81,20 @@ type screen struct {
 	spinning bool
 
 	login        *omni.LoginSession
+	loginWait    chan struct{}
 	loginErr     string
 	loginScroll  int
 	loginLoading bool
 	loginCh      chan loginResult
 	stopLogin    chan struct{}
 
-	confirm *confirmState
-	catalog bool
-	quit    bool
+	confirm        *confirmState
+	catalog        bool
+	quit           bool
+	refreshOnly    bool
+	initialRefresh bool
+	loginOnly      bool
+	loginOK        bool
 }
 
 type confirmState struct {
@@ -123,19 +131,30 @@ func WaitKindle() bool {
 		}
 		w, h := termbox.Size()
 		termbox.Clear(termbox.ColorDefault, termbox.ColorDefault)
-		msg := "未检测到 Kindle"
-		put(centerX(msg, w), max(3, h/2-3), msg, termbox.ColorYellow, termbox.ColorDefault, termbox.AttrBold)
+		title := "Kindle × 微信读书 同步工具   v" + version.String()
+		put(centerX(title, w), 1, fit(title, w-2), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
 		lines := []string{
+			"未检测到 Kindle",
+			"",
 			"请用 USB 连接 Kindle，保持屏幕解锁并选择「连接电脑」。",
 			"连接成功后自动继续。",
 		}
-		for i, line := range lines {
-			put(centerX(line, w), max(4, h/2-1)+i, fit(line, w-4), termbox.ColorDefault, termbox.ColorDefault, 0)
+		if runtime.GOOS == "windows" {
+			lines = append(lines, "", "Windows 需要出现盘符且卷标包含 Kindle。", "仅显示为 MTP 便携设备时本工具无法写入。")
 		}
-		put(centerX("Q 退出", w), max(5, h/2+3), "Q 退出", termbox.ColorDefault, termbox.ColorDefault, 0)
+		lines = append(lines, "", "Q 退出")
+		start := max(3, h/2-len(lines)/2)
+		for i, line := range lines {
+			if start+i < h-4 {
+				put(centerX(line, w), start+i, fit(line, w-4), termbox.ColorDefault, termbox.ColorDefault, 0)
+			}
+		}
 		put(1, h-3, "等待 Kindle USB 连接", termbox.ColorDefault, termbox.ColorDefault, 0)
-		right := "USB未连接"
-		put(max(1, w-1-runewidth.StringWidth(right)), h-3, right, termbox.ColorYellow, termbox.ColorDefault, 0)
+		right := "微信读书已登录  ·  USB未连接"
+		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
+			right = "微信读书未登录  ·  USB未连接"
+		}
+		put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, w-2), termbox.ColorDefault, termbox.ColorDefault, 0)
 		frame(w, h)
 		hsep(2, w)
 		hsep(h-4, w)
@@ -148,6 +167,26 @@ func WaitKindle() bool {
 		case <-ticker.C:
 		}
 	}
+}
+
+// Login shows only the QR login screen. It returns true after a successful
+// scan and false when the user quits or the login fails.
+func Login(app *App) bool {
+	if err := termbox.Init(); err != nil {
+		return false
+	}
+	defer termbox.Close()
+	termbox.SetInputMode(termbox.InputEsc)
+	s := &screen{
+		app:       app,
+		results:   make(chan result, 1),
+		loginOnly: true,
+	}
+	s.startLogin()
+	if err := s.loop(); err != nil {
+		return false
+	}
+	return s.loginOK
 }
 
 // Run blocks until the user quits.
@@ -164,6 +203,7 @@ func Run(app *App) error {
 	}
 	s.catalog = !(app.NeedsLogin != nil && app.NeedsLogin())
 	if s.catalog {
+		s.initialRefresh = true
 		s.startRefresh("正在读取书架…")
 	} else {
 		s.startLogin()
@@ -173,6 +213,10 @@ func Run(app *App) error {
 
 func (s *screen) loop() error {
 	for {
+		s.drain()
+		if s.quit {
+			return nil
+		}
 		s.draw()
 		ev := termbox.PollEvent()
 		switch ev.Type {
@@ -254,14 +298,7 @@ func (s *screen) handleCatalog(ev termbox.Event) {
 		s.stop()
 		s.quit = true
 	case 'r', 'R':
-		s.startRefresh("正在刷新书架…")
-	case 'l', 'L':
-		if s.app.Login != nil {
-			s.loginErr = ""
-			s.loginScroll = 0
-			s.catalog = false
-			s.startLogin()
-		}
+		s.startRefresh("刷新中…")
 	case 'w', 'W':
 		s.runAction(s.app.Download, "正在下载到 KoReader…")
 	case 'k', 'K':
@@ -326,23 +363,12 @@ func (s *screen) handleLogin(ev termbox.Event) {
 			return
 		}
 	}
-	if ev.Key == termbox.KeyEsc && s.login != nil {
-		s.login.Stop()
-		s.login = nil
-		if s.stopLogin != nil {
-			close(s.stopLogin)
-			s.stopLogin = nil
-		}
-		s.catalog = true
-		s.message = "未登录；按 L 扫码登录"
-		return
-	}
 	switch ev.Ch {
 	case 'q', 'Q':
 		if s.login != nil {
 			s.login.Stop()
 		}
-		s.stop()
+		s.stopLoginWait()
 		s.quit = true
 	case 'r', 'R':
 		if s.login == nil && s.loginErr != "" {
@@ -373,6 +399,7 @@ func (s *screen) drain() {
 		select {
 		case r := <-s.loginCh:
 			s.loginLoading = false
+			s.stopLoginWait()
 			if r.err != nil {
 				s.loginErr = r.err.Error()
 				return
@@ -402,9 +429,15 @@ func (s *screen) drain() {
 				s.message = "失败: " + r.err.Error()
 			} else if r.refreshErr != nil {
 				s.message = "刷新失败: " + r.refreshErr.Error()
+			} else if s.initialRefresh {
+				s.message = ""
+				s.initialRefresh = false
+			} else if s.refreshOnly {
+				s.message = "已刷新"
 			} else {
 				s.message = "完成"
 			}
+			s.refreshOnly = false
 			if r.items != nil {
 				s.applyItems(r.items)
 			}
@@ -418,6 +451,7 @@ func (s *screen) startRefresh(verb string) {
 		return
 	}
 	s.busy = true
+	s.refreshOnly = true
 	s.message = verb
 	go func() {
 		items, err := s.app.Refresh()
@@ -433,6 +467,8 @@ func (s *screen) runAction(action Action, verb string) {
 	}
 	item := s.items[s.cursor]
 	s.busy = true
+	s.refreshOnly = false
+	s.initialRefresh = false
 	s.message = verb
 	go func() {
 		err := action(item)
@@ -475,11 +511,32 @@ func (s *screen) startLogin() {
 	}
 	s.loginLoading = true
 	s.loginCh = make(chan loginResult, 1)
+	stop := make(chan struct{})
+	s.loginWait = stop
+	go func() {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				termbox.Interrupt()
+			}
+		}
+	}()
 	go func() {
 		l, err := s.app.Login()
 		s.loginCh <- loginResult{session: l, err: err}
 		termbox.Interrupt()
 	}()
+}
+
+func (s *screen) stopLoginWait() {
+	if s.loginWait != nil {
+		close(s.loginWait)
+		s.loginWait = nil
+	}
 }
 
 func (s *screen) startLoginTicker() {
@@ -517,15 +574,25 @@ func (s *screen) finishLogin() {
 				return
 			}
 		}
+		if s.loginOnly {
+			s.loginOK = true
+			s.quit = true
+			return
+		}
 		s.catalog = true
 		s.message = "登录成功，正在刷新书架…"
+		s.initialRefresh = true
 		s.startRefresh("正在读取书架…")
 		return
 	}
 	if detail == "" {
 		detail = "weread-omni 返回非零退出码"
 	}
-	s.loginErr = weread.LoginFailureHelp(detail)
+	help := weread.LoginFailureHelp(detail)
+	if help == "" {
+		help = "weread-omni 返回非零退出码"
+	}
+	s.loginErr = "登录失败或已取消，按 R 重试，Q 退出\n\n" + help
 }
 
 func (s *screen) applyItems(items []Item) {
@@ -589,7 +656,7 @@ func (s *screen) drawCatalog(w, h int) {
 	if title == "" {
 		title = "Kindle × 微信读书 同步工具"
 	}
-	put(centerX(title, w), 1, fit(title, w-2), termbox.ColorCyan, termbox.ColorDefault, termbox.AttrBold)
+	put(centerX(title, w), 1, fit(title, w-2), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
 	inner := w - 2
 
 	notesW, syncW, koW, kW := 4, 9, 8, 6
@@ -620,7 +687,7 @@ func (s *screen) drawCatalog(w, h int) {
 			if item.NewNotes == 0 {
 				sync = "已同步"
 			} else {
-				sync = fmt.Sprintf("未同步 %d", item.NewNotes)
+				sync = fmt.Sprintf("未同步%d", item.NewNotes)
 			}
 		}
 		line := joinColumns([]string{
@@ -634,19 +701,14 @@ func (s *screen) drawCatalog(w, h int) {
 		}
 		put(1, 4+row, fit(line, inner), termbox.ColorDefault, termbox.ColorDefault, attr)
 	}
-	if len(s.items) == 0 {
-		msg := "还没有书；请连接 Kindle 或登录微信读书"
-		put(centerX(msg, w), max(4, h/2), msg, termbox.ColorYellow, termbox.ColorDefault, 0)
-	}
-
-	left := "↑↓选择  回车详情  W→KoReader  K→Kindle  S同步笔记  L登录  R刷新  Q退出"
+	left := "↑↓选择  回车详情  W→KoReader  K→Kindle  S同步笔记  R刷新  Q退出"
+	leftAttr := termbox.Attribute(0)
 	if s.confirm != nil {
 		left = s.confirm.label
+		leftAttr = termbox.AttrBold
 	} else if s.message != "" {
 		left = s.message
-		if s.busy {
-			left = fmt.Sprintf("%s %s", spinner(s.spin), left)
-		}
+		leftAttr = termbox.AttrBold
 	}
 	account := s.app.Account
 	if account == "" {
@@ -658,8 +720,8 @@ func (s *screen) drawCatalog(w, h int) {
 	}
 	right := account + "  ·  " + device
 	leftW := max(10, inner-runewidth.StringWidth(right)-2)
-	put(1, h-3, fit(left, leftW), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
-	put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, inner), statusColor(account, device), termbox.ColorDefault, 0)
+	put(1, h-3, fit(left, leftW), termbox.ColorDefault, termbox.ColorDefault, leftAttr)
+	put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, inner), termbox.ColorDefault, termbox.ColorDefault, 0)
 	frame(w, h)
 	hsep(2, w)
 	hsep(h-4, w)
@@ -670,7 +732,7 @@ func (s *screen) drawDetail(w, h int) {
 	if s.cursor < len(s.items) {
 		title += " · " + s.items[s.cursor].Title
 	}
-	put(1, 1, fit(title, w-3), termbox.ColorCyan, termbox.ColorDefault, termbox.AttrBold)
+	put(1, 1, fit(title, w-3), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
 	visible := max(1, h-7)
 	if s.detailScroll > max(0, len(s.detail)-visible) {
 		s.detailScroll = max(0, len(s.detail)-visible)
@@ -685,8 +747,11 @@ func (s *screen) drawDetail(w, h int) {
 }
 
 func (s *screen) drawLogin(w, h int) {
-	title := "微信扫码登录"
-	put(centerX(title, w), 1, title, termbox.ColorCyan, termbox.ColorDefault, termbox.AttrBold)
+	title := s.app.Title
+	if title == "" {
+		title = "Kindle × 微信读书 同步工具"
+	}
+	put(centerX(title, w), 1, fit(title, w-2), termbox.ColorDefault, termbox.ColorDefault, termbox.AttrBold)
 	if s.login != nil {
 		lines := s.login.QR()
 		if len(lines) > 0 {
@@ -699,7 +764,7 @@ func (s *screen) drawLogin(w, h int) {
 			}
 		} else {
 			msg := "正在获取微信读书登录二维码…"
-			put(centerX(msg, w), h/2, msg, termbox.ColorYellow, termbox.ColorDefault, termbox.AttrBold)
+			put(centerX(msg, w), h/2, msg, termbox.ColorDefault, termbox.ColorDefault, 0)
 		}
 	} else if s.loginErr != "" {
 		lines := wrapDisplay(s.loginErr, max(20, w-6))
@@ -709,21 +774,25 @@ func (s *screen) drawLogin(w, h int) {
 		}
 		for i := 0; i < visible && s.loginScroll+i < len(lines); i++ {
 			line := lines[s.loginScroll+i]
-			put(centerX(line, w), 3+i, line, termbox.ColorRed, termbox.ColorDefault, termbox.AttrBold)
+			attr := termbox.Attribute(0)
+			if i == 0 {
+				attr = termbox.AttrBold
+			}
+			put(centerX(line, w), 3+i, line, termbox.ColorDefault, termbox.ColorDefault, attr)
 		}
-		hint := "↑↓滚动   R重试   Q退出"
-		put(centerX(hint, w), h-6, hint, termbox.ColorYellow, termbox.ColorDefault, 0)
 	} else {
 		msg := "正在启动 weread-omni 登录…"
-		put(centerX(msg, w), h/2, msg, termbox.ColorYellow, termbox.ColorDefault, 0)
+		put(centerX(msg, w), h/2, msg, termbox.ColorDefault, termbox.ColorDefault, 0)
 	}
-	foot := "微信扫码登录，成功后自动继续   Esc 浏览本地   Q 退出"
-	put(1, h-3, fit(foot, w-3), termbox.ColorDefault, termbox.ColorDefault, 0)
+	foot := "微信扫码登录，成功后自动继续   Q 退出"
+	right := "微信读书未登录"
+	leftW := max(10, w-2-runewidth.StringWidth(right)-2)
+	put(1, h-3, fit(foot, leftW), termbox.ColorDefault, termbox.ColorDefault, 0)
+	put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, w-2), termbox.ColorDefault, termbox.ColorDefault, 0)
 	frame(w, h)
 	hsep(2, w)
 	hsep(h-4, w)
 }
-
 func frame(w, h int) {
 	bottom := h - 2
 	put(0, 0, "╔"+strings.Repeat("═", max(0, w-2))+"╗", termbox.ColorDefault, termbox.ColorDefault, 0)

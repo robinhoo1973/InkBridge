@@ -94,13 +94,37 @@ func Run(opts Options) int {
 	if opts.Doctor {
 		return runDoctor(paths)
 	}
-	if opts.Root == "" && (opts.TUI || (opts.interactive() && !opts.GUI && !opts.Plain && !guiAvailable())) {
+	tuiMode := opts.interactive() && (opts.TUI || (!opts.GUI && !opts.Plain && !guiAvailable()))
+	loginDone := false
+	if tuiMode {
 		if !isTerminal() {
 			fmt.Fprintln(os.Stderr, "当前没有终端，无法启动 TUI；请使用 --plain 或 --list")
 			return 2
 		}
-		if !tui.WaitKindle() {
-			return 1
+		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
+			preSvc := service.Adopt("", paths,
+				state.Load(paths.StateFile, map[string]any{"books": map[string]any{}}),
+				state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}}), "", nil)
+			pre := &tui.App{
+				Title: "Kindle × 微信读书 同步工具   v" + version.String(),
+				Login: func() (*omni.LoginSession, error) { return preSvc.StartLogin() },
+				OnLogin: func() error {
+					preSvc.ReloadSession()
+					if !preSvc.HasSession() {
+						return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
+					}
+					return nil
+				},
+			}
+			if !tui.Login(pre) {
+				return 1
+			}
+		}
+		loginDone = true
+		if opts.Root == "" {
+			if !tui.WaitKindle() {
+				return 0
+			}
 		}
 	}
 	if opts.GUI || (opts.interactive() && !opts.TUI && !opts.Plain && guiAvailable()) {
@@ -160,7 +184,7 @@ func Run(opts Options) int {
 		return runPlainMenu(root, paths, stateData, ledger, session, settings, cfg)
 	}
 	if opts.TUI || (opts.interactive() && !opts.Plain) {
-		return runTUI(root, paths, stateData, ledger, session, settings, opts)
+		return runTUI(root, paths, stateData, ledger, session, settings, opts, loginDone)
 	}
 	fmt.Println("没有可执行的界面；请使用 --tui、--plain 或 --list")
 	return 2
@@ -193,7 +217,7 @@ func runPlainMenu(root string, paths config.Paths, stateData, ledger map[string]
 	}
 }
 
-func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, settings string, opts Options) int {
+func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, settings string, opts Options, loginDone bool) int {
 	svc := service.Adopt(root, paths, stateData, ledger, settings, session)
 	var app *tui.App
 	build := func() ([]tui.Item, error) {
@@ -214,21 +238,25 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 		}
 		return items, nil
 	}
-	items, err := build()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		items, _ = func() ([]tui.Item, error) {
-			catalog, _ := svc.Catalog(false)
-			out := make([]tui.Item, 0, len(catalog))
-			for _, b := range catalog {
-				out = append(out, tui.Item{
-					ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
-					Notes: b.NotesCount, NewNotes: len(b.NewNotes),
-					OnShelf: b.Shelf != "", OnKOReader: b.OnKOReader, Data: b,
-				})
-			}
-			return out, nil
-		}()
+	items := []tui.Item{}
+	if loginDone || os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
+		built, err := build()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			built, _ = func() ([]tui.Item, error) {
+				catalog, _ := svc.Catalog(false)
+				out := make([]tui.Item, 0, len(catalog))
+				for _, b := range catalog {
+					out = append(out, tui.Item{
+						ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
+						Notes: b.NotesCount, NewNotes: len(b.NewNotes),
+						OnShelf: b.Shelf != "", OnKOReader: b.OnKOReader, Data: b,
+					})
+				}
+				return out, nil
+			}()
+		}
+		items = built
 	}
 	book := func(item tui.Item) *model.Book {
 		b, _ := item.Data.(*model.Book)
@@ -245,13 +273,16 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 		Items:   items,
 		Refresh: build,
 		NeedsLogin: func() bool {
-			return !svc.HasSession()
+			return !loginDone && os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1"
 		},
 		Login: func() (*omni.LoginSession, error) {
 			return svc.StartLogin()
 		},
 		OnLogin: func() error {
 			svc.ReloadSession()
+			if !svc.HasSession() {
+				return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
+			}
 			app.Account = accountLabel(svc)
 			return nil
 		},
