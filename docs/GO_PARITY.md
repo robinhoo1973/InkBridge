@@ -82,7 +82,7 @@
 | Kindle 缓存与书架扫描 | `internal/library.ScanBooks` | `library_test.go` |
 | 微信读书签名与请求 | `internal/weread`，MD5、URL-safe query、shard 解码 | `sign_test.go`、`session_test.go` |
 | 网络书架 | `FetchShelfBooks`，封面、格式、状态 | `library_test.go` |
-| EPUB 构建 | `internal/epub`，章节、图片、CSS、封面、目录、原子输出 | `build_test.go` |
+| EPUB 构建 | `internal/epub`，章节、图片、CSS、封面、目录、注字脚注、损坏分片清理、原子输出 | `build_test.go` |
 | AZW3 转换 | `internal/convert` + `go-azw3`，纯 Go KF8、暂存、原子复制、state 记录 | `convert_test.go` |
 | My Clippings 解析 | `internal/clippings`，分组配对、作者匹配、稳定 key | `clippings_test.go` |
 | Kindle 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |

@@ -42,6 +42,35 @@ func pngBytes() []byte {
 	return b
 }
 
+func TestRewriteCSSImages(t *testing.T) {
+	b := &chapterBuilder{images: map[string]string{"bq.jpg": "images/bq.jpg"}}
+	got := rewriteCSSImages(`background:url(../Images/bq.jpg);mask:url(missing.png)`, b)
+	if !strings.Contains(got, "url(../images/bq.jpg)") {
+		t.Fatalf("known image not rewritten: %s", got)
+	}
+	if strings.Contains(got, "missing.png") {
+		t.Fatalf("missing image left dangling: %s", got)
+	}
+}
+
+func TestExpandFootnoteImages(t *testing.T) {
+	in := `<html><body><p>柴桑翁<img ad�="柴桑翁：陶渊明，东晋诗人。" class="qqreader-f�otnote" src="../Images/note.png"/>《闲情赋》</p>
+<l��k href="../Styles/stylesheets.css" rel="stylesheet"/>
+</body></html>`
+	out := expandFootnoteImages(in)
+	for _, want := range []string{`[注]`, `id="fn1"`, `柴桑翁：陶渊明，东晋诗人。`, `class="footnotes"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expanded footnote missing %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "<img") {
+		t.Fatalf("footnote image was not replaced: %s", out)
+	}
+	if strings.Contains(out, "stylesheets.css") {
+		t.Fatalf("malformed stylesheet link was not removed: %s", out)
+	}
+}
+
 func TestBuildFromWeRead(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "book.epub")
 	err := BuildFromWeRead(fakeSource{}, "b1", "书名", "作者", out, Options{

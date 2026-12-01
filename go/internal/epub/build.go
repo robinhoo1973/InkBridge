@@ -8,6 +8,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -69,6 +70,7 @@ var (
 	unsafeNameRE = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
 	linkRelRE    = regexp.MustCompile(`(?i)<link\b[^>]*rel=["']?stylesheet["']?[^>]*>`)
 	linkCSSRE    = regexp.MustCompile(`(?i)<link\b[^>]*href=["'][^"']*\.css["'][^>]*>`)
+	badCSSLinkRE = regexp.MustCompile(`(?im)^[^\n]*stylesheets?\.css[^\n]*$`)
 	assetRE      = regexp.MustCompile(`(?i)(src|href)=("([^"]+)"|'([^']+)')`)
 )
 
@@ -111,7 +113,11 @@ func tarImages(data []byte) map[string][]byte {
 			continue
 		}
 		if _, mt := imageKind(body); mt != "" {
-			out[path.Base(hdr.Name)] = body
+			name := path.Base(hdr.Name)
+			if strings.Contains(strings.ToLower(name), "note") {
+				continue
+			}
+			out[name] = body
 		}
 	}
 	return out
@@ -270,6 +276,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		if xhtml == "" {
 			logf("  章节失败（%s）: %v", chTitle, lastErr)
 		} else {
+			xhtml = expandFootnoteImages(xhtml)
 			xhtml = rewriteAssets(ctx, src, xhtml, stringOr(ch["tar"], ""), src.ReaderURL(bookID, uid), builder, logf)
 			if cssText == "" && cssAttempts < 3 {
 				cssAttempts++
@@ -294,6 +301,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		x := rendered[i].xhtml
 		x = linkRelRE.ReplaceAllString(x, "")
 		x = linkCSSRE.ReplaceAllString(x, "")
+		x = badCSSLinkRE.ReplaceAllString(x, "")
 		if cssText != "" && !strings.Contains(x, "<style") && strings.Contains(x, "</head>") {
 			x = strings.Replace(x, "</head>", `<link rel="stylesheet" type="text/css" href="../Styles/styles.css"/></head>`, 1)
 		}
@@ -332,6 +340,8 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		manifest = append(manifest, fmt.Sprintf(`<item id="a%d" href="%s" media-type="%s"/>`, len(manifest), href, mediaType))
 	}
 	if cssText != "" {
+		cssText = rewriteCSSImages(cssText, builder)
+		cssText += "\n.qqreader-footnote-ref a{color:#2563eb;text-decoration:none;font-size:0.75em;vertical-align:super}\n.footnotes{margin-top:1.2em;font-size:0.88em;color:#444}\n.footnotes hr{border:0;border-top:1px solid #bbb}\n.footnotes li{margin:.35em 0}\n.fn-back{text-decoration:none;margin-left:.3em}"
 		if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "Styles", "styles.css"), []byte(cssText), 0o644); err != nil {
 			return err
 		}
@@ -431,6 +441,81 @@ func writeEPUB(tmpDir, outPath string) error {
 		_ = os.Remove(outPath)
 	}
 	return err
+}
+
+var (
+	footnoteImgRE  = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+	footnoteAltRE  = regexp.MustCompile(`(?is)\balt\s*=\s*("([^"]*)"|'([^']*)')`)
+	footnoteAttrRE = regexp.MustCompile(`(?is)([^\s=<>]+)\s*=\s*("([^"]*)"|'([^']*)')`)
+	cssURLRE       = regexp.MustCompile(`(?i)url\(\s*["']?([^)"']+)["']?\s*\)`)
+)
+
+// expandFootnoteImages turns WeRead's inline circled-note image into a real
+// EPUB footnote link. The image's alt text is the note shown by the web
+// reader; keeping the image alone loses that text on Kindle/KOReader.
+func expandFootnoteImages(xhtml string) string {
+	var notes []string
+	n := 0
+	xhtml = footnoteImgRE.ReplaceAllStringFunc(xhtml, func(tag string) string {
+		lower := strings.ToLower(tag)
+		// Some WeRead shards contain malformed bytes in the class name
+		// (for example qqreader-f?otnote); match stable pieces instead.
+		if !strings.Contains(lower, "qqreader") && !strings.Contains(lower, "/note") {
+			return tag
+		}
+		note := ""
+		if m := footnoteAltRE.FindStringSubmatch(tag); m != nil {
+			note = strings.TrimSpace(html.UnescapeString(m[2] + m[3]))
+		}
+		if note == "" {
+			// Some shards also corrupt the attribute name (ad?="...").
+			// Pick the longest non-URL, non-class value instead.
+			for _, a := range footnoteAttrRE.FindAllStringSubmatch(tag, -1) {
+				v := strings.TrimSpace(html.UnescapeString(a[3] + a[4]))
+				lv := strings.ToLower(v)
+				if v == "" || strings.Contains(lv, "qqreader") ||
+					strings.Contains(lv, "images/") || strings.HasPrefix(lv, "http") {
+					continue
+				}
+				if len([]rune(v)) > len([]rune(note)) {
+					note = v
+				}
+			}
+		}
+		if note == "" {
+			return tag
+		}
+		n++
+		notes = append(notes, fmt.Sprintf(`<li id="fn%d">%s <a class="fn-back" href="#fnref%d">↩</a></li>`, n, xmlEscape(note), n))
+		return fmt.Sprintf(`<sup class="qqreader-footnote-ref"><a id="fnref%d" href="#fn%d">[注]</a></sup>`, n, n)
+	})
+	xhtml = badCSSLinkRE.ReplaceAllString(xhtml, "")
+	if len(notes) == 0 {
+		return xhtml
+	}
+	footnotes := `<div class="footnotes"><hr/><ol>` + strings.Join(notes, "") + `</ol></div>`
+	if i := strings.LastIndex(xhtml, "</body>"); i >= 0 {
+		return xhtml[:i] + footnotes + xhtml[i:]
+	}
+	return xhtml + footnotes
+}
+
+func rewriteCSSImages(css string, builder *chapterBuilder) string {
+	return cssURLRE.ReplaceAllStringFunc(css, func(match string) string {
+		m := cssURLRE.FindStringSubmatch(match)
+		if m == nil {
+			return match
+		}
+		ref := strings.TrimSpace(m[1])
+		if strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "http") {
+			return match
+		}
+		if href := builder.images[path.Base(ref)]; href != "" {
+			return `url(../` + href + `)`
+		}
+		// Missing CSS backgrounds must not leave a dangling archive path.
+		return "none"
+	})
 }
 
 func xmlEscape(s string) string {
