@@ -743,11 +743,19 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 		res.Rebuilt = true
 	}
 
+	var records []notes.Record
 	if a.RootPath() != "" && len(b.NewNotes) > 0 {
-		_, records, err := a.Notes(b)
+		_, kindleRecords, err := a.Notes(b)
 		if err != nil {
 			return res, err
 		}
+		records = append(records, kindleRecords...)
+	}
+	if local, err := annotations.Load(a.Paths.StateDir, b.BookID); err == nil {
+		records = append(records, notes.RecordsFromAnnotations(local)...)
+	}
+	records = notes.Dedup(records)
+	if len(records) > 0 {
 		missing, present := notes.FilterNotInCloud(records, anns)
 		if err := a.MarkNotesSynced(b, present); err != nil {
 			return res, err

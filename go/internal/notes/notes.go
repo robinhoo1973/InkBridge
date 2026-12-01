@@ -96,6 +96,45 @@ func FilterNotInCloud(records []Record, cloud []model.Annotation) (missing, pres
 	return missing, present
 }
 
+// RecordsFromAnnotations converts local cached annotations into upload
+// records, so local-only notes can be pushed even without Kindle clippings.
+func RecordsFromAnnotations(anns []model.Annotation) []Record {
+	out := make([]Record, 0, len(anns))
+	for _, a := range anns {
+		if !a.Uploadable() || a.Text == "" {
+			continue
+		}
+		kind := a.Kind
+		if kind == "" {
+			kind = "highlight"
+		}
+		out = append(out, Record{
+			Kind: kind, Text: a.Text, Note: a.Note,
+			ChapterTitle: a.ChapterTitle, Matched: a.ChapterTitle != "",
+			Key: a.Key,
+		})
+	}
+	return out
+}
+
+// Dedup removes duplicate upload records, preferring the first occurrence.
+func Dedup(records []Record) []Record {
+	seen := map[string]bool{}
+	out := make([]Record, 0, len(records))
+	for _, r := range records {
+		key := r.Key
+		if key == "" {
+			key = normalizeNoteText(r.Text) + "\x00" + normalizeNoteText(r.Note)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, r)
+	}
+	return out
+}
+
 func normalizeNoteText(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {

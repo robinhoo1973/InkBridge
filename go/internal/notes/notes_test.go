@@ -103,3 +103,18 @@ func TestExtractUsesSavedIndexWithoutEPUB(t *testing.T) {
 		t.Fatalf("records = %#v", recs)
 	}
 }
+
+func TestRecordsFromAnnotationsAndDedup(t *testing.T) {
+	anns := []model.Annotation{
+		{Key: "w:1", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true},
+		{Key: "pub:1", Text: "书友", Visibility: "public"},
+	}
+	recs := RecordsFromAnnotations(anns)
+	if len(recs) != 1 || recs[0].Key != "w:1" || !recs[0].Matched {
+		t.Fatalf("records = %#v", recs)
+	}
+	dup := Dedup(append(recs, recs...))
+	if len(dup) != 1 {
+		t.Fatalf("dedup = %#v", dup)
+	}
+}
