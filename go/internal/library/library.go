@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
@@ -78,6 +79,10 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			entryState, _ := bookState[bid].(map[string]any)
 			applyStale(b, entryState)
 			applyGeneratorVersion(b, meta)
+			applyNoteMismatch(b, meta, cfg.StateDir)
+			b.PublicNotes = publicNoteCount(cfg.StateDir, b.BookID)
+			b.LocalNotes = metaInt(meta, "my_notes")
+			b.LocalPublicNotes = metaInt(meta, "public_notes")
 			books = append(books, b)
 		}
 	}
@@ -114,10 +119,56 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			entryState, _ := bookState[entry.Name()].(map[string]any)
 			applyStale(b, entryState)
 			applyGeneratorVersion(b, meta)
+			applyNoteMismatch(b, meta, cfg.StateDir)
+			b.PublicNotes = publicNoteCount(cfg.StateDir, b.BookID)
+			b.LocalNotes = metaInt(meta, "my_notes")
+			b.LocalPublicNotes = metaInt(meta, "public_notes")
 			books = append(books, b)
 		}
 	}
 	return books
+}
+
+// applyNoteMismatch marks the book when its generated files were built with
+// different note counts than the current caches. Pulling notes never rewrites
+// the baseline; only a rebuild does.
+func applyNoteMismatch(b *model.Book, meta map[string]any, stateDir string) {
+	if stateDir == "" {
+		return
+	}
+	mine, err := annotations.Load(stateDir, b.BookID)
+	if err != nil {
+		return
+	}
+	public, err := annotations.LoadPublic(stateDir, b.BookID)
+	if err != nil {
+		return
+	}
+	builtMine := intValue(meta["my_notes"])
+	builtPublic := intValue(meta["public_notes"])
+	if builtMine == nil || builtPublic == nil ||
+		*builtMine != int64(len(mine)) || *builtPublic != int64(len(public)) {
+		b.Stale = true
+		b.Status = "有更新"
+	}
+}
+
+func metaInt(meta map[string]any, key string) int {
+	if v := intValue(meta[key]); v != nil {
+		return int(*v)
+	}
+	return 0
+}
+
+func publicNoteCount(stateDir, bookID string) int {
+	if stateDir == "" || bookID == "" {
+		return 0
+	}
+	anns, err := annotations.LoadPublic(stateDir, bookID)
+	if err != nil {
+		return 0
+	}
+	return len(anns)
 }
 
 func applyGeneratorVersion(b *model.Book, meta map[string]any) {

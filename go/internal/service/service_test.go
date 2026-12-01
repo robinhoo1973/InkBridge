@@ -5,8 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/notes"
+	"github.com/robinhoo1973/InkBridge/go/internal/state"
 )
 
 func newTestApp(t *testing.T) (*App, string, string) {
@@ -24,7 +27,7 @@ func newTestApp(t *testing.T) (*App, string, string) {
 	if err := os.WriteFile(epub, []byte("epub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者","generator_version":2}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者","generator_version":2,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := filepath.Join(dir, "state")
@@ -39,6 +42,22 @@ func newTestApp(t *testing.T) (*App, string, string) {
 	}}
 	app := Adopt(root, paths, stateData, map[string]any{"annotations": map[string]any{}}, "", nil)
 	return app, root, epub
+}
+
+func TestCatalogLoadsPublicCount(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	if err := annotations.SavePublic(app.Paths.StateDir, "b1", []model.Annotation{{
+		Key: "pub:b1:review:r1", Visibility: "public", SourceKind: "review",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	books, err := app.Catalog(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(books) != 1 || books[0].PublicNotes != 1 {
+		t.Fatalf("catalog public count = %#v", books)
+	}
 }
 
 func TestCatalogLocalAndDeleteKOReader(t *testing.T) {
@@ -94,7 +113,7 @@ func TestDeleteKindleClearsState(t *testing.T) {
 
 func TestGeneratedByCurrent(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":2}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":2,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !generatedByCurrent(dir) {
@@ -111,5 +130,47 @@ func TestGeneratedByCurrent(t *testing.T) {
 	}
 	if generatedByCurrent(dir) {
 		t.Fatal("missing metadata recognized as current")
+	}
+}
+
+func TestWriteNoteCounts(t *testing.T) {
+	app, _, epub := newTestApp(t)
+	if err := annotations.Save(app.Paths.StateDir, "b1", []model.Annotation{{Key: "w:b1:1", IsMine: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := annotations.SavePublic(app.Paths.StateDir, "b1", []model.Annotation{{Key: "pub:b1:review:1", Visibility: "public"}}); err != nil {
+		t.Fatal(err)
+	}
+	app.writeNoteCounts(filepath.Dir(epub), &model.Book{BookID: "b1", Title: "书", Author: "作者"})
+	meta := state.Load(filepath.Join(filepath.Dir(epub), "metadata.json"), map[string]any{})
+	if meta["my_notes"] != float64(1) || meta["public_notes"] != float64(1) {
+		t.Fatalf("metadata counts = %#v", meta)
+	}
+	book := &model.Book{BookID: "b1", Title: "书", Author: "作者"}
+	dir := filepath.Dir(epub)
+	if !app.noteCountsCurrent(dir, book) {
+		t.Fatal("fresh note counts not recognized")
+	}
+	if err := annotations.SavePublic(app.Paths.StateDir, "b1", []model.Annotation{
+		{Key: "pub:b1:review:1", Visibility: "public"},
+		{Key: "pub:b1:review:2", Visibility: "public"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if app.noteCountsCurrent(dir, book) {
+		t.Fatal("note count change was not detected")
+	}
+}
+
+func TestMarkNotesSynced(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	recs := []notes.Record{{Key: "b1:key1", Text: "已有划线"}}
+	if err := app.MarkNotesSynced(&model.Book{BookID: "b1"}, recs); err != nil {
+		t.Fatal(err)
+	}
+	ann := app.Ledger["annotations"].(map[string]any)
+	entry, _ := ann["b1:key1"].(map[string]any)
+	if entry == nil || entry["cloud_present"] != true {
+		t.Fatalf("ledger = %#v", ann)
 	}
 }

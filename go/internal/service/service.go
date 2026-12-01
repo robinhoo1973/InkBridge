@@ -194,6 +194,12 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 		if cached, loadErr := annotations.Load(a.Paths.StateDir, b.BookID); loadErr == nil {
 			b.WereadNotes = len(cached)
 		}
+		if public, loadErr := annotations.LoadPublic(a.Paths.StateDir, b.BookID); loadErr == nil {
+			b.PublicNotes = len(public)
+		}
+		if b.WereadNotes != b.LocalNotes || b.PublicNotes != b.LocalPublicNotes {
+			b.Stale = true
+		}
 	}
 	return catalog, err
 }
@@ -252,6 +258,36 @@ func (a *App) downloadNotes(ctx context.Context, b *model.Book, targetDir string
 	_ = epub.BuildNotesBook(b.BookID, b.Title, b.Author, notesEPUB, anns)
 }
 
+// noteCounts returns the current my/public note cache sizes.
+func (a *App) noteCounts(bookID string) (int, int) {
+	mine, err := annotations.Load(a.Paths.StateDir, bookID)
+	if err != nil {
+		mine = nil
+	}
+	public, err := annotations.LoadPublic(a.Paths.StateDir, bookID)
+	if err != nil {
+		public = nil
+	}
+	return len(mine), len(public)
+}
+
+// writeNoteCounts records the note counts used to build the current files.
+// Pulling notes does not touch this baseline; only rebuilding does.
+func (a *App) writeNoteCounts(dir string, b *model.Book) {
+	meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	mine, public := a.noteCounts(b.BookID)
+	meta["book_id"] = b.BookID
+	meta["title"] = b.Title
+	meta["author"] = b.Author
+	meta["generator_version"] = epub.GeneratorVersion
+	meta["my_notes"] = mine
+	meta["public_notes"] = public
+	_ = state.Save(filepath.Join(dir, "metadata.json"), meta)
+}
+
 // generatedByCurrent reports whether the download directory was produced by
 // the current EPUB generator. Missing metadata is treated as stale so the
 // footnote fixes cannot be hidden behind an old cache.
@@ -260,9 +296,24 @@ func generatedByCurrent(dir string) bool {
 	return fmt.Sprint(meta["generator_version"]) == fmt.Sprint(epub.GeneratorVersion)
 }
 
+// noteCountsCurrent reports whether the generated files were built with the
+// same note counts as the current caches.
+func (a *App) noteCountsCurrent(dir string, b *model.Book) bool {
+	meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	mine, public := a.noteCounts(b.BookID)
+	return fmt.Sprint(meta["my_notes"]) == fmt.Sprint(mine) &&
+		fmt.Sprint(meta["public_notes"]) == fmt.Sprint(public)
+}
+
 // Download builds the EPUB for b into the KOReader cache when mounted, or the
 // pi/state cache otherwise.
 func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, total int, label string)) (*model.Book, error) {
+	return a.download(ctx, b, progress, false)
+}
+
+// download is Download with an optional cache bypass used by the red-dot
+// forced update.
+func (a *App) download(ctx context.Context, b *model.Book, progress func(done, total int, label string), force bool) (*model.Book, error) {
 	session := a.session()
 	if session == nil {
 		return b, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
@@ -280,7 +331,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, err
 	}
 	out := filepath.Join(targetDir, convert.FatName(b.Title)+" - full.epub")
-	if b.EPUBPath == "" && generatedByCurrent(targetDir) {
+	if !force && b.EPUBPath == "" && generatedByCurrent(targetDir) && a.noteCountsCurrent(targetDir, b) {
 		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
 			b.EPUBPath = out
 			b.CacheDir = targetDir
@@ -290,7 +341,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 			return b, nil
 		}
 	}
-	if b.EPUBPath != "" && b.EPUBPath != out && generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+	if !force && b.EPUBPath != "" && b.EPUBPath != out && generatedByCurrent(filepath.Dir(b.EPUBPath)) && a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
 		if info, err := os.Stat(b.EPUBPath); err == nil && !info.IsDir() {
 			if err := copyAtomic(b.EPUBPath, out); err != nil {
 				return b, err
@@ -320,14 +371,42 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 	b.Status = "待转换"
 	b.Stale = true
 	a.downloadNotes(ctx, b, targetDir)
+	mine, public := a.noteCounts(b.BookID)
 	return b, state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
 		"book_id": b.BookID, "title": b.Title, "author": b.Author,
 		"format": "epub", "cached_full_book": out, "cached_file": out,
 		"cached_chapters": map[string]any{}, "source": "weread-network",
 		"cover": b.CoverURL, "coverUrl": b.CoverURL,
 		"generator_version": epub.GeneratorVersion,
+		"my_notes":          mine,
+		"public_notes":      public,
 		"downloaded_at":     time.Now().Unix(),
 	})
+}
+
+// ForceUpdate is the red-dot action: pull the latest notes, bypass the EPUB
+// and AZW3 caches, rebuild both, and refresh the companion notes book.
+func (a *App) ForceUpdate(ctx context.Context, b *model.Book, progress func(done, total int, label string)) error {
+	if !a.HasSession() {
+		return fmt.Errorf("微信读书登录态不可用，请先扫码登录")
+	}
+	// Public content is best-effort; the main book rebuild must still run if
+	// one community endpoint is unavailable.
+	_, _ = a.PullPublicNotes(ctx, b)
+	if _, err := a.download(ctx, b, progress, true); err != nil {
+		return err
+	}
+	b.Stale = true
+	if root := a.RootPath(); root != "" {
+		if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+			return err
+		}
+	} else if err := convert.ConvertBook(ctx, b); err != nil {
+		return err
+	}
+	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
+	_, _ = a.BuildNotesBook(ctx, b, nil)
+	return a.SaveState()
 }
 
 // Convert converts the cached EPUB and copies it to the Kindle shelf.
@@ -341,9 +420,9 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	if b.EPUBPath == "" {
 		return fmt.Errorf("请先下载: %s", b.Title)
 	}
-	if !generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+	if !generatedByCurrent(filepath.Dir(b.EPUBPath)) || !a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
 		if !a.HasSession() {
-			return fmt.Errorf("EPUB 由旧版本生成，请重新登录并下载: %s", b.Title)
+			return fmt.Errorf("EPUB/AZW3 需要更新（旧版本或笔记数量变化），请重新登录并下载: %s", b.Title)
 		}
 		if _, err := a.Download(ctx, b, progress); err != nil {
 			return err
@@ -358,6 +437,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	}
 	// Deliver the companion notes book alongside the book when notes exist.
 	_, _ = a.BuildNotesBook(ctx, b, nil)
+	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
 	return a.SaveState()
 }
 
@@ -368,9 +448,9 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
 		}
-	} else if !generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+	} else if !generatedByCurrent(filepath.Dir(b.EPUBPath)) || !a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
 		if !a.HasSession() {
-			return fmt.Errorf("EPUB 由旧版本生成，请重新登录并下载: %s", b.Title)
+			return fmt.Errorf("EPUB/AZW3 需要更新（旧版本或笔记数量变化），请重新登录并下载: %s", b.Title)
 		}
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
@@ -381,12 +461,14 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	}
 	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
 		_, _ = a.BuildNotesBook(ctx, b, nil)
+		a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
 		return nil
 	}
 	if err := convert.ConvertBook(ctx, b); err != nil {
 		return err
 	}
 	_, _ = a.BuildNotesBook(ctx, b, nil)
+	a.writeNoteCounts(filepath.Dir(b.EPUBPath), b)
 	return nil
 }
 
@@ -575,6 +657,27 @@ func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
 		return "", nil, err
 	}
 	return out, records, a.SaveState()
+}
+
+// MarkNotesSynced records notes that already exist in the cloud so they are
+// not offered for upload again.
+func (a *App) MarkNotesSynced(b *model.Book, records []notes.Record) error {
+	if len(records) == 0 {
+		return nil
+	}
+	ann, _ := a.Ledger["annotations"].(map[string]any)
+	if ann == nil {
+		ann = map[string]any{}
+		a.Ledger["annotations"] = ann
+	}
+	now := time.Now().Unix()
+	for _, r := range records {
+		ann[r.Key] = map[string]any{
+			"book_id": b.BookID, "text": r.Text,
+			"uploaded_at": now, "cloud_present": true,
+		}
+	}
+	return a.SaveState()
 }
 
 // Upload pushes exported notes through the native go-weread client. Callers should ensure the

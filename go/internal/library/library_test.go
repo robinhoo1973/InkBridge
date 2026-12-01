@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
@@ -19,7 +20,7 @@ func TestScanAndAttach(t *testing.T) {
 	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":2}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":2,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	docs := filepath.Join(root, "documents")
@@ -104,5 +105,32 @@ func TestOldGeneratorMarksStale(t *testing.T) {
 	books := ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
 	if len(books) != 1 || !books[0].Stale || books[0].Status != "有更新" {
 		t.Fatalf("old generator book = %#v", books)
+	}
+}
+
+func TestNoteCountMismatchMarksStale(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	cache := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "书名 - full.epub"), []byte("epub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"book_id":"b1","title":"书名","generator_version":2,"my_notes":0,"public_notes":0}`
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	books := ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
+	if len(books) != 1 || books[0].Stale {
+		t.Fatalf("baseline book = %#v", books)
+	}
+	if err := annotations.SavePublic(stateDir, "b1", []model.Annotation{{Key: "pub:b1:review:1", Visibility: "public"}}); err != nil {
+		t.Fatal(err)
+	}
+	books = ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
+	if len(books) != 1 || !books[0].Stale || books[0].Status != "有更新" {
+		t.Fatalf("mismatch book = %#v", books)
 	}
 }

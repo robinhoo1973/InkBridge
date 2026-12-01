@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
@@ -50,6 +52,54 @@ func Extract(b *model.Book) []Record {
 		records = append(records, r)
 	}
 	return records
+}
+
+// FilterNotInCloud splits Kindle records into those missing from the current
+// account's WeRead annotations and those already present. A highlight is
+// compared by text; a note additionally compares its thought text.
+func FilterNotInCloud(records []Record, cloud []model.Annotation) (missing, present []Record) {
+	texts := map[string]bool{}
+	thoughts := map[string]bool{}
+	for _, a := range cloud {
+		if a.IsPublic() {
+			continue
+		}
+		text := normalizeNoteText(a.Text)
+		if text == "" {
+			continue
+		}
+		texts[text] = true
+		if a.Note != "" {
+			thoughts[text+"\x00"+normalizeNoteText(a.Note)] = true
+		}
+	}
+	for _, r := range records {
+		text := normalizeNoteText(r.Text)
+		if text == "" {
+			missing = append(missing, r)
+			continue
+		}
+		if r.Note == "" {
+			if texts[text] {
+				present = append(present, r)
+				continue
+			}
+		} else if thoughts[text+"\x00"+normalizeNoteText(r.Note)] {
+			present = append(present, r)
+			continue
+		}
+		missing = append(missing, r)
+	}
+	return missing, present
+}
+
+func normalizeNoteText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // WriteFiles mirrors write_notes_files.

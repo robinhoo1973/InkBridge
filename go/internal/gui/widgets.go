@@ -190,6 +190,11 @@ func (t *tapLabel) SetColor(fill color.Color) {
 	t.text.Refresh()
 }
 
+func (t *tapLabel) SetText(text string) {
+	t.text.Text = text
+	t.text.Refresh()
+}
+
 func (t *tapLabel) Tapped(*fyne.PointEvent) {
 	if t.onTap != nil {
 		t.onTap()
@@ -202,3 +207,88 @@ func (t *tapLabel) Cursor() desktop.Cursor {
 	}
 	return desktop.DefaultCursor
 }
+
+// dotButton is a small tappable status dot. It is deliberately not a themed
+// button so the cover badge stays compact.
+type dotButton struct {
+	widget.BaseWidget
+	circle *canvas.Circle
+	onTap  func()
+}
+
+func newDotButton(fill color.Color, onTap func()) *dotButton {
+	d := &dotButton{circle: canvas.NewCircle(fill), onTap: onTap}
+	d.ExtendBaseWidget(d)
+	return d
+}
+
+func (d *dotButton) CreateRenderer() fyne.WidgetRenderer {
+	return &dotRenderer{circle: d.circle, objects: []fyne.CanvasObject{d.circle}}
+}
+
+func (d *dotButton) Tapped(*fyne.PointEvent) {
+	if d.onTap != nil {
+		d.onTap()
+	}
+}
+
+func (d *dotButton) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+type dotRenderer struct {
+	circle  *canvas.Circle
+	objects []fyne.CanvasObject
+}
+
+func (r *dotRenderer) Layout(size fyne.Size) {
+	r.circle.Resize(size)
+	r.circle.Move(fyne.NewPos(0, 0))
+}
+
+func (r *dotRenderer) MinSize() fyne.Size { return fyne.NewSize(12, 12) }
+
+func (r *dotRenderer) Refresh() { r.circle.Refresh() }
+
+func (r *dotRenderer) Objects() []fyne.CanvasObject { return r.objects }
+
+func (r *dotRenderer) Destroy() {}
+
+// countBadge is one of the four card count indicators: cloud/storage icon
+// followed by a compact number.
+type countBadge struct {
+	widget.BaseWidget
+	icon    *canvas.Image
+	text    *canvas.Text
+	content *fyne.Container
+	onTap   func()
+}
+
+func newCountBadge(res fyne.Resource, fill color.Color, label string, onTap func()) *countBadge {
+	b := &countBadge{onTap: onTap}
+	b.icon = canvas.NewImageFromResource(res)
+	b.icon.FillMode = canvas.ImageFillContain
+	b.icon.SetMinSize(fyne.NewSize(12, 12))
+	b.text = canvas.NewText(label, fill)
+	b.text.TextSize = 10
+	b.text.TextStyle = fyne.TextStyle{Bold: true}
+	b.text.Alignment = fyne.TextAlignCenter
+	b.content = container.NewHBox(b.icon, b.text)
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *countBadge) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.content)
+}
+
+func (b *countBadge) SetText(text string) {
+	b.text.Text = text
+	b.text.Refresh()
+}
+
+func (b *countBadge) Tapped(*fyne.PointEvent) {
+	if b.onTap != nil {
+		b.onTap()
+	}
+}
+
+func (b *countBadge) Cursor() desktop.Cursor { return desktop.PointerCursor }

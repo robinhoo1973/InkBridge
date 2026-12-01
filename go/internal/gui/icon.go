@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -14,7 +15,65 @@ import (
 var (
 	cardIconMu    sync.Mutex
 	cardIconCache = map[string]fyne.Resource{}
+
+	countIconMu    sync.Mutex
+	countIconCache = map[string]fyne.Resource{}
 )
+
+// countIcon draws the cloud (remote WeRead) or storage (local download)
+// glyph used by the four card count badges.
+func countIcon(kind string, fill color.NRGBA) fyne.Resource {
+	key := fmt.Sprintf("%s-%02x%02x%02x", kind, fill.R, fill.G, fill.B)
+	countIconMu.Lock()
+	defer countIconMu.Unlock()
+	if res := countIconCache[key]; res != nil {
+		return res
+	}
+	const size = 24
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	set := func(x, y int) {
+		if x >= 0 && y >= 0 && x < size && y < size {
+			img.Set(x, y, fill)
+		}
+	}
+	circle := func(x, y, cx, cy, r int) bool {
+		dx, dy := x-cx, y-cy
+		return dx*dx+dy*dy <= r*r
+	}
+	if kind == "cloud" {
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				if circle(x, y, 7, 15, 5) || circle(x, y, 12, 11, 6) ||
+					circle(x, y, 17, 14, 5) || (y >= 14 && y <= 19 && x >= 4 && x <= 20) {
+					set(x, y)
+				}
+			}
+		}
+	} else {
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				if roundedInside(x, y, 3, 4, 21, 20, 3) {
+					set(x, y)
+				}
+			}
+		}
+		for _, yy := range []int{9, 14} {
+			for x := 6; x <= 18; x++ {
+				if x >= 0 && yy >= 0 && x < size && yy < size {
+					img.Set(x, yy, color.NRGBA{})
+				}
+			}
+		}
+		img.Set(17, 17, color.NRGBA{})
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	res := fyne.NewStaticResource(key+".png", buf.Bytes())
+	countIconCache[key] = res
+	return res
+}
 
 // cardIcon draws the small KOReader/Kindle badge used on cover cards, matching
 // the Python rounded-square book icons.

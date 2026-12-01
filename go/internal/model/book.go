@@ -14,12 +14,14 @@ type Book struct {
 	Source   string
 	Status   string
 
-	NotesCount  int
-	WereadNotes int
-	PublicNotes int
-	NewNotes    []*Clipping
-	InWeRead    bool
-	OnKOReader  bool
-	Stale       bool
-	Format      string
+	NotesCount       int
+	WereadNotes      int
+	PublicNotes      int
+	LocalNotes       int
+	LocalPublicNotes int
+	NewNotes         []*Clipping
+	InWeRead         bool
+	OnKOReader       bool
+	Stale            bool
+	Format           string
 }

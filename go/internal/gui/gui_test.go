@@ -3,6 +3,7 @@ package gui
 import (
 	"bytes"
 	"context"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -95,6 +96,7 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 		{
 			BookID: "b1", Title: "三体", Author: "刘慈欣", Status: "已转换",
 			OnKOReader: true, InWeRead: true, NotesCount: 1,
+			WereadNotes: 2, PublicNotes: 3, LocalNotes: 2, LocalPublicNotes: 1,
 			EPUBPath: filepath.Join(root, "koreader", "weread", "cache", "b1", "三体 - full.epub"),
 			Shelf:    filepath.Join(root, "documents", "三体.azw3"),
 			NewNotes: []*model.Clipping{{Text: "笔记"}},
@@ -131,8 +133,10 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	if !card.ko.active || !card.kindle.active {
 		t.Fatalf("card actions = ko:%v kindle:%v", card.ko.active, card.kindle.active)
 	}
-	if card.notesLabel.text.Text != "笔1" || card.syncLabel.text.Text != "待1" {
-		t.Fatalf("card labels = %q / %q", card.notesLabel.text.Text, card.syncLabel.text.Text)
+	if card.cloudPublic.text.Text != "友3" || card.cloudMine.text.Text != "我2" ||
+		card.localPublic.text.Text != "友1" || card.localMine.text.Text != "我2" {
+		t.Fatalf("card counts = %q/%q/%q/%q", card.cloudPublic.text.Text, card.cloudMine.text.Text,
+			card.localPublic.text.Text, card.localMine.text.Text)
 	}
 	detail := u.detailBar.Text
 	for _, want := range []string{"三体", "刘慈欣", "KoReader: 已缓存", "Kindle: 已转换", "未同步1"} {
@@ -250,7 +254,7 @@ func TestNotesPanelOpensAndCloses(t *testing.T) {
 }
 
 func TestCoverGridFillsWidth(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 256, gap: 8}
+	layout := &coverGridLayout{minWidth: 148, height: 264, gap: 8}
 	objects := make([]fyne.CanvasObject, 7)
 	for i := range objects {
 		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
@@ -264,7 +268,7 @@ func TestCoverGridFillsWidth(t *testing.T) {
 }
 
 func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 256, gap: 8}
+	layout := &coverGridLayout{minWidth: 148, height: 264, gap: 8}
 	objects := make([]fyne.CanvasObject, 8)
 	for i := range objects {
 		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
@@ -287,5 +291,65 @@ func TestCardUpdateDotOnlyForStaleBooks(t *testing.T) {
 	}
 	if !needsUpdate(&model.Book{Status: "有更新"}) {
 		t.Fatal("有更新 status does not trigger update dot")
+	}
+}
+
+func TestDetailLineShowsPublicCount(t *testing.T) {
+	line := bookDetailLine(&model.Book{Title: "书", WereadNotes: 2, PublicNotes: 3}, "")
+	if !strings.Contains(line, "云端2") || !strings.Contains(line, "书友3") {
+		t.Fatalf("detail line = %q", line)
+	}
+}
+
+func TestUpdateBookDisplayRefreshesCounts(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "书"}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	b.WereadNotes = 2
+	b.PublicNotes = 3
+	b.LocalNotes = 1
+	b.LocalPublicNotes = 4
+	u.updateBookDisplay(b)
+	card := u.cards["b1"]
+	if card == nil || card.cloudMine.text.Text != "我2" || card.cloudPublic.text.Text != "友3" ||
+		card.localMine.text.Text != "我1" || card.localPublic.text.Text != "友4" {
+		t.Fatalf("card counts = %#v", card)
+	}
+	if !strings.Contains(u.detailBar.Text, "云端2") || !strings.Contains(u.detailBar.Text, "书友3") {
+		t.Fatalf("detail = %q", u.detailBar.Text)
+	}
+}
+
+func TestDotButtonTapped(t *testing.T) {
+	called := false
+	d := newDotButton(hex("#ef4444"), func() { called = true })
+	d.Tapped(&fyne.PointEvent{})
+	if !called {
+		t.Fatal("dot tap did not invoke update action")
+	}
+}
+
+func TestCountBadgeIcons(t *testing.T) {
+	for _, kind := range []string{"cloud", "storage"} {
+		res := countIcon(kind, color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff})
+		if res == nil {
+			t.Fatalf("%s icon is nil", kind)
+		}
+		img, err := png.Decode(bytes.NewReader(res.Content()))
+		if err != nil || img.Bounds().Dx() != 24 || img.Bounds().Dy() != 24 {
+			t.Fatalf("%s icon = %v, %v", kind, img, err)
+		}
+	}
+}
+
+func TestCardFitsMinimumWidth(t *testing.T) {
+	u := newTestUI(t)
+	card := newBookCard(u, &model.Book{
+		BookID: "b1", Title: "很长很长的书名测试卡片宽度",
+		WereadNotes: 99, PublicNotes: 99, LocalNotes: 99, LocalPublicNotes: 99,
+	})
+	if size := card.MinSize(); size.Width > 148 {
+		t.Fatalf("card min width = %.1f, want <= 148", size.Width)
 	}
 }

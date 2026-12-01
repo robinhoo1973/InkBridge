@@ -30,6 +30,7 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/notes"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	"github.com/robinhoo1973/InkBridge/go/internal/version"
@@ -203,7 +204,7 @@ func (u *ui) build() {
 	u.customTitle = u.buildCustomTitlebar()
 	u.titleHost = container.NewStack(u.legacyTop)
 
-	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 256, gap: 8})
+	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 264, gap: 8})
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()
@@ -558,6 +559,20 @@ func (u *ui) showEmptyDetail() {
 	}
 }
 
+func (u *ui) updateBookDisplay(b *model.Book) {
+	if b == nil {
+		return
+	}
+	if b.WereadNotes != b.LocalNotes || b.PublicNotes != b.LocalPublicNotes {
+		b.Stale = true
+		b.Status = "有更新"
+	}
+	if card := u.cards[b.BookID]; card != nil {
+		card.refreshCounts()
+	}
+	u.selectBook(b)
+}
+
 func (u *ui) selectBook(b *model.Book) {
 	u.selected = b
 	for id, card := range u.cards {
@@ -591,8 +606,8 @@ func bookDetailLine(b *model.Book, root string) string {
 	if author == "" {
 		author = "—"
 	}
-	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 本地%d / 云端%d  |  %s",
-		b.Title, author, ko, kindle, b.NotesCount, b.WereadNotes, sync)
+	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 本地%d / 云端%d / 书友%d  |  %s",
+		b.Title, author, ko, kindle, b.NotesCount, b.WereadNotes, b.PublicNotes, sync)
 }
 
 func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {
@@ -751,6 +766,13 @@ func (u *ui) runJob(j *job) {
 			return
 		}
 		u.setStatus("已删除 KoReader 缓存")
+	case "force-update":
+		u.indeterminate("正在强制更新 EPUB/AZW3…")
+		if err := u.svc.ForceUpdate(j.ctx, b, u.setProgress); err != nil {
+			u.jobError("强制更新失败", err)
+			return
+		}
+		u.setStatus("EPUB/AZW3 已强制更新：%s", b.Title)
 	case "delete-kindle":
 		u.indeterminate("正在删除 Kindle 文件…")
 		u.setStatus("正在删除 Kindle 文件：%s", b.Title)
@@ -759,38 +781,9 @@ func (u *ui) runJob(j *job) {
 			return
 		}
 		u.setStatus("已删除 Kindle 文件：%s", b.Title)
-	case "notes":
-		u.syncNotes(j)
 	case "sync-both":
 		u.syncBoth(j)
 	}
-}
-
-func (u *ui) syncNotes(j *job) {
-	b := j.book
-	if len(b.NewNotes) == 0 {
-		u.setStatus("没有新笔记：%s", b.Title)
-		return
-	}
-	u.indeterminate("正在导出笔记…")
-	u.setStatus("正在导出笔记：%s", b.Title)
-	out, records, err := u.svc.Notes(b)
-	if err != nil {
-		u.jobError("写入笔记失败", err)
-		return
-	}
-	if !omni.LoggedIn(u.svc.Paths.StateDir) {
-		u.setStatus("已导出 %d 条笔记到 %s（微信读书未登录，未上传）", len(records), out)
-		return
-	}
-	u.indeterminate("正在上传笔记…")
-	u.setStatus("正在上传 %d 条笔记：%s", len(records), b.Title)
-	ok, skipped, failed, err := u.svc.Upload(b, records)
-	if err != nil {
-		u.jobError("上传笔记失败", err)
-		return
-	}
-	u.setStatus("笔记同步完成：成功 %d，跳过 %d，失败 %d", ok, skipped, failed)
 }
 
 func (u *ui) jobError(prefix string, err error) {
@@ -882,48 +875,16 @@ func (u *ui) toggleKindle(b *model.Book) {
 	u.enqueue(b, "kindle", "正在转换并推送到 Kindle…")
 }
 
-func (u *ui) toggleNotes(b *model.Book) {
+func (u *ui) forceUpdate(b *model.Book) {
 	if b == nil {
 		return
 	}
 	u.selectBook(b)
-	if u.svc.RootPath() == "" {
-		dialog.ShowInformation("Kindle 未连接", "请先连接 Kindle USB。", u.win)
+	if !u.svc.HasSession() {
+		dialog.ShowInformation("微信读书未登录", "强制更新需要重新登录并下载。", u.win)
 		return
 	}
-	if b.Shelf == "" {
-		dialog.ShowInformation("没有 Kindle 文件", "Kindle 原生书架没有该书；先推送到 Kindle。", u.win)
-		return
-	}
-	if b.NotesCount == 0 {
-		dialog.ShowInformation("没有笔记", "没有 Kindle 笔记；需先在原生阅读器划线或写笔记。", u.win)
-		return
-	}
-	if len(b.NewNotes) == 0 {
-		dialog.ShowInformation("没有新笔记", "这本书的笔记都已同步。", u.win)
-		return
-	}
-	if b.EPUBPath == "" {
-		dialog.ShowError(fmt.Errorf("无法定位笔记章节。"), u.win)
-		return
-	}
-	if !u.requireUploadLogin() {
-		return
-	}
-	dialog.ShowConfirm("同步笔记", fmt.Sprintf("上传 %d 条新笔记到微信读书？", len(b.NewNotes)), func(ok bool) {
-		if ok {
-			u.enqueue(b, "notes", "正在同步笔记…")
-		}
-	}, u.win)
-}
-
-func (u *ui) requireUploadLogin() bool {
-	if omni.LoggedIn(u.svc.Paths.StateDir) {
-		return true
-	}
-	dialog.ShowInformation("微信读书未登录", "请先扫码登录，再上传笔记。", u.win)
-	u.showLogin()
-	return false
+	u.enqueue(b, "force-update", "正在强制更新 EPUB/AZW3…")
 }
 
 func (u *ui) syncSelectedNotes() {
@@ -948,9 +909,9 @@ func (u *ui) syncSelectedNotes() {
 		lines = append(lines, "微信读书 → 本地：拉取我的笔记与书友公开内容")
 	}
 	if canPush {
-		lines = append(lines, fmt.Sprintf("本地 → 微信读书：上传 %d 条 Kindle 笔记", len(b.NewNotes)))
+		lines = append(lines, fmt.Sprintf("本地 → 微信读书：上传本地 %d 条中与云端不同的我的笔记", len(b.NewNotes)))
 	}
-	lines = append(lines, "", "上传会写入微信读书账号；拉取不修改原书。")
+	lines = append(lines, "", "同名笔记不会重复上传；公开书友内容不会上传。")
 	dialog.ShowConfirm("笔记同步", strings.Join(lines, "\n"), func(ok bool) {
 		if ok {
 			u.enqueue(b, "sync-both", "正在双向同步笔记…")
@@ -961,6 +922,7 @@ func (u *ui) syncSelectedNotes() {
 func (u *ui) syncBoth(j *job) {
 	b := j.book
 	pulled, public := 0, 0
+	var cloud []model.Annotation
 	var pullErr, publicErr error
 	if u.svc.HasSession() {
 		u.indeterminate("正在拉取微信读书笔记…")
@@ -969,6 +931,7 @@ func (u *ui) syncBoth(j *job) {
 			pullErr = err
 		} else {
 			pulled = len(anns)
+			cloud = anns
 		}
 		u.indeterminate("正在拉取书友公开内容…")
 		publicAnns, err := u.svc.PullPublicNotes(j.ctx, b)
@@ -995,6 +958,15 @@ func (u *ui) syncBoth(j *job) {
 	_, records, err := u.svc.Notes(b)
 	if err != nil {
 		u.jobError("导出 Kindle 笔记失败", err)
+		return
+	}
+	records, present := notes.FilterNotInCloud(records, cloud)
+	if err := u.svc.MarkNotesSynced(b, present); err != nil {
+		u.jobError("标记云端已有笔记失败", err)
+		return
+	}
+	if len(records) == 0 {
+		u.setStatus("笔记已是最新：我的 %d 条 · 书友 %d 条；没有需要上传的差异", pulled, public)
 		return
 	}
 	ok, skipped, failed, err := u.svc.Upload(b, records)

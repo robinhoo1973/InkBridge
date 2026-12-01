@@ -32,8 +32,10 @@ type bookCard struct {
 	title       *widget.Label
 	ko          *iconAction
 	kindle      *iconAction
-	notesLabel  *tapLabel
-	syncLabel   *tapLabel
+	cloudPublic *countBadge
+	cloudMine   *countBadge
+	localPublic *countBadge
+	localMine   *countBadge
 	content     fyne.CanvasObject
 	selected    bool
 }
@@ -64,7 +66,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		container.NewCenter(c.coverTitle),
 	)
 	c.placeholder = container.NewStack(c.coverBg, container.NewCenter(placeholderText))
-	dot := container.NewGridWrap(fyne.NewSize(10, 10), canvas.NewCircle(hex("#ef4444")))
+	dot := container.NewGridWrap(fyne.NewSize(14, 14), newDotButton(hex("#ef4444"), func() { u.forceUpdate(b) }))
 	c.dotOverlay = container.NewVBox(
 		container.NewPadded(container.NewHBox(layout.NewSpacer(), dot)),
 		layout.NewSpacer(),
@@ -86,19 +88,22 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
 	c.kindle = newImageAction(cardIcon("kindle", true), cardIcon("kindle", false),
 		b.Shelf != "", hex("#f59e0b"), func() { u.toggleKindle(b) })
-	c.notesLabel = newTapLabel(notesCountText(b), theme.Color(theme.ColorNameForeground), func() { u.showNotes(b) })
-	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.showNotes(b) })
 
-	actions := container.NewCenter(container.NewHBox(
-		c.ko, c.kindle,
-		container.NewGridWrap(fyne.NewSize(34, 24), c.notesLabel),
-		container.NewGridWrap(fyne.NewSize(34, 24), c.syncLabel),
-	))
+	publicColor := color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff}
+	mineColor := color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
+	badgeTap := func() { u.showNotes(b) }
+	c.cloudPublic = newCountBadge(countIcon("cloud", publicColor), publicColor, badgeCount("友", b.PublicNotes), badgeTap)
+	c.cloudMine = newCountBadge(countIcon("cloud", mineColor), mineColor, badgeCount("我", b.WereadNotes), badgeTap)
+	c.localPublic = newCountBadge(countIcon("storage", publicColor), publicColor, badgeCount("友", b.LocalPublicNotes), badgeTap)
+	c.localMine = newCountBadge(countIcon("storage", mineColor), mineColor, badgeCount("我", b.LocalNotes), badgeTap)
+	badges := container.NewGridWithColumns(2, c.cloudPublic, c.cloudMine, c.localPublic, c.localMine)
+	downloads := container.NewHBox(c.ko, c.kindle)
+	actions := container.NewHBox(downloads, layout.NewSpacer(), badges)
 	// Explicit spacers give the cover breathing room from the top border and
-	// keep the action row separated from the two-line title.
+	// keep the count grid separated from the two-line title.
 	inner := container.New(
 		layout.NewCustomPaddedVBoxLayout(0),
-		cardSpacer(6), coverBox, cardSpacer(10), titleBox, cardSpacer(10), actions, cardSpacer(6),
+		cardSpacer(6), coverBox, cardSpacer(8), titleBox, cardSpacer(6), actions, cardSpacer(6),
 	)
 	c.content = container.NewStack(c.bg, container.NewPadded(inner))
 	c.ExtendBaseWidget(c)
@@ -165,6 +170,10 @@ func notesCountText(b *model.Book) string {
 	return shortCount("笔", b.NotesCount)
 }
 
+func badgeCount(prefix string, n int) string {
+	return prefix + shortCount("", n)
+}
+
 func shortCount(prefix string, n int) string {
 	if n > 99 {
 		return prefix + "99+"
@@ -227,10 +236,20 @@ func (c *bookCard) applyTheme() {
 		c.coverText.Refresh()
 		c.coverTitle.Refresh()
 	}
-	c.notesLabel.SetColor(theme.Color(theme.ColorNameForeground))
-	c.syncLabel.SetColor(theme.Color(theme.ColorNameDisabled))
 	c.ko.applyTheme()
 	c.kindle.applyTheme()
+}
+
+func (c *bookCard) refreshCounts() {
+	c.cloudPublic.SetText(badgeCount("友", c.book.PublicNotes))
+	c.cloudMine.SetText(badgeCount("我", c.book.WereadNotes))
+	c.localPublic.SetText(badgeCount("友", c.book.LocalPublicNotes))
+	c.localMine.SetText(badgeCount("我", c.book.LocalNotes))
+	if needsUpdate(c.book) {
+		c.dotOverlay.Show()
+	} else {
+		c.dotOverlay.Hide()
+	}
 }
 
 func (c *bookCard) setSelected(selected bool) {

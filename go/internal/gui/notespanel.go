@@ -41,10 +41,8 @@ type notesPanel struct {
 	pubBox    *fyne.Container
 	kdBox     *fyne.Container
 	mgBox     *fyne.Container
-	pullBtn   *widget.Button
 	exportBtn *widget.Button
 	bookBtn   *widget.Button
-	uploadBtn *widget.Button
 
 	book      *model.Book
 	anns      []model.Annotation
@@ -81,17 +79,11 @@ func (u *ui) buildNotesPanel() {
 	p.mgTab = container.NewTabItem("合并", container.NewPadded(container.NewVScroll(p.mgBox)))
 	p.tabs = container.NewAppTabs(p.weTab, p.pubTab, p.kdTab, p.mgTab)
 
-	p.pullBtn = widget.NewButtonWithIcon("拉取笔记", theme.DownloadIcon(), func() { u.pullNotes(p) })
 	p.exportBtn = widget.NewButtonWithIcon("导出", theme.ContentCopyIcon(), func() { u.exportNotes(p) })
-	p.bookBtn = widget.NewButtonWithIcon("拉到 Kindle", theme.UploadIcon(), func() { u.sendNotesBook(p) })
+	p.bookBtn = widget.NewButtonWithIcon("拉到 Kindle", theme.DownloadIcon(), func() { u.sendNotesBook(p) })
 	p.bookBtn.Importance = widget.HighImportance
-	p.uploadBtn = widget.NewButtonWithIcon("上传 Kindle 笔记", theme.UploadIcon(), func() {
-		if p.book != nil {
-			u.toggleNotes(p.book)
-		}
-	})
 
-	tools := container.NewHBox(p.pullBtn, p.exportBtn, widget.NewSeparator(), p.bookBtn, p.uploadBtn)
+	tools := container.NewHBox(p.exportBtn, widget.NewSeparator(), p.bookBtn)
 	foot := container.NewVBox(
 		p.summary,
 		widget.NewSeparator(),
@@ -168,6 +160,7 @@ func (u *ui) showNotes(b *model.Book) {
 			if pubErr != nil {
 				p.publicErr = pubErr.Error()
 			}
+			b.WereadNotes = len(anns)
 			b.PublicNotes = len(public)
 			p.selected = map[string]bool{}
 			for _, a := range anns {
@@ -177,13 +170,14 @@ func (u *ui) showNotes(b *model.Book) {
 			}
 			switch {
 			case len(anns) == 0 && len(public) == 0:
-				p.status.SetText("尚未拉取微信读书笔记。点“拉取笔记”获取我的笔记与书友公开内容。")
+				p.status.SetText("尚未同步笔记。使用工具栏“笔记同步”获取我的笔记与书友公开内容。")
 			case len(public) == 0 && pubErr != nil:
 				p.status.SetText(fmt.Sprintf("本地缓存 %d 条我的笔记；读取书友缓存失败：%v", len(anns), pubErr))
 			default:
 				p.status.SetText(fmt.Sprintf("本地缓存 %d 条我的笔记 · %d 条书友公开内容", len(anns), len(public)))
 			}
 			u.renderNotes(p)
+			u.updateBookDisplay(b)
 		})
 	}()
 }
@@ -203,6 +197,14 @@ func (u *ui) showSyncCenter() {
 	var dlg *dialog.CustomDialog
 	count := 0
 	for _, b := range u.catalog {
+		// Refresh counts from the caches when opening the center; a background
+		// catalog refresh may still be in flight after a pull.
+		if anns, err := u.svc.CachedNotes(b); err == nil {
+			b.WereadNotes = len(anns)
+		}
+		if public, err := u.svc.CachedPublicNotes(b); err == nil {
+			b.PublicNotes = len(public)
+		}
 		// Any book on the WeRead shelf may have cloud notes that have not
 		// been pulled yet, so the center must not require a local cache hit.
 		if !b.InWeRead && b.NotesCount == 0 && b.WereadNotes == 0 && b.PublicNotes == 0 && len(b.NewNotes) == 0 {
@@ -235,7 +237,7 @@ func (u *ui) showSyncCenter() {
 	if count == 0 {
 		rows.Add(widget.NewLabel("还没有笔记。\n在微信读书里划线，或在 Kindle 原生阅读器里写笔记后再来。"))
 	}
-	hint := widget.NewLabel("拉取只写本地；上传 Kindle 笔记会写入微信读书账号，需在笔记面板里二次确认。")
+	hint := widget.NewLabel("拉取只写本地；上传只写与云端不同的我的笔记，需在工具栏“笔记同步”中确认。")
 	hint.Wrapping = fyne.TextWrapWord
 	content := container.NewBorder(hint, nil, nil, nil, container.NewVScroll(rows))
 	content.Resize(fyne.NewSize(720, 420))
@@ -250,108 +252,6 @@ func (u *ui) showNotesForSelected() {
 		return
 	}
 	u.showNotes(u.selected)
-}
-
-func (u *ui) pullNotes(p *notesPanel) {
-	if p.book == nil || p.busy {
-		return
-	}
-	if !u.svc.HasSession() {
-		dialog.ShowInformation("微信读书未登录", "请先扫码登录，再拉取笔记。", u.win)
-		return
-	}
-	p.busy = true
-	p.publicErr = ""
-	p.status.SetText("正在从微信读书拉取我的笔记与书友公开内容…")
-	u.setNotesBusy(p, true)
-	book := p.book
-	gen := p.gen.Load()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-		defer cancel()
-		anns, pullErr := u.svc.PullNotes(ctx, book)
-		public, pubErr := u.svc.PullPublicNotes(ctx, book)
-		fyne.Do(func() {
-			if p.gen.Load() != gen {
-				return
-			}
-			p.busy = false
-			u.setNotesBusy(p, false)
-			var parts []string
-			if pullErr == nil {
-				p.anns = anns
-				p.selected = map[string]bool{}
-				for _, a := range anns {
-					if a.Uploadable() {
-						p.selected[a.Key] = true
-					}
-				}
-				book.WereadNotes = len(anns)
-				parts = append(parts, fmt.Sprintf("我的笔记 %d 条", len(anns)))
-			} else {
-				parts = append(parts, "我的笔记失败："+pullErr.Error())
-			}
-			if pubErr == nil || len(public) > 0 {
-				p.public = public
-				book.PublicNotes = len(public)
-				parts = append(parts, fmt.Sprintf("书友公开内容 %d 条", len(public)))
-			}
-			if pubErr != nil {
-				p.publicErr = pubErr.Error()
-				parts = append(parts, "书友内容警告："+pubErr.Error())
-			}
-			parts = append(parts, "原书未修改")
-			p.status.SetText(strings.Join(parts, " · "))
-			u.renderNotes(p)
-			u.refreshCatalog(false)
-		})
-	}()
-}
-
-// pullPublicNotes is the retry path for the read-only public tab.
-func (u *ui) pullPublicNotes(p *notesPanel) {
-	if p.book == nil || p.busy {
-		return
-	}
-	if !u.svc.HasSession() {
-		dialog.ShowInformation("微信读书未登录", "请先扫码登录，再拉取书友内容。", u.win)
-		return
-	}
-	p.busy = true
-	p.publicErr = ""
-	p.status.SetText("正在拉取书友公开内容…")
-	u.setNotesBusy(p, true)
-	book := p.book
-	gen := p.gen.Load()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		public, err := u.svc.PullPublicNotes(ctx, book)
-		fyne.Do(func() {
-			if p.gen.Load() != gen {
-				return
-			}
-			p.busy = false
-			u.setNotesBusy(p, false)
-			if err != nil {
-				p.publicErr = err.Error()
-				p.status.SetText("拉取书友内容警告：" + err.Error())
-				if len(public) == 0 {
-					u.renderNotes(p)
-					return
-				}
-			}
-			p.public = public
-			book.PublicNotes = len(public)
-			if err != nil {
-				p.status.SetText(fmt.Sprintf("已拉取 %d 条书友公开内容；警告：%v", len(public), err))
-			} else {
-				p.status.SetText(fmt.Sprintf("已拉取 %d 条书友公开内容（只读）", len(public)))
-			}
-			u.renderNotes(p)
-			u.refreshCatalog(false)
-		})
-	}()
 }
 
 func (u *ui) exportNotes(p *notesPanel) {
@@ -376,7 +276,7 @@ func (u *ui) sendNotesBook(p *notesPanel) {
 		anns = p.anns
 	}
 	if len(anns) == 0 && len(p.public) == 0 {
-		p.status.SetText("没有可生成的笔记；先拉取微信读书笔记或书友公开内容")
+		p.status.SetText("没有可生成的笔记；先用工具栏“笔记同步”拉取我的笔记或书友公开内容")
 		return
 	}
 	p.busy = true
@@ -420,13 +320,6 @@ func (u *ui) selectedNotes(p *notesPanel) []model.Annotation {
 }
 
 func (u *ui) setNotesBusy(p *notesPanel, busy bool) {
-	if p.pullBtn != nil {
-		if busy {
-			p.pullBtn.Disable()
-		} else {
-			p.pullBtn.Enable()
-		}
-	}
 	if p.bookBtn != nil {
 		if busy {
 			p.bookBtn.Disable()
@@ -454,13 +347,11 @@ func (u *ui) renderNotes(p *notesPanel) {
 
 func (u *ui) renderPublic(p *notesPanel) {
 	p.pubBox.Objects = p.pubBox.Objects[:0]
-	head := container.NewBorder(nil, nil, nil,
-		widget.NewButtonWithIcon("拉取书友内容", theme.DownloadIcon(), func() { u.pullPublicNotes(p) }),
-		widget.NewLabelWithStyle("只读公开内容 · 不进入上传队列", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
+	head := widget.NewLabelWithStyle("只读公开内容 · 不同步上传 · 使用工具栏“笔记同步”刷新", fyne.TextAlignLeading, fyne.TextStyle{Italic: true})
 	p.pubBox.Add(head)
 	p.pubBox.Add(widget.NewSeparator())
 	if len(p.public) == 0 {
-		text := "还没有书友公开内容。\n点“拉取书友内容”获取公开书评、热门划线和公开想法。"
+		text := "还没有书友公开内容。\n使用工具栏“笔记同步”获取公开书评、热门划线和公开想法。"
 		if p.publicErr != "" {
 			text += "\n上次拉取失败：" + p.publicErr
 		}
@@ -537,7 +428,7 @@ func (u *ui) renderPublic(p *notesPanel) {
 func (u *ui) renderWeRead(p *notesPanel) {
 	p.weBox.Objects = p.weBox.Objects[:0]
 	if len(p.anns) == 0 {
-		p.weBox.Add(widget.NewLabel("还没有拉取微信读书笔记。\n点下方“拉取笔记”获取划线与批注。"))
+		p.weBox.Add(widget.NewLabel("还没有同步我的笔记。\n使用工具栏“笔记同步”获取划线与批注。"))
 		p.weBox.Refresh()
 		return
 	}
@@ -654,13 +545,6 @@ func (u *ui) renderNotesSummary(p *notesPanel) {
 	}
 	n := len(u.selectedNotes(p))
 	p.summary.SetText(fmt.Sprintf("已选 %d 条我的笔记 · 我的 %d 条 · 书友 %d 条 · Kindle %d 条", n, len(p.anns), len(p.public), len(p.kindle)))
-	if p.uploadBtn != nil {
-		if p.book != nil && len(p.book.NewNotes) > 0 {
-			p.uploadBtn.Enable()
-		} else {
-			p.uploadBtn.Disable()
-		}
-	}
 }
 
 func (u *ui) applyNotesTheme() {
