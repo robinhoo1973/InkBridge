@@ -191,7 +191,7 @@ func (u *ui) build() {
 	topRight := container.NewHBox(u.loginChip, u.kindleChip)
 	top := container.NewBorder(nil, nil, topLeft, topRight)
 
-	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 238, gap: 8})
+	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 248, gap: 8})
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()
@@ -252,6 +252,7 @@ func (u *ui) toggleTheme() {
 	u.app.Settings().SetTheme(newInkTheme(variant))
 	u.app.Preferences().SetBool("dark", u.dark)
 	u.applyTheme()
+	applyWindowsTitleBar(u.win.Title(), u.dark)
 }
 
 func (u *ui) applyTheme() {

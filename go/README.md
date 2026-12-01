@@ -34,7 +34,7 @@ Ported with tests:
 
 Release status:
 
-- `v1.3.0-r1` adds read-only WeRead note pull, the GUI notes panel/sync
+- `v1.3.0-r2` adds read-only WeRead note pull, the GUI notes panel/sync
   center, and standalone “读书笔记” EPUB/AZW3 output. Linux deb/rpm/tar,
   Windows zip/setup (amd64/arm64), macOS app/dmg/pkg (arm64/amd64), source,
   MANIFEST and SHA256SUMS.
@@ -67,6 +67,9 @@ go build -o inkbridge-gui ./cmd/inkbridge-gui
 ./inkbridge --tui --root /media/$USER/Kindle
 ./inkbridge --gui --root /media/$USER/Kindle
 ```
+
+`v1.3.1` fixes short-row centering, two-line title overflow, and the Windows
+DWM titlebar lookup.
 
 `inkbridge` with no arguments launches the GUI when a display is available and
 detaches from the terminal; `--foreground` keeps it attached. `--tui` forces the

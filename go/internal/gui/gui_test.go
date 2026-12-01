@@ -174,7 +174,7 @@ func TestCardTitleIsTwoLinesMax(t *testing.T) {
 		t.Fatalf("title has %d lines: %q", len(lines), title)
 	}
 	for _, line := range lines {
-		if fyne.MeasureText(line, theme.TextSize(), fyne.TextStyle{}).Width > 132 {
+		if fyne.MeasureText(line, theme.TextSize(), fyne.TextStyle{}).Width > 122 {
 			t.Fatalf("line too wide: %q", line)
 		}
 	}
@@ -184,7 +184,7 @@ func TestNotesCountUsesCloudWhenKindleEmpty(t *testing.T) {
 	if got := notesCountText(&model.Book{WereadNotes: 3}); got != "云3" {
 		t.Fatalf("notes count = %q", got)
 	}
-	if got := notesCountText(&model.Book{NotesCount: 2, WereadNotes: 3}); got != "笔2云3" {
+	if got := notesCountText(&model.Book{NotesCount: 2, WereadNotes: 3}); got != "笔2" {
 		t.Fatalf("notes count = %q", got)
 	}
 }
@@ -216,7 +216,7 @@ func TestNotesPanelOpensAndCloses(t *testing.T) {
 }
 
 func TestCoverGridFillsWidth(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 238, gap: 8}
+	layout := &coverGridLayout{minWidth: 148, height: 248, gap: 8}
 	objects := make([]fyne.CanvasObject, 7)
 	for i := range objects {
 		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
@@ -226,5 +226,26 @@ func TestCoverGridFillsWidth(t *testing.T) {
 	right := last.Position().X + last.Size().Width
 	if right < 1099 || right > 1101 {
 		t.Fatalf("grid right edge = %v, want 1100", right)
+	}
+}
+
+func TestCoverGridCentersShortLastRow(t *testing.T) {
+	layout := &coverGridLayout{minWidth: 148, height: 248, gap: 8}
+	objects := make([]fyne.CanvasObject, 10)
+	for i := range objects {
+		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
+	}
+	layout.Layout(objects, fyne.NewSize(1100, 500))
+	// 7 columns: the last row has 3 cards and should be centered, not
+	// left-aligned with a 3-column hole on the right.
+	firstLast := objects[7]
+	last := objects[9]
+	left := firstLast.Position().X
+	right := last.Position().X + last.Size().Width
+	if left < 1 || right > 1099 {
+		t.Fatalf("last row edges = %v..%v", left, right)
+	}
+	if diff := (1100 - right) - left; diff < -1 || diff > 1 {
+		t.Fatalf("last row is not centered: left=%v right-margin=%v", left, 1100-right)
 	}
 }

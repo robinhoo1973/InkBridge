@@ -66,6 +66,11 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
+	// Card titles are already measured into at most two lines. Disable Fyne's
+	// extra wrapping so a long CJK title cannot grow to a third line and push
+	// the action row out of the card.
+	c.title.Wrapping = fyne.TextWrapOff
+	titleBox := container.NewGridWrap(fyne.NewSize(130, 42), c.title)
 
 	c.ko = newImageAction(cardIcon("koreader", true), cardIcon("koreader", false),
 		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
@@ -75,7 +80,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.showNotes(b) })
 
 	actions := container.NewCenter(container.NewHBox(c.ko, c.kindle, c.notesLabel, c.syncLabel))
-	inner := container.NewVBox(coverBox, c.title, actions)
+	inner := container.NewVBox(coverBox, titleBox, actions)
 	c.content = container.NewStack(c.bg, container.NewPadded(inner))
 	c.ExtendBaseWidget(c)
 	c.applyTheme()
@@ -98,7 +103,7 @@ func cardTitle(title string) string {
 
 func fitTitleLine(runes []rune) []rune {
 	for len(runes) > 0 {
-		if fyne.MeasureText(string(runes), theme.TextSize(), fyne.TextStyle{}).Width <= 132 {
+		if fyne.MeasureText(string(runes), theme.TextSize(), fyne.TextStyle{}).Width <= 122 {
 			break
 		}
 		runes = runes[:len(runes)-1]
@@ -124,9 +129,8 @@ func notesCountText(b *model.Book) string {
 	if b.NotesCount == 0 {
 		return "—"
 	}
-	if b.WereadNotes > 0 {
-		return fmt.Sprintf("笔%d云%d", b.NotesCount, b.WereadNotes)
-	}
+	// Keep the action row within a 148px card. The panel shows the cloud
+	// count; the card only needs a stable local count.
 	return fmt.Sprintf("笔%d", b.NotesCount)
 }
 
