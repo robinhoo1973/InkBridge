@@ -8,7 +8,7 @@ require (
 	github.com/mattn/go-runewidth v0.0.24
 	github.com/nsf/termbox-go v0.0.0-00010101000000-000000000000
 	github.com/robinhoo1973/go-azw3 v0.1.2
-	github.com/robinhoo1973/go-weread v0.1.4
+	github.com/robinhoo1973/go-weread v0.2.0
 	golang.org/x/image v0.24.0
 	golang.org/x/net v0.35.0
 	golang.org/x/text v0.22.0

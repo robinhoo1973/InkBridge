@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
@@ -188,13 +189,40 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 	root, cfg := a.Root, a.Config
 	a.mu.Unlock()
 	books, remote, _, err := library.RefreshLibrary(root, a.State, a.Ledger, session, cfg, withRemote && session != nil)
-	return library.BuildCatalog(root, books, remote, cfg), err
+	catalog := library.BuildCatalog(root, books, remote, cfg)
+	for _, b := range catalog {
+		if cached, loadErr := annotations.Load(a.Paths.StateDir, b.BookID); loadErr == nil {
+			b.WereadNotes = len(cached)
+		}
+	}
+	return catalog, err
 }
 
 // Refresh clippings and notes for an already loaded catalog.
 func (a *App) RefreshNotes(books []*model.Book) {
 	clips, _ := clippings.ReadFile(a.Paths.ClipFile(a.Root))
 	library.AttachNotes(books, clips, a.Ledger)
+}
+
+// KindleNotes returns all My Clippings entries for b, not only the upload
+// pending subset stored in Book.NewNotes.
+func (a *App) KindleNotes(b *model.Book) []*model.Clipping {
+	root := a.RootPath()
+	if root == "" {
+		return nil
+	}
+	clips, err := clippings.ReadFile(a.Paths.ClipFile(root))
+	if err != nil {
+		return nil
+	}
+	var out []*model.Clipping
+	for _, group := range clippings.GroupAndPair(clips) {
+		matched := clippings.MatchGroupToBook([]*model.Book{b}, group.Title, group.Author)
+		if matched != nil {
+			out = append(out, group.Items...)
+		}
+	}
+	return out
 }
 
 // Download builds the EPUB for b into the KOReader cache when mounted, or the
@@ -344,6 +372,87 @@ func copyAtomic(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// PullNotes fetches the current WeRead highlights and thoughts into the local
+// read-only cache and Markdown/JSON exports. It never edits the EPUB.
+func (a *App) PullNotes(ctx context.Context, b *model.Book) ([]model.Annotation, error) {
+	session := a.session()
+	if session == nil {
+		return nil, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	anns, err := annotations.Pull(session, b.BookID)
+	if err != nil {
+		return nil, err
+	}
+	if err := annotations.Save(a.Paths.StateDir, b.BookID, anns); err != nil {
+		return nil, err
+	}
+	if _, err := annotations.Export(a.Paths.NotesDir, b, anns); err != nil {
+		return nil, err
+	}
+	b.WereadNotes = len(anns)
+	return anns, nil
+}
+
+// CachedNotes reads the last pulled cloud notes without touching the network.
+func (a *App) CachedNotes(b *model.Book) ([]model.Annotation, error) {
+	return annotations.Load(a.Paths.StateDir, b.BookID)
+}
+
+// ExportCachedNotes writes Markdown/JSON for an explicit note list.
+func (a *App) ExportCachedNotes(b *model.Book, anns []model.Annotation) (string, error) {
+	return annotations.Export(a.Paths.NotesDir, b, anns)
+}
+
+// BuildNotesBook generates a standalone "读书笔记" EPUB and converts it to
+// AZW3. When a Kindle is mounted the AZW3 is copied to documents; otherwise it
+// stays in the staging directory. The original book and its .sdr are untouched.
+func (a *App) BuildNotesBook(ctx context.Context, b *model.Book, anns []model.Annotation) (string, error) {
+	if len(anns) == 0 {
+		var err error
+		anns, err = a.CachedNotes(b)
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(anns) == 0 {
+		return "", fmt.Errorf("没有可生成的微信读书笔记: %s", b.Title)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(a.Paths.NotesDir, 0o755); err != nil {
+		return "", err
+	}
+	epubPath := filepath.Join(a.Paths.NotesDir, b.BookID, "weread-notes.epub")
+	if err := epub.BuildNotesBook(b.BookID, b.Title, b.Author, epubPath, anns); err != nil {
+		return "", err
+	}
+	nb := &model.Book{
+		BookID:   b.BookID + "-notes",
+		Title:    b.Title + " - 读书笔记",
+		Author:   b.Author,
+		EPUBPath: epubPath,
+		Staged:   filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"),
+		Source:   "weread-notes",
+	}
+	if err := convert.ConvertBook(ctx, nb); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	root := a.Root
+	a.mu.Unlock()
+	if root != "" && root != NoKindleRoot {
+		if err := convert.CopyBookToShelf(nb, root); err != nil {
+			return nb.Staged, err
+		}
+		return nb.Shelf, nil
+	}
+	return nb.Staged, nil
 }
 
 // Notes exports the new clippings for b and persists the ledger.
