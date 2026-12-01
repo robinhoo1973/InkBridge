@@ -61,4 +61,6 @@ Calibre, Node, and weread-omni are no longer required or installed. The CLI/TUI
 binary is static and needs no external converter. Windows arm64 is cross-built
 with llvm-mingw.
 macOS ships an ad-hoc signed `.app` and `.dmg`; Developer ID signing and
-notarization remain a follow-up gate.
+notarization remain an optional follow-up. See `docs/ACCEPTANCE.md` and
+`tools/sign-windows.ps1` / `tools/sign-macos.sh` for the certificate-gated
+steps.

@@ -105,6 +105,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check Go runtime is Python-free
+        if: runner.os == 'Linux'
+        run: |
+          if grep -RInE 'exec\.Command\([^)]*python|inkbridge\.py' go --include='*.go'; then
+            echo "Go runtime must not launch Python" >&2
+            exit 1
+          fi
       - name: Install GUI headers (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
