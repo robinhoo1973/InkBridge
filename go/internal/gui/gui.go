@@ -180,7 +180,7 @@ func (u *ui) build() {
 	u.search = widget.NewEntry()
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
-	u.syncAllBtn = widget.NewButtonWithIcon("同步所有笔记", theme.MailSendIcon(), u.syncAll)
+	u.syncAllBtn = widget.NewButtonWithIcon("上传全部笔记", theme.MailSendIcon(), u.syncAll)
 	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.showSyncCenter)
 	toolbar := container.NewHBox(u.notesBtn, u.syncAllBtn, u.refreshBtn, widget.NewLabel("搜索:"),
 		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
