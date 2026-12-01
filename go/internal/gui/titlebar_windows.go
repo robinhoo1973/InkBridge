@@ -119,3 +119,17 @@ func styleWindowsTitleBar(hwnd uintptr, dark bool) {
 func dwmSet(hwnd uintptr, attr uint32, value unsafe.Pointer, size uint32) {
 	_, _, _ = procDwmSetWindowAttr.Call(hwnd, uintptr(attr), uintptr(value), uintptr(size))
 }
+
+func x11Available() bool               { return false }
+func stripNativeTitlebar(uintptr) bool { return false }
+func windowMinimize()                  {}
+func windowToggleMaximize()            {}
+func windowClose()                     {}
+func windowStartMove() bool            { return false }
+func windowStartResize(int)            {}
+func windowResizeBy(int, int, int)     {}
+func windowMoveBy(int, int)            {}
+func windowIsMaximized() bool          { return false }
+
+func windowBeginDrag()     {}
+func windowFollowPointer() {}

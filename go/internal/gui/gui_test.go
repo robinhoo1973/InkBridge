@@ -216,7 +216,7 @@ func TestNotesPanelOpensAndCloses(t *testing.T) {
 }
 
 func TestCoverGridFillsWidth(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 248, gap: 8}
+	layout := &coverGridLayout{minWidth: 148, height: 256, gap: 8}
 	objects := make([]fyne.CanvasObject, 7)
 	for i := range objects {
 		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
@@ -229,23 +229,14 @@ func TestCoverGridFillsWidth(t *testing.T) {
 	}
 }
 
-func TestCoverGridCentersShortLastRow(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 248, gap: 8}
-	objects := make([]fyne.CanvasObject, 10)
+func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
+	layout := &coverGridLayout{minWidth: 148, height: 256, gap: 8}
+	objects := make([]fyne.CanvasObject, 8)
 	for i := range objects {
 		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
 	}
 	layout.Layout(objects, fyne.NewSize(1100, 500))
-	// 7 columns: the last row has 3 cards and should be centered, not
-	// left-aligned with a 3-column hole on the right.
-	firstLast := objects[7]
-	last := objects[9]
-	left := firstLast.Position().X
-	right := last.Position().X + last.Size().Width
-	if left < 1 || right > 1099 {
-		t.Fatalf("last row edges = %v..%v", left, right)
-	}
-	if diff := (1100 - right) - left; diff < -1 || diff > 1 {
-		t.Fatalf("last row is not centered: left=%v right-margin=%v", left, 1100-right)
+	if got := objects[7].Position().X; got != 0 {
+		t.Fatalf("last row starts at %v, want left aligned at 0", got)
 	}
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Linux 自定义 titlebar 与卡片密度
+
+- Linux X11 去除原生窗口装饰，绘制 40px 自定义 titlebar：图标/标题、微信读书/Kindle chip、最小化/最大化/关闭、拖动、边缘缩放；Wayland/失败回退原生。
+- 书架改为 148px 最小卡宽、8px 间距、末行左对齐；卡片 256px 高，封面/标题/动作行留白固定。
+- 最大化图标切换为高对比恢复图标；主题切换同步更新。
+- 设计稿 `local/design/inkbridge-ui.html` 同步。
+
 ## 1.3.1 — 书架布局与 Windows 标题栏
 
 - 书架末行不足一列时居中排列，避免右侧固定空白；完整行仍铺满窗口宽度。

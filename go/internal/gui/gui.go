@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
@@ -52,6 +53,7 @@ func Run(opts service.Options) int {
 	}
 	defer svc.Close()
 
+	prepareLinuxTitlebar()
 	a := fyneapp.NewWithID("Kindle.WeRead.Sync.1")
 	dark := a.Preferences().BoolWithFallback("dark", a.Settings().ThemeVariant() == theme.VariantDark)
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("INKBRIDGE_THEME"))) {
@@ -88,6 +90,7 @@ func Run(opts service.Options) int {
 		// stack layout creates its renderer; stop it until a job needs it.
 		ui.progressInf.Stop()
 		applyWindowsTitleBar(win.Title(), ui.dark)
+		ui.tryCustomTitlebar()
 		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
 			ui.showLogin()
 		}
@@ -117,18 +120,27 @@ type ui struct {
 	catalog     []*model.Book
 	selected    *model.Book
 
-	loginChip    *chip
-	kindleChip   *chip
-	search       *widget.Entry
-	status       *widget.Label
-	progress     *widget.ProgressBar
-	progressInf  *widget.ProgressBarInfinite
-	progressHost *fyne.Container
-	detailBar    *widget.Label
-	bodyBg       *canvas.Rectangle
-	syncAllBtn   *widget.Button
-	notesBtn     *widget.Button
-	refreshBtn   *widget.Button
+	loginChip     *chip
+	kindleChip    *chip
+	customLogin   *chip
+	customKindle  *chip
+	legacyTop     fyne.CanvasObject
+	customTitle   fyne.CanvasObject
+	titleHost     *fyne.Container
+	customBarBg   *canvas.Rectangle
+	maxBtn        *widget.Button
+	maximized     bool
+	resizeOverlay *fyne.Container
+	search        *widget.Entry
+	status        *widget.Label
+	progress      *widget.ProgressBar
+	progressInf   *widget.ProgressBarInfinite
+	progressHost  *fyne.Container
+	detailBar     *widget.Label
+	bodyBg        *canvas.Rectangle
+	syncAllBtn    *widget.Button
+	notesBtn      *widget.Button
+	refreshBtn    *widget.Button
 
 	notes *notesPanel
 
@@ -189,13 +201,22 @@ func (u *ui) build() {
 	icon.SetMinSize(fyne.NewSize(24, 24))
 	topLeft := container.NewHBox(icon, title)
 	topRight := container.NewHBox(u.loginChip, u.kindleChip)
-	top := container.NewBorder(nil, nil, topLeft, topRight)
+	u.legacyTop = container.NewBorder(nil, nil, topLeft, topRight)
+	u.customTitle = u.buildCustomTitlebar()
+	u.titleHost = container.NewStack(u.legacyTop)
 
-	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 248, gap: 8})
+	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 256, gap: 8})
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()
-	u.catalogView = container.NewStack(container.NewPadded(container.NewVScroll(u.grid)), u.empty)
+	sidePad := func(width float32) fyne.CanvasObject {
+		r := canvas.NewRectangle(color.Transparent)
+		r.SetMinSize(fyne.NewSize(width, 1))
+		return r
+	}
+	u.catalogView = container.NewStack(container.NewPadded(container.NewBorder(
+		nil, nil, sidePad(4), sidePad(4), container.NewVScroll(u.grid),
+	)), u.empty)
 
 	u.detailBar = widget.NewLabel("选择一本书查看详情")
 	u.detailBar.Truncation = fyne.TextTruncateEllipsis
@@ -206,7 +227,7 @@ func (u *ui) build() {
 	u.progressInf.Hide()
 	u.progressHost = container.NewStack(u.progress)
 	progressBox := container.NewGridWrap(fyne.NewSize(190, 24), u.progressHost)
-	statusRow := container.NewBorder(nil, nil, u.status, progressBox)
+	statusRow := container.NewBorder(nil, nil, u.status, container.NewHBox(progressBox, newResizeSurface(u, 4)))
 	bottom := container.NewVBox(widget.NewSeparator(), u.detailBar, statusRow)
 
 	u.bodyBg = canvas.NewRectangle(hex("#0b1220"))
@@ -237,10 +258,13 @@ func (u *ui) build() {
 
 	u.updateDeviceChip()
 	u.applyTheme()
-	u.root = container.NewBorder(
-		container.NewVBox(top, toolbar, widget.NewSeparator()),
+	u.resizeOverlay = newResizeOverlay(u)
+	u.resizeOverlay.Hide()
+	base := container.NewBorder(
+		container.NewVBox(u.titleHost, toolbar, widget.NewSeparator()),
 		bottom, nil, nil, body,
 	)
+	u.root = container.NewStack(base, u.resizeOverlay)
 }
 
 func (u *ui) toggleTheme() {
@@ -275,6 +299,11 @@ func (u *ui) applyTheme() {
 	for _, card := range u.cards {
 		card.applyTheme()
 	}
+	if u.customBarBg != nil {
+		u.customBarBg.FillColor = theme.Color(theme.ColorNameBackground)
+		u.customBarBg.Refresh()
+	}
+	u.updateMaximizeIcon()
 	u.applyNotesTheme()
 }
 
@@ -282,10 +311,13 @@ func (u *ui) updateDeviceChip() {
 	if u.kindleChip == nil {
 		return
 	}
+	label, fill := "Kindle 已连接", hex("#15803d")
 	if u.svc.RootPath() == "" {
-		u.kindleChip.Set("Kindle 未连接", hex("#b91c1c"))
-	} else {
-		u.kindleChip.Set("Kindle 已连接", hex("#15803d"))
+		label, fill = "Kindle 未连接", hex("#b91c1c")
+	}
+	u.kindleChip.Set(label, fill)
+	if u.customKindle != nil {
+		u.customKindle.Set(label, fill)
 	}
 }
 
@@ -319,10 +351,13 @@ func (u *ui) updateLoginChip() {
 	if u.loginChip == nil {
 		return
 	}
-	if u.svc.HasSession() {
-		u.loginChip.Set("微信读书 已登录", hex("#15803d"))
-	} else {
-		u.loginChip.Set("微信读书 未登录", hex("#b45309"))
+	label, fill := "微信读书 已登录", hex("#15803d")
+	if !u.svc.HasSession() {
+		label, fill = "微信读书 未登录", hex("#b45309")
+	}
+	u.loginChip.Set(label, fill)
+	if u.customLogin != nil {
+		u.customLogin.Set(label, fill)
 	}
 }
 

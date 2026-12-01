@@ -25,21 +25,8 @@ func (l *coverGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	for i, obj := range objects {
 		row := i / cols
 		col := i % cols
-		remaining := len(objects) - row*cols
-		rowCount := cols
-		if remaining < rowCount {
-			rowCount = remaining
-		}
-		// A short last row is centered instead of left-aligned, which avoids
-		// a permanent right-hand hole when the book count is not a multiple
-		// of the column count. Full rows keep the full available width.
-		rowWidth := float32(rowCount)*cell + float32(rowCount-1)*l.gap
-		start := (size.Width - rowWidth) / 2
-		if start < 0 {
-			start = 0
-		}
 		obj.Resize(fyne.NewSize(cell, l.height))
-		obj.Move(fyne.NewPos(start+float32(col)*(cell+l.gap), float32(row)*(l.height+l.gap)))
+		obj.Move(fyne.NewPos(float32(col)*(cell+l.gap), float32(row)*(l.height+l.gap)))
 	}
 }
 

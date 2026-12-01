@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -70,7 +71,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	// extra wrapping so a long CJK title cannot grow to a third line and push
 	// the action row out of the card.
 	c.title.Wrapping = fyne.TextWrapOff
-	titleBox := container.NewGridWrap(fyne.NewSize(130, 42), c.title)
+	titleBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(130, 42), c.title))
 
 	c.ko = newImageAction(cardIcon("koreader", true), cardIcon("koreader", false),
 		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
@@ -79,12 +80,27 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.notesLabel = newTapLabel(notesCountText(b), theme.Color(theme.ColorNameForeground), func() { u.showNotes(b) })
 	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.showNotes(b) })
 
-	actions := container.NewCenter(container.NewHBox(c.ko, c.kindle, c.notesLabel, c.syncLabel))
-	inner := container.NewVBox(coverBox, titleBox, actions)
+	actions := container.NewCenter(container.NewHBox(
+		c.ko, c.kindle,
+		container.NewGridWrap(fyne.NewSize(34, 24), c.notesLabel),
+		container.NewGridWrap(fyne.NewSize(34, 24), c.syncLabel),
+	))
+	// Explicit spacers give the cover breathing room from the top border and
+	// keep the action row separated from the two-line title.
+	inner := container.New(
+		layout.NewCustomPaddedVBoxLayout(0),
+		cardSpacer(6), coverBox, cardSpacer(10), titleBox, cardSpacer(10), actions, cardSpacer(6),
+	)
 	c.content = container.NewStack(c.bg, container.NewPadded(inner))
 	c.ExtendBaseWidget(c)
 	c.applyTheme()
 	return c
+}
+
+func cardSpacer(height float32) fyne.CanvasObject {
+	r := canvas.NewRectangle(color.Transparent)
+	r.SetMinSize(fyne.NewSize(1, height))
+	return r
 }
 
 func cardTitle(title string) string {
@@ -124,14 +140,21 @@ func shortCardTitle(title string) string {
 
 func notesCountText(b *model.Book) string {
 	if b.NotesCount == 0 && b.WereadNotes > 0 {
-		return fmt.Sprintf("云%d", b.WereadNotes)
+		return shortCount("云", b.WereadNotes)
 	}
 	if b.NotesCount == 0 {
 		return "—"
 	}
 	// Keep the action row within a 148px card. The panel shows the cloud
 	// count; the card only needs a stable local count.
-	return fmt.Sprintf("笔%d", b.NotesCount)
+	return shortCount("笔", b.NotesCount)
+}
+
+func shortCount(prefix string, n int) string {
+	if n > 99 {
+		return prefix + "99+"
+	}
+	return fmt.Sprintf("%s%d", prefix, n)
 }
 
 func syncStateText(b *model.Book) string {
@@ -141,7 +164,7 @@ func syncStateText(b *model.Book) string {
 	if len(b.NewNotes) == 0 {
 		return "✓"
 	}
-	return fmt.Sprintf("待%d", len(b.NewNotes))
+	return shortCount("待", len(b.NewNotes))
 }
 
 // CreateRenderer implements fyne.Widget.
