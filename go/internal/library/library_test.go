@@ -19,7 +19,7 @@ func TestScanAndAttach(t *testing.T) {
 	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":2}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	docs := filepath.Join(root, "documents")
@@ -85,5 +85,24 @@ func TestBuildCatalog(t *testing.T) {
 	}
 	if merged == nil || !merged.InWeRead || merged.CoverURL != "cover" {
 		t.Fatalf("catalog = %#v", out)
+	}
+}
+
+func TestOldGeneratorMarksStale(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	cache := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "书名 - full.epub"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	books := ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
+	if len(books) != 1 || !books[0].Stale || books[0].Status != "有更新" {
+		t.Fatalf("old generator book = %#v", books)
 	}
 }

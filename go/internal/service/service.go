@@ -252,6 +252,14 @@ func (a *App) downloadNotes(ctx context.Context, b *model.Book, targetDir string
 	_ = epub.BuildNotesBook(b.BookID, b.Title, b.Author, notesEPUB, anns)
 }
 
+// generatedByCurrent reports whether the download directory was produced by
+// the current EPUB generator. Missing metadata is treated as stale so the
+// footnote fixes cannot be hidden behind an old cache.
+func generatedByCurrent(dir string) bool {
+	meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	return fmt.Sprint(meta["generator_version"]) == fmt.Sprint(epub.GeneratorVersion)
+}
+
 // Download builds the EPUB for b into the KOReader cache when mounted, or the
 // pi/state cache otherwise.
 func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, total int, label string)) (*model.Book, error) {
@@ -272,7 +280,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, err
 	}
 	out := filepath.Join(targetDir, convert.FatName(b.Title)+" - full.epub")
-	if b.EPUBPath == "" {
+	if b.EPUBPath == "" && generatedByCurrent(targetDir) {
 		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
 			b.EPUBPath = out
 			b.CacheDir = targetDir
@@ -282,7 +290,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 			return b, nil
 		}
 	}
-	if b.EPUBPath != "" && b.EPUBPath != out {
+	if b.EPUBPath != "" && b.EPUBPath != out && generatedByCurrent(filepath.Dir(b.EPUBPath)) {
 		if info, err := os.Stat(b.EPUBPath); err == nil && !info.IsDir() {
 			if err := copyAtomic(b.EPUBPath, out); err != nil {
 				return b, err
@@ -310,13 +318,15 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 	b.CacheDir = targetDir
 	b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 	b.Status = "待转换"
+	b.Stale = true
 	a.downloadNotes(ctx, b, targetDir)
 	return b, state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
 		"book_id": b.BookID, "title": b.Title, "author": b.Author,
 		"format": "epub", "cached_full_book": out, "cached_file": out,
 		"cached_chapters": map[string]any{}, "source": "weread-network",
 		"cover": b.CoverURL, "coverUrl": b.CoverURL,
-		"downloaded_at": time.Now().Unix(),
+		"generator_version": epub.GeneratorVersion,
+		"downloaded_at":     time.Now().Unix(),
 	})
 }
 
@@ -330,6 +340,15 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	}
 	if b.EPUBPath == "" {
 		return fmt.Errorf("请先下载: %s", b.Title)
+	}
+	if !generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+		if !a.HasSession() {
+			return fmt.Errorf("EPUB 由旧版本生成，请重新登录并下载: %s", b.Title)
+		}
+		if _, err := a.Download(ctx, b, progress); err != nil {
+			return err
+		}
+		b.Stale = true
 	}
 	if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
 		return err
@@ -349,6 +368,14 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
 		}
+	} else if !generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+		if !a.HasSession() {
+			return fmt.Errorf("EPUB 由旧版本生成，请重新登录并下载: %s", b.Title)
+		}
+		if _, err := a.Download(ctx, b, nil); err != nil {
+			return err
+		}
+		b.Stale = true
 	} else {
 		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
 	}

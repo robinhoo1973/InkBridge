@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/binary"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,6 +101,20 @@ func TestBuildFromWeRead(t *testing.T) {
 	// mimetype must be stored without compression (EPUB requirement).
 	if z.File[0].Method != zip.Store {
 		t.Fatalf("mimetype method = %d", z.File[0].Method)
+	}
+	for _, f := range z.File {
+		if f.Name != "OEBPS/content.opf" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if !strings.Contains(string(data), `name="inkbridge-generator"`) {
+			t.Fatalf("OPF missing generator marker: %s", data)
+		}
 	}
 }
 

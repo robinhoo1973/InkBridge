@@ -24,7 +24,7 @@ func newTestApp(t *testing.T) (*App, string, string) {
 	if err := os.WriteFile(epub, []byte("epub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者","generator_version":2}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := filepath.Join(dir, "state")
@@ -89,5 +89,27 @@ func TestDeleteKindleClearsState(t *testing.T) {
 	entry := books["b1"].(map[string]any)
 	if entry["shelf_size"] != nil {
 		t.Fatalf("shelf_size = %#v, want nil", entry["shelf_size"])
+	}
+}
+
+func TestGeneratedByCurrent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !generatedByCurrent(dir) {
+		t.Fatal("current generator not recognized")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if generatedByCurrent(dir) {
+		t.Fatal("old generator recognized as current")
+	}
+	if err := os.Remove(filepath.Join(dir, "metadata.json")); err != nil {
+		t.Fatal(err)
+	}
+	if generatedByCurrent(dir) {
+		t.Fatal("missing metadata recognized as current")
 	}
 }

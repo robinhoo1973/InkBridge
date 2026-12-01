@@ -46,13 +46,14 @@ type notesPanel struct {
 	bookBtn   *widget.Button
 	uploadBtn *widget.Button
 
-	book     *model.Book
-	anns     []model.Annotation
-	public   []model.Annotation
-	kindle   []*model.Clipping
-	selected map[string]bool
-	gen      atomic.Int64
-	busy     bool
+	book      *model.Book
+	anns      []model.Annotation
+	public    []model.Annotation
+	publicErr string
+	kindle    []*model.Clipping
+	selected  map[string]bool
+	gen       atomic.Int64
+	busy      bool
 }
 
 func (u *ui) buildNotesPanel() {
@@ -145,6 +146,7 @@ func (u *ui) showNotes(b *model.Book) {
 	p.selected = map[string]bool{}
 	p.anns = nil
 	p.public = nil
+	p.publicErr = ""
 	u.renderNotes(p)
 	p.overlay.Show()
 	p.overlay.Refresh()
@@ -162,6 +164,10 @@ func (u *ui) showNotes(b *model.Book) {
 			}
 			p.anns = anns
 			p.public = public
+			p.publicErr = ""
+			if pubErr != nil {
+				p.publicErr = pubErr.Error()
+			}
 			b.PublicNotes = len(public)
 			p.selected = map[string]bool{}
 			for _, a := range anns {
@@ -255,6 +261,7 @@ func (u *ui) pullNotes(p *notesPanel) {
 		return
 	}
 	p.busy = true
+	p.publicErr = ""
 	p.status.SetText("正在从微信读书拉取我的笔记与书友公开内容…")
 	u.setNotesBusy(p, true)
 	book := p.book
@@ -262,37 +269,39 @@ func (u *ui) pullNotes(p *notesPanel) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
-		anns, err := u.svc.PullNotes(ctx, book)
-		var public []model.Annotation
-		var pubErr error
-		if err == nil {
-			public, pubErr = u.svc.PullPublicNotes(ctx, book)
-		}
+		anns, pullErr := u.svc.PullNotes(ctx, book)
+		public, pubErr := u.svc.PullPublicNotes(ctx, book)
 		fyne.Do(func() {
 			if p.gen.Load() != gen {
 				return
 			}
 			p.busy = false
 			u.setNotesBusy(p, false)
-			if err != nil {
-				p.status.SetText("拉取我的笔记失败：" + err.Error())
-				return
-			}
-			p.anns = anns
-			p.public = public
-			p.selected = map[string]bool{}
-			for _, a := range anns {
-				if a.Uploadable() {
-					p.selected[a.Key] = true
+			var parts []string
+			if pullErr == nil {
+				p.anns = anns
+				p.selected = map[string]bool{}
+				for _, a := range anns {
+					if a.Uploadable() {
+						p.selected[a.Key] = true
+					}
 				}
+				book.WereadNotes = len(anns)
+				parts = append(parts, fmt.Sprintf("我的笔记 %d 条", len(anns)))
+			} else {
+				parts = append(parts, "我的笔记失败："+pullErr.Error())
 			}
-			status := fmt.Sprintf("已拉取 %d 条我的笔记 · %d 条书友公开内容；原书未修改", len(anns), len(public))
+			if pubErr == nil || len(public) > 0 {
+				p.public = public
+				book.PublicNotes = len(public)
+				parts = append(parts, fmt.Sprintf("书友公开内容 %d 条", len(public)))
+			}
 			if pubErr != nil {
-				status += "；书友内容警告：" + pubErr.Error()
+				p.publicErr = pubErr.Error()
+				parts = append(parts, "书友内容警告："+pubErr.Error())
 			}
-			p.status.SetText(status)
-			book.WereadNotes = len(anns)
-			book.PublicNotes = len(public)
+			parts = append(parts, "原书未修改")
+			p.status.SetText(strings.Join(parts, " · "))
 			u.renderNotes(p)
 			u.refreshCatalog(false)
 		})
@@ -309,6 +318,7 @@ func (u *ui) pullPublicNotes(p *notesPanel) {
 		return
 	}
 	p.busy = true
+	p.publicErr = ""
 	p.status.SetText("正在拉取书友公开内容…")
 	u.setNotesBusy(p, true)
 	book := p.book
@@ -324,6 +334,7 @@ func (u *ui) pullPublicNotes(p *notesPanel) {
 			p.busy = false
 			u.setNotesBusy(p, false)
 			if err != nil {
+				p.publicErr = err.Error()
 				p.status.SetText("拉取书友内容警告：" + err.Error())
 				if len(public) == 0 {
 					u.renderNotes(p)
@@ -449,7 +460,11 @@ func (u *ui) renderPublic(p *notesPanel) {
 	p.pubBox.Add(head)
 	p.pubBox.Add(widget.NewSeparator())
 	if len(p.public) == 0 {
-		msg := widget.NewLabel("还没有书友公开内容。\n点“拉取书友内容”获取公开书评、热门划线和公开想法。")
+		text := "还没有书友公开内容。\n点“拉取书友内容”获取公开书评、热门划线和公开想法。"
+		if p.publicErr != "" {
+			text += "\n上次拉取失败：" + p.publicErr
+		}
+		msg := widget.NewLabel(text)
 		msg.Wrapping = fyne.TextWrapWord
 		p.pubBox.Add(msg)
 		p.pubBox.Refresh()

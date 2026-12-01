@@ -47,7 +47,7 @@ func TestRunNotesLocal(t *testing.T) {
 	}
 	epub := filepath.Join(cache, "书名 - full.epub")
 	makeEPUB(t, epub)
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":2}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	docs := filepath.Join(root, "documents")

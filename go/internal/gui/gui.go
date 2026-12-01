@@ -961,15 +961,15 @@ func (u *ui) syncSelectedNotes() {
 func (u *ui) syncBoth(j *job) {
 	b := j.book
 	pulled, public := 0, 0
-	var publicErr error
+	var pullErr, publicErr error
 	if u.svc.HasSession() {
 		u.indeterminate("正在拉取微信读书笔记…")
 		anns, err := u.svc.PullNotes(j.ctx, b)
 		if err != nil {
-			u.jobError("拉取笔记失败", err)
-			return
+			pullErr = err
+		} else {
+			pulled = len(anns)
 		}
-		pulled = len(anns)
 		u.indeterminate("正在拉取书友公开内容…")
 		publicAnns, err := u.svc.PullPublicNotes(j.ctx, b)
 		if err != nil {
@@ -980,6 +980,12 @@ func (u *ui) syncBoth(j *job) {
 	warning := ""
 	if publicErr != nil {
 		warning = "；书友内容警告：" + publicErr.Error()
+	}
+	if pullErr != nil {
+		msg := fmt.Sprintf("拉取我的笔记失败：%v；书友公开内容 %d 条%s", pullErr, public, warning)
+		u.setStatus("%s", msg)
+		fyne.Do(func() { dialog.ShowError(fmt.Errorf("%s", msg), u.win) })
+		return
 	}
 	if u.svc.RootPath() == "" || b.Shelf == "" || len(b.NewNotes) == 0 {
 		u.setStatus("已拉取 %d 条我的笔记 · %d 条书友公开内容%s；没有待上传的 Kindle 笔记", pulled, public, warning)

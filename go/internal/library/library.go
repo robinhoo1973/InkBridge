@@ -10,6 +10,7 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/state"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
@@ -76,6 +77,7 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			}
 			entryState, _ := bookState[bid].(map[string]any)
 			applyStale(b, entryState)
+			applyGeneratorVersion(b, meta)
 			books = append(books, b)
 		}
 	}
@@ -97,19 +99,33 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				continue
 			}
 			epub := epubs[0]
-			title := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(epub), " - full.epub"), ".epub")
+			meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+			title := asString(meta["title"])
+			if title == "" {
+				title = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(epub), " - full.epub"), ".epub")
+			}
 			shelf := filepath.Join(root, "documents", convert.FatName(title)+".azw3")
 			b := &model.Book{
-				BookID: entry.Name(), Title: title, EPUBPath: epub, CacheDir: dir,
+				BookID: entry.Name(), Title: title, Author: asString(meta["author"]), EPUBPath: epub, CacheDir: dir,
 				Staged: filepath.Join(cfg.StageDir, entry.Name()+".azw3"),
 				Shelf:  existing(shelf), Source: "local", Format: "epub",
+				CoverURL: firstString(meta, "coverUrl", "cover"),
 			}
 			entryState, _ := bookState[entry.Name()].(map[string]any)
 			applyStale(b, entryState)
+			applyGeneratorVersion(b, meta)
 			books = append(books, b)
 		}
 	}
 	return books
+}
+
+func applyGeneratorVersion(b *model.Book, meta map[string]any) {
+	v := intValue(meta["generator_version"])
+	if v == nil || *v != int64(epub.GeneratorVersion) {
+		b.Stale = true
+		b.Status = "有更新"
+	}
 }
 
 func applyStale(b *model.Book, entry map[string]any) {

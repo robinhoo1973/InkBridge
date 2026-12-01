@@ -31,6 +31,11 @@ type Source interface {
 	Asset(rawURL, referer string) ([]byte, error)
 }
 
+// GeneratorVersion changes whenever the generated EPUB content must be
+// rebuilt (for example when note markers become footnotes). Cached EPUBs and
+// AZW3 files carrying an older value are treated as stale.
+const GeneratorVersion = 2
+
 // Options controls progress, cancellation, and diagnostics.
 type Options struct {
 	Context  context.Context
@@ -368,7 +373,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		`<dc:identifier id="id">` + bookUID + `</dc:identifier>` +
 		`<dc:title>` + xmlEscape(title) + `</dc:title>` +
 		`<dc:creator>` + xmlEscape(author) + `</dc:creator>` +
-		`<dc:language>zh-CN</dc:language><meta property="dcterms:modified">` +
+		`<dc:language>zh-CN</dc:language><meta name="inkbridge-generator" content="` + strconv.Itoa(GeneratorVersion) + `"/><meta property="dcterms:modified">` +
 		time.Now().UTC().Format("2006-01-02T15:04:05Z") + `</meta></metadata><manifest>` +
 		strings.Join(manifest, "") + `</manifest><spine>` + strings.Join(spine, "") + `</spine></package>`
 	if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "content.opf"), []byte(opf), 0o644); err != nil {
