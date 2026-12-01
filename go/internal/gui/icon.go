@@ -6,9 +6,72 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"sync"
 
 	"fyne.io/fyne/v2"
 )
+
+var (
+	cardIconMu    sync.Mutex
+	cardIconCache = map[string]fyne.Resource{}
+)
+
+// cardIcon draws the small KOReader/Kindle badge used on cover cards, matching
+// the Python rounded-square book icons.
+func cardIcon(kind string, active bool) fyne.Resource {
+	key := kind
+	if active {
+		key += "-on"
+	} else {
+		key += "-off"
+	}
+	cardIconMu.Lock()
+	defer cardIconMu.Unlock()
+	if res := cardIconCache[key]; res != nil {
+		return res
+	}
+	const size = 52
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	fill := color.NRGBA{R: 0xcb, G: 0xd5, B: 0xe1, A: 0xff}
+	if active && kind == "koreader" {
+		fill = color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff}
+	}
+	if active && kind == "kindle" {
+		fill = color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
+	}
+	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			if roundedInside(x, y, 0, 0, size, size, 12) {
+				img.Set(x, y, fill)
+			}
+		}
+	}
+	if kind == "koreader" {
+		fillPoly(img, white, [][2]int{{10, 14}, {22, 18}, {22, 40}, {10, 36}})
+		fillPoly(img, white, [][2]int{{42, 14}, {30, 18}, {30, 40}, {42, 36}})
+	} else {
+		for y := 10; y <= 40; y++ {
+			for x := 14; x <= 38; x++ {
+				if x <= 16 || x >= 36 || y <= 12 || y >= 38 {
+					img.Set(x, y, white)
+				}
+			}
+		}
+		for _, y := range []int{18, 24, 30} {
+			for x := 20; x <= 32; x++ {
+				img.Set(x, y, white)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	res := fyne.NewStaticResource(key+".png", buf.Bytes())
+	cardIconCache[key] = res
+	return res
+}
 
 // appIcon draws the InkBridge open-book mark without shipping a binary asset.
 func appIcon() fyne.Resource {

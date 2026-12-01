@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -91,7 +92,7 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	books := []*model.Book{
 		{
 			BookID: "b1", Title: "三体", Author: "刘慈欣", Status: "已转换",
-			OnKOReader: true, InWeRead: true,
+			OnKOReader: true, InWeRead: true, NotesCount: 1,
 			EPUBPath: filepath.Join(root, "koreader", "weread", "cache", "b1", "三体 - full.epub"),
 			Shelf:    filepath.Join(root, "documents", "三体.azw3"),
 			NewNotes: []*model.Clipping{{Text: "笔记"}},
@@ -121,19 +122,23 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	u.search.SetText("")
 	u.renderCatalog()
 	u.selectBook(books[0])
-	if u.koBtn.Text != "删除 KOReader 副本" || u.koBtn.Disabled() {
-		t.Fatalf("KOReader button = %q disabled=%v", u.koBtn.Text, u.koBtn.Disabled())
+	card := u.cards["b1"]
+	if card == nil {
+		t.Fatal("selected card missing")
 	}
-	if u.kindleBtn.Text != "删除 Kindle 文件" || u.kindleBtn.Disabled() {
-		t.Fatalf("Kindle button = %q disabled=%v", u.kindleBtn.Text, u.kindleBtn.Disabled())
+	if !card.ko.active || !card.kindle.active {
+		t.Fatalf("card actions = ko:%v kindle:%v", card.ko.active, card.kindle.active)
 	}
-	if u.notesBtn.Disabled() {
-		t.Fatal("notes button disabled with pending notes")
+	if card.notesLabel.text.Text != "笔1" || card.syncLabel.text.Text != "待1" {
+		t.Fatalf("card labels = %q / %q", card.notesLabel.text.Text, card.syncLabel.text.Text)
 	}
-	if u.detailTitle.Text != "三体" || u.detailAuthor.Text != "刘慈欣" {
-		t.Fatalf("detail = %q / %q", u.detailTitle.Text, u.detailAuthor.Text)
+	detail := u.detailBar.Text
+	for _, want := range []string{"三体", "刘慈欣", "KoReader: 已缓存", "Kindle: 已转换", "未同步1"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail %q missing %q", detail, want)
+		}
 	}
-	if !u.cards["b1"].selected {
+	if !card.selected {
 		t.Fatal("selected card not highlighted")
 	}
 

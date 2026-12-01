@@ -55,6 +55,12 @@ func Run(opts service.Options) int {
 
 	a := fyneapp.NewWithID("Kindle.WeRead.Sync.1")
 	dark := a.Preferences().BoolWithFallback("dark", a.Settings().ThemeVariant() == theme.VariantDark)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("INKBRIDGE_THEME"))) {
+	case "dark":
+		dark = true
+	case "light":
+		dark = false
+	}
 	variant := theme.VariantLight
 	if dark {
 		variant = theme.VariantDark
@@ -70,16 +76,19 @@ func Run(opts service.Options) int {
 	}
 	ui := newUI(a, win, svc)
 	ui.dark = dark
+	ui.applyTheme()
 	win.SetContent(ui.root)
-	win.Canvas().SetOnTypedKey(ui.handleKey)
-	win.Resize(fyne.NewSize(1100, 620))
+	win.Resize(fyne.NewSize(1180, 760))
 	win.SetCloseIntercept(func() {
 		ui.shutdown()
 		win.Close()
 	})
 	ui.start()
 	a.Lifecycle().SetOnStarted(func() {
-		if !ui.svc.HasSession() && os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
+		// The hidden infinite progress bar starts animating as soon as the
+		// stack layout creates its renderer; stop it until a job needs it.
+		ui.progressInf.Stop()
+		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
 			ui.showLogin()
 		}
 	})
@@ -108,21 +117,25 @@ type ui struct {
 	catalog     []*model.Book
 	selected    *model.Book
 
-	loginBtn    *widget.Button
-	settingsBtn *widget.Button
-	kindleChip  *canvas.Text
-	search      *widget.Entry
-	status      *widget.Label
-	progress    *widget.ProgressBar
+	loginChip    *chip
+	kindleChip   *chip
+	search       *widget.Entry
+	status       *widget.Label
+	progress     *widget.ProgressBar
+	progressInf  *widget.ProgressBarInfinite
+	progressHost *fyne.Container
+	detailBar    *widget.Label
+	bodyBg       *canvas.Rectangle
+	syncAllBtn   *widget.Button
+	refreshBtn   *widget.Button
 
-	detailCover  *canvas.Image
-	detailTitle  *widget.Label
-	detailAuthor *widget.Label
-	detailState  *widget.Label
-	detailNotes  *widget.Label
-	koBtn        *widget.Button
-	kindleBtn    *widget.Button
-	notesBtn     *widget.Button
+	loginOverlay fyne.CanvasObject
+	loginBg      *canvas.Rectangle
+	loginQR      *canvas.Image
+	loginStatus  *widget.Label
+	loginRetry   *widget.Button
+	loginHelp    *widget.Label
+	loginActive  bool
 
 	coverSem   chan struct{}
 	coverMu    sync.Mutex
@@ -138,7 +151,6 @@ type ui struct {
 
 	loginMu       sync.Mutex
 	login         *omni.LoginSession
-	loginD        *dialog.CustomDialog
 	loginStarting bool
 	mounting      bool
 	mountWarn     bool
@@ -157,76 +169,73 @@ func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
 }
 
 func (u *ui) build() {
-	u.loginBtn = widget.NewButtonWithIcon("未登录", theme.LoginIcon(), u.onLogin)
-	u.loginBtn.Importance = widget.HighImportance
-	u.kindleChip = canvas.NewText("Kindle 未连接", hex("#f87171"))
-	u.kindleChip.TextSize = 13
-	u.kindleChip.TextStyle = fyne.TextStyle{Bold: true}
+	u.loginChip = newChip("微信读书 未登录", hex("#b45309"), nil)
+	u.loginChip.Reserve("微信读书 未登录")
+	u.kindleChip = newChip("Kindle 未连接", hex("#b91c1c"), nil)
+	u.kindleChip.Reserve("Kindle 挂载失败")
+	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	u.search = widget.NewEntry()
-	u.search.SetPlaceHolder("搜索书名 / 作者")
 	u.search.OnChanged = func(string) { u.renderCatalog() }
-	refresh := widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
-	syncAll := widget.NewButtonWithIcon("同步全部笔记", theme.MailSendIcon(), u.syncAll)
-	u.settingsBtn = widget.NewButtonWithIcon("", theme.SettingsIcon(), u.showDoctor)
-	settings := u.settingsBtn
-	themeBtn := widget.NewButtonWithIcon("", theme.ColorChromaticIcon(), u.toggleTheme)
-	clearSearch := widget.NewButtonWithIcon("", theme.CancelIcon(), func() { u.search.SetText("") })
-	left := container.NewHBox(syncAll, refresh, widget.NewLabel("搜索:"),
-		container.NewGridWrap(fyne.NewSize(230, 36), u.search), clearSearch)
-	right := container.NewHBox(container.NewCenter(u.kindleChip), u.loginBtn, settings, themeBtn)
-	top := container.NewBorder(nil, nil, left, right)
+	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
+	u.syncAllBtn = widget.NewButtonWithIcon("同步所有笔记", theme.MailSendIcon(), u.syncAll)
+	toolbar := container.NewHBox(u.syncAllBtn, u.refreshBtn, widget.NewLabel("搜索:"),
+		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
+	icon := canvas.NewImageFromResource(appIcon())
+	icon.FillMode = canvas.ImageFillContain
+	icon.SetMinSize(fyne.NewSize(24, 24))
+	topLeft := container.NewHBox(icon, title)
+	topRight := container.NewHBox(u.loginChip, u.kindleChip)
+	top := container.NewBorder(nil, nil, topLeft, topRight)
 
-	u.grid = container.NewGridWrap(fyne.NewSize(180, 360))
+	u.grid = container.NewGridWrap(fyne.NewSize(148, 238))
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()
-	u.catalogView = container.NewStack(container.NewVScroll(u.grid), u.empty)
+	u.catalogView = container.NewStack(container.NewPadded(container.NewVScroll(u.grid)), u.empty)
 
-	u.detailCover = canvas.NewImageFromResource(theme.DocumentIcon())
-	u.detailCover.FillMode = canvas.ImageFillContain
-	u.detailCover.SetMinSize(fyne.NewSize(200, 240))
-	u.detailTitle = widget.NewLabelWithStyle("请选择一本书", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
-	u.detailTitle.Wrapping = fyne.TextWrapWord
-	u.detailAuthor = widget.NewLabel("")
-	u.detailAuthor.Alignment = fyne.TextAlignCenter
-	u.detailAuthor.Wrapping = fyne.TextWrapWord
-	u.detailState = widget.NewLabel("")
-	u.detailState.Alignment = fyne.TextAlignCenter
-	u.detailState.Wrapping = fyne.TextWrapWord
-	u.detailNotes = widget.NewLabel("")
-	u.detailNotes.Alignment = fyne.TextAlignCenter
-	u.detailNotes.Wrapping = fyne.TextWrapWord
-	u.koBtn = widget.NewButtonWithIcon("下载到 KOReader", theme.DownloadIcon(), func() { u.toggleKO(u.selected) })
-	u.kindleBtn = widget.NewButtonWithIcon("推送到 Kindle", theme.UploadIcon(), func() { u.toggleKindle(u.selected) })
-	u.notesBtn = widget.NewButtonWithIcon("同步笔记", theme.MailSendIcon(), func() { u.toggleNotes(u.selected) })
-	u.koBtn.Disable()
-	u.kindleBtn.Disable()
-	u.notesBtn.Disable()
-	detail := container.NewVBox(
-		u.detailCover,
-		u.detailTitle,
-		u.detailAuthor,
-		widget.NewSeparator(),
-		u.detailState,
-		u.detailNotes,
-		widget.NewSeparator(),
-		u.koBtn,
-		u.kindleBtn,
-		u.notesBtn,
-	)
-	split := container.NewHSplit(u.catalogView, container.NewVScroll(detail))
-	split.SetOffset(0.72)
-
-	u.status = widget.NewLabel("正在检查 Kindle…")
+	u.detailBar = widget.NewLabel("选择一本书查看详情")
+	u.detailBar.Truncation = fyne.TextTruncateEllipsis
+	u.status = widget.NewLabel("准备中…")
 	u.progress = widget.NewProgressBar()
 	u.progress.Hide()
-	hint := canvas.NewText("W 下载 · K 推送 · S 笔记 · R 刷新", theme.Color(theme.ColorNameDisabled))
-	hint.TextSize = 12
-	bottom := container.NewBorder(nil, nil, u.status, hint)
-	bottom = container.NewVBox(u.progress, bottom)
+	u.progressInf = widget.NewProgressBarInfinite()
+	u.progressInf.Hide()
+	u.progressHost = container.NewStack(u.progress)
+	progressBox := container.NewGridWrap(fyne.NewSize(190, 24), u.progressHost)
+	statusRow := container.NewBorder(nil, nil, u.status, progressBox)
+	bottom := container.NewVBox(widget.NewSeparator(), u.detailBar, statusRow)
+
+	u.bodyBg = canvas.NewRectangle(hex("#0b1220"))
+	u.loginBg = canvas.NewRectangle(hex("#0b1220"))
+	u.loginQR = canvas.NewImageFromImage(image.NewRGBA(image.Rect(0, 0, 320, 320)))
+	u.loginQR.FillMode = canvas.ImageFillContain
+	u.loginQR.SetMinSize(fyne.NewSize(320, 320))
+	u.loginStatus = widget.NewLabelWithStyle("正在获取微信读书登录二维码…", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	u.loginStatus.Wrapping = fyne.TextWrapWord
+	u.loginRetry = widget.NewButton("重新扫码", func() { u.beginLogin() })
+	u.loginRetry.Hide()
+	u.loginHelp = widget.NewLabel("")
+	u.loginHelp.Alignment = fyne.TextAlignCenter
+	u.loginHelp.Wrapping = fyne.TextWrapWord
+	hint := widget.NewLabel("用微信扫码；成功后自动进入书架。")
+	hint.Alignment = fyne.TextAlignCenter
+	loginContent := container.NewCenter(container.NewVBox(
+		u.loginStatus,
+		container.NewCenter(u.loginQR),
+		u.loginRetry,
+		u.loginHelp,
+		hint,
+	))
+	u.loginOverlay = container.NewStack(u.loginBg, loginContent)
+	u.loginOverlay.Hide()
+	body := container.NewStack(u.bodyBg, u.catalogView, u.loginOverlay)
 
 	u.updateDeviceChip()
-	u.root = container.NewBorder(top, bottom, nil, nil, split)
+	u.applyTheme()
+	u.root = container.NewBorder(
+		container.NewVBox(top, toolbar, widget.NewSeparator()),
+		bottom, nil, nil, body,
+	)
 }
 
 func (u *ui) toggleTheme() {
@@ -237,6 +246,26 @@ func (u *ui) toggleTheme() {
 	}
 	u.app.Settings().SetTheme(newInkTheme(variant))
 	u.app.Preferences().SetBool("dark", u.dark)
+	u.applyTheme()
+}
+
+func (u *ui) applyTheme() {
+	if u.bodyBg != nil {
+		fill := "#0b1220"
+		if !u.dark {
+			fill = "#f8fafc"
+		}
+		u.bodyBg.FillColor = hex(fill)
+		u.bodyBg.Refresh()
+	}
+	if u.loginBg != nil {
+		fill := "#0b1220"
+		if !u.dark {
+			fill = "#f8fafc"
+		}
+		u.loginBg.FillColor = hex(fill)
+		u.loginBg.Refresh()
+	}
 	for _, card := range u.cards {
 		card.applyTheme()
 	}
@@ -247,19 +276,18 @@ func (u *ui) updateDeviceChip() {
 		return
 	}
 	if u.svc.RootPath() == "" {
-		u.kindleChip.Text = "Kindle 未连接"
-		u.kindleChip.Color = hex("#f87171")
+		u.kindleChip.Set("Kindle 未连接", hex("#b91c1c"))
 	} else {
-		u.kindleChip.Text = "Kindle 已连接"
-		u.kindleChip.Color = hex("#4ade80")
+		u.kindleChip.Set("Kindle 已连接", hex("#15803d"))
 	}
-	u.kindleChip.Refresh()
 }
 
 func (u *ui) start() {
 	u.updateLoginChip()
 	u.updateDeviceChip()
-	u.refreshCatalog(u.svc.HasSession())
+	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
+		u.refreshCatalog(u.svc.HasSession())
+	}
 	go u.pollUSB()
 }
 
@@ -272,6 +300,7 @@ func (u *ui) shutdown() {
 		active.cancel()
 	}
 	u.loginMu.Lock()
+	u.loginActive = false
 	if u.login != nil {
 		u.login.Stop()
 		u.login = nil
@@ -279,35 +308,15 @@ func (u *ui) shutdown() {
 	u.loginMu.Unlock()
 }
 
-func (u *ui) handleKey(ev *fyne.KeyEvent) {
-	if entry, ok := u.win.Canvas().Focused().(*widget.Entry); ok && entry != nil {
+func (u *ui) updateLoginChip() {
+	if u.loginChip == nil {
 		return
 	}
-	switch ev.Name {
-	case fyne.KeyR:
-		u.refreshCatalog(true)
-	case fyne.KeyL:
-		u.onLogin()
-	case fyne.KeyW:
-		u.toggleKO(u.selected)
-	case fyne.KeyK:
-		u.toggleKindle(u.selected)
-	case fyne.KeyS:
-		u.toggleNotes(u.selected)
-	}
-}
-
-func (u *ui) updateLoginChip() {
-	text := "未登录"
-	icon := theme.LoginIcon()
 	if u.svc.HasSession() {
-		text = "已登录"
-		icon = theme.AccountIcon()
+		u.loginChip.Set("微信读书 已登录", hex("#15803d"))
+	} else {
+		u.loginChip.Set("微信读书 未登录", hex("#b45309"))
 	}
-	fyne.Do(func() {
-		u.loginBtn.SetText(text)
-		u.loginBtn.SetIcon(icon)
-	})
 }
 
 func (u *ui) setStatus(format string, args ...any) {
@@ -317,8 +326,15 @@ func (u *ui) setStatus(format string, args ...any) {
 
 func (u *ui) indeterminate(label string) {
 	fyne.Do(func() {
-		u.progress.Show()
-		u.progress.SetValue(0.55)
+		u.progress.Hide()
+		if u.progressInf != nil {
+			u.progressInf.Show()
+			u.progressInf.Start()
+			if u.progressHost != nil {
+				u.progressHost.Objects = []fyne.CanvasObject{u.progressInf}
+				u.progressHost.Refresh()
+			}
+		}
 		if label != "" {
 			u.status.SetText(label)
 		}
@@ -328,13 +344,54 @@ func (u *ui) indeterminate(label string) {
 func (u *ui) setProgress(done, total int, label string) {
 	fyne.Do(func() {
 		if total <= 0 {
-			u.progress.Hide()
+			u.hideProgress()
 			return
+		}
+		if u.progressInf != nil {
+			u.progressInf.Stop()
+			u.progressInf.Hide()
+		}
+		if u.progressHost != nil {
+			u.progressHost.Objects = []fyne.CanvasObject{u.progress}
+			u.progressHost.Refresh()
 		}
 		u.progress.Show()
 		u.progress.SetValue(float64(done) / float64(total))
-		if label != "" {
-			u.status.SetText(fmt.Sprintf("%s  %d/%d", label, done, total))
+		if total > 0 {
+			queue := ""
+			u.jobsMu.Lock()
+			if len(u.queued) > 0 {
+				queue = fmt.Sprintf("  ·  队列 %d", len(u.queued))
+			}
+			u.jobsMu.Unlock()
+			u.status.SetText(fmt.Sprintf("下载 EPUB %d/%d 章  %s%s", done, total, label, queue))
+		}
+	})
+}
+
+func (u *ui) hideProgress() {
+	if u.progressInf != nil {
+		u.progressInf.Stop()
+		u.progressInf.Hide()
+	}
+	u.progress.Hide()
+	if u.progressHost != nil {
+		u.progressHost.Objects = []fyne.CanvasObject{u.progress}
+		u.progressHost.Refresh()
+	}
+}
+
+func (u *ui) setBusy(busy bool) {
+	fyne.Do(func() {
+		if u.syncAllBtn == nil || u.refreshBtn == nil {
+			return
+		}
+		if busy {
+			u.syncAllBtn.Disable()
+			u.refreshBtn.Disable()
+		} else {
+			u.syncAllBtn.Enable()
+			u.refreshBtn.Enable()
 		}
 	})
 }
@@ -348,14 +405,16 @@ func (u *ui) refreshCatalog(withRemote bool) {
 		return
 	}
 	u.setStatus("正在读取书架…")
+	u.setBusy(true)
 	go func() {
 		books, err := u.svc.Catalog(withRemote)
 		fyne.Do(func() {
 			u.applyCatalog(books)
-			u.progress.Hide()
+			u.hideProgress()
+			u.setBusy(false)
 			if err != nil {
 				if weread.APIDisabled(err.Error()) {
-					u.setStatus("微信读书 API 未开启；请在设置中查看开通步骤")
+					u.setStatus("微信读书 API 未开启；请按弹窗提示开通")
 					if !u.apiHelpShown {
 						u.apiHelpShown = true
 						dialog.ShowInformation("微信读书 API 未开启", weread.APIHelp, u.win)
@@ -397,8 +456,7 @@ func (u *ui) renderCatalog() {
 		u.cards[b.BookID] = card
 		u.grid.Add(card)
 		u.loadCover(b, func(img image.Image) {
-			card.cover.Image = img
-			card.cover.Refresh()
+			card.showCover(img)
 		})
 	}
 	u.grid.Refresh()
@@ -412,9 +470,6 @@ func (u *ui) renderCatalog() {
 	} else {
 		u.empty.Hide()
 	}
-	if u.status != nil {
-		u.status.SetText(u.catalogStatus())
-	}
 	var keep *model.Book
 	for _, b := range filtered {
 		if b.BookID == selectedID {
@@ -424,6 +479,8 @@ func (u *ui) renderCatalog() {
 	}
 	if keep != nil {
 		u.selectBook(keep)
+	} else if len(filtered) > 0 {
+		u.selectBook(filtered[0])
 	} else {
 		u.selected = nil
 		u.showEmptyDetail()
@@ -431,98 +488,59 @@ func (u *ui) renderCatalog() {
 }
 
 func (u *ui) catalogStatus() string {
-	total := len(u.catalog)
-	query := strings.TrimSpace(u.search.Text)
-	if query == "" {
-		return fmt.Sprintf("共 %d 本；本地缓存与微信读书书架", total)
-	}
-	shown := 0
+	inWeRead := 0
 	for _, b := range u.catalog {
-		if strings.Contains(strings.ToLower(b.Title), strings.ToLower(query)) ||
-			strings.Contains(strings.ToLower(b.Author), strings.ToLower(query)) {
-			shown++
+		if b.InWeRead {
+			inWeRead++
 		}
 	}
-	return fmt.Sprintf("筛选 %d / 共 %d 本", shown, total)
+	if u.svc.RootPath() == "" {
+		return fmt.Sprintf("微信读书 %d 本；Kindle 未连接，本地状态暂不可用", inWeRead)
+	}
+	return fmt.Sprintf("微信读书 %d 本；Kindle 已连接", inWeRead)
 }
 
 func (u *ui) showEmptyDetail() {
-	u.detailTitle.SetText("请选择一本书")
-	u.detailAuthor.SetText("")
-	u.detailState.SetText("")
-	u.detailNotes.SetText("")
-	u.detailCover.Image = nil
-	u.detailCover.Resource = theme.DocumentIcon()
-	u.detailCover.Refresh()
-	u.koBtn.Disable()
-	u.kindleBtn.Disable()
-	u.notesBtn.Disable()
+	if u.detailBar != nil {
+		u.detailBar.SetText("选择一本书查看详情")
+	}
 }
 
 func (u *ui) selectBook(b *model.Book) {
 	u.selected = b
-	u.detailCover.Image = nil
-	u.detailCover.Resource = theme.DocumentIcon()
-	u.detailCover.Refresh()
 	for id, card := range u.cards {
 		card.setSelected(id == b.BookID)
 	}
-	u.detailTitle.SetText(b.Title)
-	u.detailAuthor.SetText(b.Author)
-	u.detailState.SetText(bookState(b))
-	notes := "笔记："
-	if b.NotesCount == 0 {
-		notes += "无"
-	} else {
-		notes += fmt.Sprintf("%d 条，新增 %d 条", b.NotesCount, len(b.NewNotes))
+	if u.detailBar != nil {
+		u.detailBar.SetText(bookDetailLine(b, u.svc.RootPath()))
 	}
-	u.detailNotes.SetText(notes)
-	root := u.svc.RootPath()
-	if u.isPending(b.BookID, "koreader") {
-		u.koBtn.SetText("取消 KOReader 下载")
-		u.koBtn.Enable()
-	} else if b.OnKOReader && root != "" {
-		u.koBtn.SetText("删除 KOReader 副本")
-		u.koBtn.Enable()
-	} else if root == "" && b.EPUBPath != "" {
-		u.koBtn.SetText("EPUB 已在本地（等待 Kindle）")
-		u.koBtn.Disable()
-	} else if root == "" {
-		u.koBtn.SetText("下载 EPUB 到本地")
-		u.koBtn.Enable()
-	} else {
-		u.koBtn.SetText("下载到 KOReader")
-		u.koBtn.Enable()
+}
+
+func bookDetailLine(b *model.Book, root string) string {
+	ko := "未下载"
+	if b.OnKOReader {
+		ko = "已缓存"
 	}
-	if u.isPending(b.BookID, "kindle") {
-		u.kindleBtn.SetText("取消 Kindle 任务")
-		u.kindleBtn.Enable()
-	} else if b.Shelf != "" && !b.Stale && root != "" {
-		u.kindleBtn.SetText("删除 Kindle 文件")
-		u.kindleBtn.Enable()
-	} else if root == "" {
-		u.kindleBtn.SetText("下载并转换为 AZW3")
-		u.kindleBtn.Enable()
-	} else {
-		u.kindleBtn.SetText("推送到 Kindle")
-		u.kindleBtn.Enable()
-	}
-	if u.isPending(b.BookID, "notes") {
-		u.notesBtn.SetText("取消笔记同步")
-		u.notesBtn.Enable()
-	} else if b.Shelf == "" || len(b.NewNotes) == 0 {
-		u.notesBtn.SetText("同步笔记")
-		u.notesBtn.Disable()
-	} else {
-		u.notesBtn.SetText("同步笔记")
-		u.notesBtn.Enable()
-	}
-	u.loadCover(b, func(img image.Image) {
-		if u.selected != nil && u.selected.BookID == b.BookID {
-			u.detailCover.Image = img
-			u.detailCover.Refresh()
+	kindle := "Kindle 未连接"
+	if root != "" {
+		kindle = b.Status
+		if kindle == "" {
+			kindle = "未下载"
 		}
-	})
+	}
+	sync := "—"
+	if b.NotesCount > 0 {
+		sync = "已同步"
+		if len(b.NewNotes) > 0 {
+			sync = fmt.Sprintf("未同步%d", len(b.NewNotes))
+		}
+	}
+	author := b.Author
+	if author == "" {
+		author = "—"
+	}
+	return fmt.Sprintf("%s  |  %s  |  KoReader: %s  |  Kindle: %s  |  笔记 %d 条  |  %s",
+		b.Title, author, ko, kindle, b.NotesCount, sync)
 }
 
 func (u *ui) loadCover(b *model.Book, apply func(image.Image)) {
@@ -598,7 +616,12 @@ func (u *ui) enqueue(b *model.Book, target, verb string) {
 	}
 	remaining := len(u.queued)
 	u.jobsMu.Unlock()
-	u.setStatus("%s：%s（队列 %d）", verb, b.Title, remaining)
+	if start {
+		u.setStatus("%s", verb)
+		u.setBusy(true)
+	} else {
+		u.setStatus("已加入队列（%d 项）：%s", remaining, verb)
+	}
 	u.selectBook(b)
 	if start {
 		go u.workerLoop()
@@ -611,6 +634,7 @@ func (u *ui) workerLoop() {
 		if len(u.queued) == 0 {
 			u.worker = false
 			u.jobsMu.Unlock()
+			u.setBusy(false)
 			return
 		}
 		j := u.queued[0]
@@ -618,6 +642,7 @@ func (u *ui) workerLoop() {
 		u.active = j
 		u.jobsMu.Unlock()
 
+		u.setBusy(true)
 		u.runJob(j)
 
 		u.jobsMu.Lock()
@@ -628,7 +653,7 @@ func (u *ui) workerLoop() {
 		if closed {
 			return
 		}
-		u.refreshCatalog(false)
+		u.refreshCatalog(true)
 	}
 }
 
@@ -636,12 +661,12 @@ func (u *ui) runJob(j *job) {
 	b := j.book
 	switch j.target {
 	case "koreader":
-		u.setStatus("正在下载到 KOReader：%s", b.Title)
+		u.setStatus("正在下载到 KoReader…%s", b.Title)
 		if _, err := u.svc.Download(j.ctx, b, u.setProgress); err != nil {
 			u.jobError("下载到 KOReader 失败", err)
 			return
 		}
-		u.setStatus("已下载到 KOReader：%s", b.Title)
+		u.setStatus("已下载到 KoReader: %s", b.Title)
 	case "kindle":
 		if u.svc.RootPath() == "" {
 			u.indeterminate("Kindle 未连接，正在下载并转换为 AZW3…")
@@ -650,11 +675,11 @@ func (u *ui) runJob(j *job) {
 				u.jobError("下载/转换失败", err)
 				return
 			}
-			u.setStatus("AZW3 已生成并暂存；连接 Kindle 后可推送：%s", b.Title)
+			u.setStatus("AZW3 已生成并暂存；连接 Kindle 后点击 Kindle 图标推送")
 			return
 		}
 		u.indeterminate("正在转换并推送到 Kindle…")
-		u.setStatus("正在转换并推送到 Kindle：%s", b.Title)
+		u.setStatus("正在转换并推送到 Kindle…")
 		if b.EPUBPath == "" {
 			if _, err := u.svc.Download(j.ctx, b, u.setProgress); err != nil {
 				u.jobError("下载失败", err)
@@ -667,13 +692,13 @@ func (u *ui) runJob(j *job) {
 		}
 		u.setStatus("已推送到 Kindle：%s", b.Title)
 	case "delete-koreader":
-		u.indeterminate("正在删除 KOReader 缓存…")
-		u.setStatus("正在删除 KOReader 缓存：%s", b.Title)
+		u.indeterminate("正在删除 KoReader 缓存…")
+		u.setStatus("正在删除 KoReader 缓存…")
 		if err := u.svc.DeleteKOReader(b); err != nil {
 			u.jobError("删除失败", err)
 			return
 		}
-		u.setStatus("已删除 KOReader 缓存：%s", b.Title)
+		u.setStatus("已删除 KoReader 缓存")
 	case "delete-kindle":
 		u.indeterminate("正在删除 Kindle 文件…")
 		u.setStatus("正在删除 Kindle 文件：%s", b.Title)
@@ -758,19 +783,24 @@ func (u *ui) toggleKO(b *model.Book) {
 	if u.toggleJob(b, "koreader") {
 		return
 	}
-	if u.svc.RootPath() == "" && b.EPUBPath != "" {
-		dialog.ShowInformation("EPUB 已在本地", "连接 Kindle 后再点击 KoReader 图标推送。", u.win)
+	root := u.svc.RootPath()
+	if root == "" && b.EPUBPath != "" {
+		u.setStatus("EPUB 已下载到本地；连接 Kindle 后点击 KoReader 图标推送")
 		return
 	}
-	if b.OnKOReader && b.EPUBPath != "" && u.svc.RootPath() != "" {
-		dialog.ShowConfirm("删除 KOReader 缓存", fmt.Sprintf("删除《%s》的 KOReader EPUB？", b.Title), func(ok bool) {
+	if b.OnKOReader && root != "" {
+		dialog.ShowConfirm("删除 KoReader 缓存", fmt.Sprintf("删除《%s》的 KoReader EPUB？", b.Title), func(ok bool) {
 			if ok {
-				u.enqueue(b, "delete-koreader", "正在删除")
+				u.enqueue(b, "delete-koreader", "正在删除 KoReader 缓存…")
 			}
 		}, u.win)
 		return
 	}
-	u.enqueue(b, "koreader", "正在加入下载列表")
+	if root == "" {
+		u.enqueue(b, "koreader", "Kindle 未连接，先下载 EPUB 到本地…")
+		return
+	}
+	u.enqueue(b, "koreader", "正在下载到 KoReader…")
 }
 
 func (u *ui) toggleKindle(b *model.Book) {
@@ -782,41 +812,64 @@ func (u *ui) toggleKindle(b *model.Book) {
 		return
 	}
 	if b.Shelf != "" && !b.Stale {
-		dialog.ShowConfirm("删除 Kindle 文件", fmt.Sprintf("删除《%s》的 Kindle AZW3 及 .sdr 阅读数据？", b.Title), func(ok bool) {
-			if ok {
-				u.enqueue(b, "delete-kindle", "正在删除")
-			}
-		}, u.win)
+		dialog.ShowConfirm("删除 Kindle 文件",
+			fmt.Sprintf("删除《%s》的 Kindle AZW3 及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
+			func(ok bool) {
+				if ok {
+					u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
+				}
+			}, u.win)
 		return
 	}
-	u.enqueue(b, "kindle", "正在加入下载列表")
+	if u.svc.RootPath() == "" {
+		u.enqueue(b, "kindle", "Kindle 未连接，先下载并转换为 AZW3…")
+		return
+	}
+	u.enqueue(b, "kindle", "正在转换并推送到 Kindle…")
 }
 
 func (u *ui) toggleNotes(b *model.Book) {
 	if b == nil {
 		return
 	}
+	u.selectBook(b)
+	if u.svc.RootPath() == "" {
+		dialog.ShowInformation("Kindle 未连接", "请先连接 Kindle USB。", u.win)
+		return
+	}
 	if b.Shelf == "" {
 		dialog.ShowInformation("没有 Kindle 文件", "Kindle 原生书架没有该书；先推送到 Kindle。", u.win)
 		return
 	}
-	if b.EPUBPath == "" {
-		dialog.ShowError(fmt.Errorf("缺少 EPUB，无法定位笔记章节；请先下载"), u.win)
+	if b.NotesCount == 0 {
+		dialog.ShowInformation("没有笔记", "没有 Kindle 笔记；需先在原生阅读器划线或写笔记。", u.win)
 		return
 	}
 	if len(b.NewNotes) == 0 {
-		dialog.ShowInformation("没有新笔记", "这本书的笔记都已同步，或还没有在 Kindle 上划线。", u.win)
+		dialog.ShowInformation("没有新笔记", "这本书的笔记都已同步。", u.win)
 		return
 	}
-	verb := "导出"
-	if u.svc.HasSession() {
-		verb = "上传"
+	if b.EPUBPath == "" {
+		dialog.ShowError(fmt.Errorf("无法定位笔记章节。"), u.win)
+		return
 	}
-	dialog.ShowConfirm("同步笔记", fmt.Sprintf("%s %d 条新笔记？", verb, len(b.NewNotes)), func(ok bool) {
+	if !u.requireUploadLogin() {
+		return
+	}
+	dialog.ShowConfirm("同步笔记", fmt.Sprintf("上传 %d 条新笔记到微信读书？", len(b.NewNotes)), func(ok bool) {
 		if ok {
-			u.enqueue(b, "notes", "正在同步笔记")
+			u.enqueue(b, "notes", "正在同步笔记…")
 		}
 	}, u.win)
+}
+
+func (u *ui) requireUploadLogin() bool {
+	if omni.LoggedIn(u.svc.Paths.StateDir) {
+		return true
+	}
+	dialog.ShowInformation("微信读书未登录", "请先扫码登录，再上传笔记。", u.win)
+	u.showLogin()
+	return false
 }
 
 func (u *ui) syncAll() {
@@ -824,9 +877,7 @@ func (u *ui) syncAll() {
 		dialog.ShowInformation("Kindle 未连接", "请先连接 Kindle USB。", u.win)
 		return
 	}
-	if !u.svc.HasSession() {
-		dialog.ShowInformation("微信读书未登录", "请先扫码登录，再同步笔记。", u.win)
-		u.showLogin()
+	if !u.requireUploadLogin() {
 		return
 	}
 	candidates := make([]*model.Book, 0)
@@ -846,7 +897,7 @@ func (u *ui) syncAll() {
 			return
 		}
 		for _, b := range candidates {
-			u.enqueue(b, "notes", "正在同步笔记")
+			u.enqueue(b, "notes", "正在同步笔记…")
 		}
 	}, u.win)
 }
@@ -867,42 +918,25 @@ func (u *ui) onLogin() {
 
 func (u *ui) showLogin() {
 	u.loginMu.Lock()
-	if u.login != nil || u.loginStarting {
+	if u.loginActive {
 		u.loginMu.Unlock()
 		return
 	}
+	u.loginActive = true
 	u.loginMu.Unlock()
-
-	qr := canvas.NewImageFromImage(image.NewRGBA(image.Rect(0, 0, 320, 320)))
-	qr.FillMode = canvas.ImageFillContain
-	qr.SetMinSize(fyne.NewSize(320, 320))
-	status := widget.NewLabel("正在获取微信读书登录二维码…")
-	status.Wrapping = fyne.TextWrapWord
-	retry := widget.NewButton("重新扫码", nil)
-	retry.Hide()
-	help := widget.NewLabel("")
-	retry.OnTapped = func() { u.beginLogin(qr, status, retry, help) }
-	help.Wrapping = fyne.TextWrapWord
-	content := container.NewVBox(status, container.NewCenter(qr), retry, help)
-	d := dialog.NewCustom("微信读书扫码登录", "关闭", content, u.win)
-	d.SetOnClosed(func() {
-		u.loginMu.Lock()
-		if u.login != nil {
-			u.login.Stop()
-			u.login = nil
-		}
-		u.loginD = nil
-		u.loginStarting = false
-		u.loginMu.Unlock()
-	})
-	u.loginMu.Lock()
-	u.loginD = d
-	u.loginMu.Unlock()
-	d.Show()
-	u.beginLogin(qr, status, retry, help)
+	u.loginChip.Set("微信读书 未登录", hex("#b45309"))
+	u.loginStatus.SetText("正在获取微信读书登录二维码…")
+	u.loginRetry.Hide()
+	u.loginHelp.SetText("")
+	u.loginQR.Image = image.NewRGBA(image.Rect(0, 0, 320, 320))
+	u.loginQR.Show()
+	u.loginQR.Refresh()
+	u.catalogView.Hide()
+	u.loginOverlay.Show()
+	u.beginLogin()
 }
 
-func (u *ui) beginLogin(qr *canvas.Image, status *widget.Label, retry *widget.Button, help *widget.Label) {
+func (u *ui) beginLogin() {
 	u.loginMu.Lock()
 	if u.login != nil || u.loginStarting {
 		u.loginMu.Unlock()
@@ -910,42 +944,39 @@ func (u *ui) beginLogin(qr *canvas.Image, status *widget.Label, retry *widget.Bu
 	}
 	u.loginStarting = true
 	u.loginMu.Unlock()
-	if retry != nil {
-		retry.Hide()
-	}
-	if help != nil {
-		help.SetText("")
-	}
-	status.SetText("正在获取微信读书登录二维码…")
+	u.loginRetry.Hide()
+	u.loginHelp.SetText("")
+	u.loginQR.Image = image.NewRGBA(image.Rect(0, 0, 320, 320))
+	u.loginQR.Show()
+	u.loginQR.Refresh()
+	u.loginStatus.SetText("正在获取微信读书登录二维码…")
 	go func() {
 		login, err := u.svc.StartLogin()
 		fyne.Do(func() {
 			u.loginMu.Lock()
 			u.loginStarting = false
-			closed := u.loginD == nil
-			if !closed && err == nil {
+			active := u.loginActive
+			if active && err == nil {
 				u.login = login
 			}
 			u.loginMu.Unlock()
-			if closed {
+			if !active {
 				if login != nil {
 					login.Stop()
 				}
 				return
 			}
 			if err != nil {
-				status.SetText("登录启动失败：" + err.Error())
-				if retry != nil {
-					retry.Show()
-				}
+				u.loginStatus.SetText("登录启动失败：" + err.Error())
+				u.loginRetry.Show()
 				return
 			}
-			go u.pollLogin(login, qr, status, retry, help)
+			go u.pollLogin(login)
 		})
 	}()
 }
 
-func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widget.Label, retry *widget.Button, help *widget.Label) {
+func (u *ui) pollLogin(login *omni.LoginSession) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	timeout := time.NewTimer(180 * time.Second)
 	defer ticker.Stop()
@@ -960,7 +991,7 @@ func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widge
 				u.login = nil
 			}
 			u.loginMu.Unlock()
-			u.loginFailed("登录超时（180 秒）。请重试。", status, retry, help)
+			u.loginFailed("登录超时（180 秒）。请重试。")
 			return
 		case <-ticker.C:
 			lines := login.QR()
@@ -969,9 +1000,10 @@ func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widge
 				img := qrImage(lines)
 				if img != nil {
 					fyne.Do(func() {
-						qr.Image = img
-						qr.Refresh()
-						status.SetText("微信扫码登录，成功后自动继续")
+						u.loginQR.Image = img
+						u.loginQR.Show()
+						u.loginQR.Refresh()
+						u.loginStatus.SetText("微信扫码登录，成功后自动继续")
 					})
 				}
 			}
@@ -979,7 +1011,7 @@ func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widge
 			case <-login.Done():
 				err := login.Err()
 				u.loginMu.Lock()
-				still := u.login == login
+				still := u.loginActive && u.login == login
 				if still {
 					u.login = nil
 				}
@@ -990,20 +1022,32 @@ func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widge
 				if err == nil {
 					fyne.Do(func() {
 						u.loginMu.Lock()
-						if u.loginD != nil {
-							u.loginD.Hide()
-							u.loginD = nil
-						}
+						u.loginActive = false
 						u.loginMu.Unlock()
-						u.svc.ReloadSession()
-						u.updateLoginChip()
-						u.setStatus("登录成功，正在刷新书架…")
-						u.refreshCatalog(true)
+						u.loginOverlay.Hide()
+						u.catalogView.Show()
+						u.loginChip.Set("微信读书 已登录", hex("#15803d"))
+						u.setStatus("登录成功，正在读取微信读书书架…")
 					})
+					go func() {
+						u.svc.ReloadSession()
+						fyne.Do(func() {
+							u.updateLoginChip()
+							if u.svc.HasSession() {
+								u.refreshCatalog(true)
+								return
+							}
+							u.loginMu.Lock()
+							u.loginActive = true
+							u.loginMu.Unlock()
+							u.catalogView.Hide()
+							u.loginOverlay.Show()
+							u.loginFailed("登录成功，但登录态加载失败；请重新扫码")
+						})
+					}()
 					return
 				}
-				detail := login.ErrorText()
-				u.loginFailed(detail, status, retry, help)
+				u.loginFailed(login.ErrorText())
 				return
 			default:
 			}
@@ -1011,23 +1055,20 @@ func (u *ui) pollLogin(login *omni.LoginSession, qr *canvas.Image, status *widge
 	}
 }
 
-func (u *ui) loginFailed(detail string, status *widget.Label, retry *widget.Button, help *widget.Label) {
+func (u *ui) loginFailed(detail string) {
 	api := weread.APIDisabled(detail)
+	msg := strings.TrimSpace(detail)
+	if msg == "" {
+		msg = "weread-omni 返回非零退出码"
+	}
 	fyne.Do(func() {
+		u.loginStatus.SetText("登录失败；可重试")
+		u.loginQR.Hide()
+		u.loginHelp.SetText("登录失败\n\n" + msg + "\n\n点击「重新扫码」")
+		u.loginRetry.Show()
 		if api {
-			status.SetText("微信读书 API 未开启；请按提示开通后重试")
-			help.SetText("开通步骤已弹出；完成后点击「重新扫码」。")
+			u.loginStatus.SetText("微信读书 API 未开启；请按提示开通后重试")
 			dialog.ShowInformation("微信读书 API 未开启", weread.APIHelp, u.win)
-		} else {
-			msg := strings.TrimSpace(detail)
-			if msg == "" {
-				msg = "weread-omni 返回非零退出码"
-			}
-			status.SetText("登录失败；可重试\n" + msg)
-			help.SetText(msg)
-		}
-		if retry != nil {
-			retry.Show()
 		}
 	})
 }
@@ -1115,6 +1156,7 @@ func (u *ui) pollUSB() {
 		}
 		part, ok := kindle.FindPartition()
 		if !ok {
+			fyne.Do(u.updateDeviceChip)
 			continue
 		}
 		if part.Mount != "" {
@@ -1142,6 +1184,7 @@ func (u *ui) pollUSB() {
 			continue
 		}
 		u.setStatus("检测到 Kindle，正在挂载…")
+		fyne.Do(func() { u.kindleChip.Set("Kindle 连接中…", hex("#b45309")) })
 		go func() {
 			root, mounted, err := kindle.EnsureMounted()
 			fyne.Do(func() {
@@ -1153,6 +1196,7 @@ func (u *ui) pollUSB() {
 				}
 				u.jobsMu.Unlock()
 				if err != nil {
+					u.kindleChip.Set("Kindle 挂载失败", hex("#b91c1c"))
 					if warn {
 						dialog.ShowError(fmt.Errorf("挂载 Kindle 失败：%w", err), u.win)
 					}
@@ -1194,7 +1238,6 @@ func (u *ui) showDoctor() {
 							dialog.ShowError(err, u.win)
 							return
 						}
-						u.settingsBtn.SetIcon(theme.SettingsIcon())
 						u.status.SetText(u.catalogStatus())
 						dialog.ShowInformation("安装完成", "依赖已检查/安装。", u.win)
 					})

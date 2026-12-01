@@ -1,6 +1,10 @@
 package gui
 
 import (
+	"fmt"
+	"image"
+	"image/color"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
@@ -11,69 +15,111 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
-// bookCard is a tappable cover card used by the catalog grid.
+// bookCard is a tappable cover card used by the catalog grid. It mirrors the
+// Python card: cover, two-line title, KOReader/Kindle/notes actions.
 type bookCard struct {
 	widget.BaseWidget
-	ui       *ui
-	book     *model.Book
-	cover    *canvas.Image
-	bg       *canvas.Rectangle
-	content  fyne.CanvasObject
-	selected bool
+	ui          *ui
+	book        *model.Book
+	cover       *canvas.Image
+	coverBg     *canvas.Rectangle
+	coverText   *canvas.Text
+	coverTitle  *canvas.Text
+	placeholder fyne.CanvasObject
+	bg          *canvas.Rectangle
+	title       *widget.Label
+	ko          *iconAction
+	kindle      *iconAction
+	notesLabel  *tapLabel
+	syncLabel   *tapLabel
+	content     fyne.CanvasObject
+	selected    bool
 }
 
 func newBookCard(u *ui, b *model.Book) *bookCard {
 	c := &bookCard{ui: u, book: b}
 	c.bg = canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
 	c.bg.CornerRadius = 8
-	c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
-	c.bg.StrokeWidth = 0
+	c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
+	c.bg.StrokeWidth = 1
 
-	c.cover = canvas.NewImageFromResource(theme.DocumentIcon())
+	c.cover = canvas.NewImageFromImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 	c.cover.FillMode = canvas.ImageFillContain
-	c.cover.SetMinSize(fyne.NewSize(142, 190))
+	c.cover.SetMinSize(fyne.NewSize(112, 150))
 	c.cover.CornerRadius = 4
+	c.cover.Hide()
+	c.coverBg = canvas.NewRectangle(hex("#1e3a8a"))
+	c.coverBg.SetMinSize(fyne.NewSize(112, 150))
+	c.coverBg.CornerRadius = 4
+	c.coverText = canvas.NewText("书", color.White)
+	c.coverText.TextSize = 30
+	c.coverText.Alignment = fyne.TextAlignCenter
+	c.coverTitle = canvas.NewText(shortCardTitle(b.Title), theme.Color(theme.ColorNameDisabled))
+	c.coverTitle.TextSize = 10
+	c.coverTitle.Alignment = fyne.TextAlignCenter
+	placeholderText := container.NewVBox(
+		container.NewCenter(c.coverText),
+		container.NewCenter(c.coverTitle),
+	)
+	c.placeholder = container.NewStack(c.coverBg, container.NewCenter(placeholderText))
+	coverBox := container.NewStack(c.placeholder, c.cover)
 
-	title := widget.NewLabel(b.Title)
-	title.Truncation = fyne.TextTruncateEllipsis
-	title.TextStyle = fyne.TextStyle{Bold: true}
-	author := widget.NewLabel(b.Author)
-	author.Truncation = fyne.TextTruncateEllipsis
-	author.TextStyle = fyne.TextStyle{Italic: true}
-	ko := widget.NewButtonWithIcon("", theme.DownloadIcon(), func() { u.toggleKO(b) })
-	ko.Importance = widget.MediumImportance
-	if b.OnKOReader {
-		ko.Importance = widget.HighImportance
-	}
-	kindle := widget.NewButtonWithIcon("", theme.UploadIcon(), func() { u.toggleKindle(b) })
-	kindle.Importance = widget.MediumImportance
-	if b.Shelf != "" && !b.Stale {
-		kindle.Importance = widget.HighImportance
-	}
-	notes := widget.NewButtonWithIcon("", theme.MailSendIcon(), func() { u.toggleNotes(b) })
-	notes.Importance = widget.MediumImportance
-	if len(b.NewNotes) > 0 {
-		notes.Importance = widget.HighImportance
-	}
-	if len(b.NewNotes) == 0 {
-		notes.Disable()
-	}
-	actions := container.NewGridWithColumns(3, ko, kindle, notes)
-	status := widget.NewLabel(b.Status)
-	status.Alignment = fyne.TextAlignCenter
-	status.Truncation = fyne.TextTruncateEllipsis
+	c.title = widget.NewLabel(cardTitle(b.Title))
+	c.title.Alignment = fyne.TextAlignCenter
+	c.title.Wrapping = fyne.TextWrapWord
 
-	inner := container.NewVBox(c.cover, title, author, actions, status)
+	c.ko = newImageAction(cardIcon("koreader", true), cardIcon("koreader", false),
+		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
+	c.kindle = newImageAction(cardIcon("kindle", true), cardIcon("kindle", false),
+		b.Shelf != "", hex("#f59e0b"), func() { u.toggleKindle(b) })
+	c.notesLabel = newTapLabel(notesCountText(b), theme.Color(theme.ColorNameForeground), func() { u.toggleNotes(b) })
+	c.syncLabel = newTapLabel(syncStateText(b), theme.Color(theme.ColorNameDisabled), func() { u.toggleNotes(b) })
+
+	actions := container.NewCenter(container.NewHBox(c.ko, c.kindle, c.notesLabel, c.syncLabel))
+	inner := container.NewVBox(coverBox, c.title, actions)
 	c.content = container.NewStack(c.bg, container.NewPadded(inner))
 	c.ExtendBaseWidget(c)
+	c.applyTheme()
 	return c
 }
 
-func mark(ok bool) string {
-	if ok {
+func cardTitle(title string) string {
+	runes := []rune(title)
+	for len(runes) > 0 {
+		if fyne.MeasureText(string(runes), theme.TextSize(), fyne.TextStyle{}).Width <= 264 {
+			return string(runes)
+		}
+		runes = runes[:len(runes)-1]
+	}
+	return ""
+}
+
+func shortCardTitle(title string) string {
+	runes := []rune(title)
+	for len(runes) > 0 {
+		if fyne.MeasureText(string(runes), 10, fyne.TextStyle{}).Width <= 104 {
+			return string(runes)
+		}
+		runes = runes[:len(runes)-1]
+	}
+	return ""
+}
+
+func notesCountText(b *model.Book) string {
+	if b.NotesCount == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("笔%d", b.NotesCount)
+}
+
+func syncStateText(b *model.Book) string {
+	if b.NotesCount == 0 {
+		return "—"
+	}
+	if len(b.NewNotes) == 0 {
 		return "✓"
 	}
-	return "·"
+	return fmt.Sprintf("待%d", len(b.NewNotes))
 }
 
 // CreateRenderer implements fyne.Widget.
@@ -86,18 +132,52 @@ func (c *bookCard) Tapped(_ *fyne.PointEvent) {
 	c.ui.selectBook(c.book)
 }
 
+func (c *bookCard) showCover(img image.Image) {
+	c.cover.Image = img
+	c.cover.Show()
+	c.cover.Refresh()
+	c.placeholder.Hide()
+}
+
 func (c *bookCard) applyTheme() {
 	c.bg.FillColor = theme.Color(theme.ColorNameInputBackground)
-	c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
+	c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
+	if c.selected {
+		c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
+	}
 	c.bg.Refresh()
+	if c.coverBg != nil {
+		if !c.ui.dark {
+			if c.book.InWeRead {
+				c.coverBg.FillColor = hex("#dbeafe")
+			} else {
+				c.coverBg.FillColor = hex("#f3f4f6")
+			}
+			c.coverText.Color = hex("#64748b")
+			c.coverTitle.Color = hex("#64748b")
+		} else {
+			c.coverBg.FillColor = hex("#1e3a8a")
+			c.coverText.Color = color.White
+			c.coverTitle.Color = theme.Color(theme.ColorNameDisabled)
+		}
+		c.coverBg.Refresh()
+		c.coverText.Refresh()
+		c.coverTitle.Refresh()
+	}
+	c.notesLabel.SetColor(theme.Color(theme.ColorNameForeground))
+	c.syncLabel.SetColor(theme.Color(theme.ColorNameDisabled))
+	c.ko.applyTheme()
+	c.kindle.applyTheme()
 }
 
 func (c *bookCard) setSelected(selected bool) {
 	c.selected = selected
 	if selected {
 		c.bg.StrokeWidth = 2
+		c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
 	} else {
-		c.bg.StrokeWidth = 0
+		c.bg.StrokeWidth = 1
+		c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
 	}
 	c.bg.Refresh()
 }
