@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0-r3
+
+- Cover grid columns stretch to fill the window width.
+- Card titles are capped at two measured lines so action icons stay inside the card.
+- Windows title bar uses DWM dark caption, rounded corners, and matching colors.
+- Added Kindle/macOS acceptance checklist and optional signing scripts.
+
 ## 1.2.0-r2 — pure-Go runtime
 
 - EPUB → AZW3/KF8 now uses the pure-Go `go-azw3` library; Calibre/`ebook-convert`

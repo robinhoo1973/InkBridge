@@ -1,6 +1,6 @@
 # Go 版功能对齐清单
 
-范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r2`
+范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r3`
 使用纯 Go 的 `go-azw3` + `go-weread`，不再安装或调用 Calibre/Node/omni。
 状态说明：
 

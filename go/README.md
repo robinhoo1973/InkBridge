@@ -31,7 +31,7 @@ Ported with tests:
 
 Release status:
 
-- `v1.2.0-r2` is published with the pure-Go `go-azw3` and `go-weread`
+- `v1.2.0-r3` is published with the pure-Go `go-azw3` and `go-weread`
   libraries. Linux deb/rpm/tar, Windows zip/setup (amd64/arm64), macOS
   app/dmg/pkg (arm64/amd64), source, MANIFEST and SHA256SUMS.
 - Optional Windows Authenticode/macOS Developer ID notarization remains; it is

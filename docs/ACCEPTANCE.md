@@ -45,7 +45,7 @@ does not replace the Kindle checks above.
 Run on a Mac with a desktop session (not a headless CI runner):
 
 ```bash
-sudo installer -pkg inkbridge_1.2.0-r2_macos_arm64_go.pkg -target /
+sudo installer -pkg inkbridge_1.2.0-r3_macos_arm64_go.pkg -target /
 open /Applications/InkBridge.app
 ```
 
