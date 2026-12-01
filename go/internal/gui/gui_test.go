@@ -274,3 +274,18 @@ func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
 		t.Fatalf("last row starts at %v, want left aligned at 0", got)
 	}
 }
+
+func TestCardUpdateDotOnlyForStaleBooks(t *testing.T) {
+	u := newTestUI(t)
+	stale := newBookCard(u, &model.Book{BookID: "b1", Title: "旧缓存", Stale: true})
+	if !stale.dotOverlay.Visible() {
+		t.Fatal("stale book has no update dot")
+	}
+	current := newBookCard(u, &model.Book{BookID: "b2", Title: "当前缓存"})
+	if current.dotOverlay.Visible() {
+		t.Fatal("current book shows update dot")
+	}
+	if !needsUpdate(&model.Book{Status: "有更新"}) {
+		t.Fatal("有更新 status does not trigger update dot")
+	}
+}

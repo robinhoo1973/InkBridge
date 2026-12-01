@@ -27,6 +27,7 @@ type bookCard struct {
 	coverText   *canvas.Text
 	coverTitle  *canvas.Text
 	placeholder fyne.CanvasObject
+	dotOverlay  *fyne.Container
 	bg          *canvas.Rectangle
 	title       *widget.Label
 	ko          *iconAction
@@ -63,7 +64,15 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		container.NewCenter(c.coverTitle),
 	)
 	c.placeholder = container.NewStack(c.coverBg, container.NewCenter(placeholderText))
-	coverBox := container.NewStack(c.placeholder, c.cover)
+	dot := container.NewGridWrap(fyne.NewSize(10, 10), canvas.NewCircle(hex("#ef4444")))
+	c.dotOverlay = container.NewVBox(
+		container.NewPadded(container.NewHBox(layout.NewSpacer(), dot)),
+		layout.NewSpacer(),
+	)
+	if !needsUpdate(b) {
+		c.dotOverlay.Hide()
+	}
+	coverBox := container.NewStack(c.placeholder, c.cover, c.dotOverlay)
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
@@ -95,6 +104,12 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.ExtendBaseWidget(c)
 	c.applyTheme()
 	return c
+}
+
+// needsUpdate shows the red cache-refresh dot for books whose EPUB/AZW3 was
+// produced by an older generator and must be rebuilt.
+func needsUpdate(b *model.Book) bool {
+	return b != nil && (b.Stale || b.Status == "有更新")
 }
 
 func cardSpacer(height float32) fyne.CanvasObject {
