@@ -31,9 +31,8 @@ Ported with tests:
 
 Release status:
 
-- `v1.2.0-r1` is the last binary built before the pure-Go library switch.
-  Current `main` uses `go-azw3` and `go-weread`; the next build ships them.
-  Release assets: Linux deb/rpm/tar, Windows zip/setup (amd64/arm64), macOS
+- `v1.2.0-r2` is published with the pure-Go `go-azw3` and `go-weread`
+  libraries. Linux deb/rpm/tar, Windows zip/setup (amd64/arm64), macOS
   app/dmg/pkg (arm64/amd64), source, MANIFEST and SHA256SUMS.
 - Optional Windows Authenticode/macOS Developer ID notarization remains; it is
   distribution hardening, not a functional gap.

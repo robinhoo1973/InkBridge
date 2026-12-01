@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — pure-Go runtime
+## 1.2.0-r2 — pure-Go runtime
 
 - EPUB → AZW3/KF8 now uses the pure-Go `go-azw3` library; Calibre/`ebook-convert`
   is no longer required.

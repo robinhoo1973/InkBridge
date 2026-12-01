@@ -1,8 +1,7 @@
 # Go 版功能对齐清单
 
-范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r1`
-是切换纯 Go 库之前发布的资产；当前 main 使用 `go-azw3` + `go-weread`，
-下一 build 才会把它们打进安装包。
+范围：Python `inkbridge.py`（v1.2.0）与 Go `main` 的功能对照。`v1.2.0-r2`
+使用纯 Go 的 `go-azw3` + `go-weread`，不再安装或调用 Calibre/Node/omni。
 状态说明：
 
 - **对齐**：Go 具备同等用户可见行为。
