@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 
@@ -162,5 +164,32 @@ func TestUIQueuedJobRemovedFromGrayButton(t *testing.T) {
 	}
 	if len(u.queued) != 0 {
 		t.Fatalf("queued = %d", len(u.queued))
+	}
+}
+
+func TestCardTitleIsTwoLinesMax(t *testing.T) {
+	title := cardTitle("这是一个非常非常长的中文书名用来测试两行截断不会把图标挤出卡片")
+	lines := strings.Split(title, "\n")
+	if len(lines) > 2 {
+		t.Fatalf("title has %d lines: %q", len(lines), title)
+	}
+	for _, line := range lines {
+		if fyne.MeasureText(line, theme.TextSize(), fyne.TextStyle{}).Width > 132 {
+			t.Fatalf("line too wide: %q", line)
+		}
+	}
+}
+
+func TestCoverGridFillsWidth(t *testing.T) {
+	layout := &coverGridLayout{minWidth: 148, height: 238, gap: 8}
+	objects := make([]fyne.CanvasObject, 7)
+	for i := range objects {
+		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
+	}
+	layout.Layout(objects, fyne.NewSize(1100, 500))
+	last := objects[len(objects)-1]
+	right := last.Position().X + last.Size().Width
+	if right < 1099 || right > 1101 {
+		t.Fatalf("grid right edge = %v, want 1100", right)
 	}
 }

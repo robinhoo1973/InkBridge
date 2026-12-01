@@ -27,6 +27,19 @@ Run on a machine with a mounted Kindle and a logged-in InkBridge account.
 
 Record: Kindle model, firmware, book ID, result, screenshot if rendering fails.
 
+### Structural pre-check
+
+Before device testing, an AZW3 can be generated and read back with Calibre only
+as an independent validator (Calibre is not used by InkBridge at runtime):
+
+```bash
+ebook-meta book.azw3
+ebook-convert book.azw3 /tmp/roundtrip.epub
+```
+
+Check title/author/language and that chapter text survives the round trip. This
+does not replace the Kindle checks above.
+
 ## macOS GUI
 
 Run on a Mac with a desktop session (not a headless CI runner):

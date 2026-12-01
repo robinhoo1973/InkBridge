@@ -87,6 +87,7 @@ func Run(opts service.Options) int {
 		// The hidden infinite progress bar starts animating as soon as the
 		// stack layout creates its renderer; stop it until a job needs it.
 		ui.progressInf.Stop()
+		applyWindowsTitleBar(win.Title(), ui.dark)
 		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
 			ui.showLogin()
 		}
@@ -186,7 +187,7 @@ func (u *ui) build() {
 	topRight := container.NewHBox(u.loginChip, u.kindleChip)
 	top := container.NewBorder(nil, nil, topLeft, topRight)
 
-	u.grid = container.NewGridWrap(fyne.NewSize(148, 238))
+	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 238, gap: 8})
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()

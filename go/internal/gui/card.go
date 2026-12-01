@@ -66,7 +66,6 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
-	c.title.Wrapping = fyne.TextWrapWord
 
 	c.ko = newImageAction(cardIcon("koreader", true), cardIcon("koreader", false),
 		b.OnKOReader, hex("#0ea5e9"), func() { u.toggleKO(b) })
@@ -85,13 +84,26 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 
 func cardTitle(title string) string {
 	runes := []rune(title)
+	first := fitTitleLine(runes)
+	rest := runes[len(first):]
+	second := fitTitleLine(rest)
+	if len(rest) > len(second) && len(second) > 0 {
+		second = append(second[:len(second)-1], '…')
+	}
+	if len(second) == 0 {
+		return string(first)
+	}
+	return string(first) + "\n" + string(second)
+}
+
+func fitTitleLine(runes []rune) []rune {
 	for len(runes) > 0 {
-		if fyne.MeasureText(string(runes), theme.TextSize(), fyne.TextStyle{}).Width <= 264 {
-			return string(runes)
+		if fyne.MeasureText(string(runes), theme.TextSize(), fyne.TextStyle{}).Width <= 132 {
+			break
 		}
 		runes = runes[:len(runes)-1]
 	}
-	return ""
+	return runes
 }
 
 func shortCardTitle(title string) string {
