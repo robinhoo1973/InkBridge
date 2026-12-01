@@ -945,7 +945,7 @@ func (u *ui) syncSelectedNotes() {
 	}
 	var lines []string
 	if canPull {
-		lines = append(lines, "微信读书 → 本地：拉取云端笔记")
+		lines = append(lines, "微信读书 → 本地：拉取我的笔记与书友公开内容")
 	}
 	if canPush {
 		lines = append(lines, fmt.Sprintf("本地 → 微信读书：上传 %d 条 Kindle 笔记", len(b.NewNotes)))
@@ -960,7 +960,8 @@ func (u *ui) syncSelectedNotes() {
 
 func (u *ui) syncBoth(j *job) {
 	b := j.book
-	pulled := 0
+	pulled, public := 0, 0
+	var publicErr error
 	if u.svc.HasSession() {
 		u.indeterminate("正在拉取微信读书笔记…")
 		anns, err := u.svc.PullNotes(j.ctx, b)
@@ -969,9 +970,19 @@ func (u *ui) syncBoth(j *job) {
 			return
 		}
 		pulled = len(anns)
+		u.indeterminate("正在拉取书友公开内容…")
+		publicAnns, err := u.svc.PullPublicNotes(j.ctx, b)
+		if err != nil {
+			publicErr = err
+		}
+		public = len(publicAnns)
+	}
+	warning := ""
+	if publicErr != nil {
+		warning = "；书友内容警告：" + publicErr.Error()
 	}
 	if u.svc.RootPath() == "" || b.Shelf == "" || len(b.NewNotes) == 0 {
-		u.setStatus("已拉取 %d 条微信读书笔记；没有待上传的 Kindle 笔记", pulled)
+		u.setStatus("已拉取 %d 条我的笔记 · %d 条书友公开内容%s；没有待上传的 Kindle 笔记", pulled, public, warning)
 		return
 	}
 	u.indeterminate("正在上传 Kindle 笔记…")
@@ -985,7 +996,7 @@ func (u *ui) syncBoth(j *job) {
 		u.jobError("上传笔记失败", err)
 		return
 	}
-	u.setStatus("笔记双向同步完成：拉取 %d 条，上传成功 %d，跳过 %d，失败 %d", pulled, ok, skipped, failed)
+	u.setStatus("笔记双向同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s", pulled, public, ok, skipped, failed, warning)
 }
 
 // ------------------------------------------------------------------- login
