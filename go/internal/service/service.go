@@ -225,6 +225,33 @@ func (a *App) KindleNotes(b *model.Book) []*model.Clipping {
 	return out
 }
 
+// downloadNotes pulls the cloud notes for b into the same download directory
+// as the book. It is best-effort: a notes failure must not discard a usable
+// book download.
+func (a *App) downloadNotes(ctx context.Context, b *model.Book, targetDir string) {
+	session := a.session()
+	if session == nil || b.BookID == "" {
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	anns, err := annotations.Pull(session, b.BookID)
+	if err != nil {
+		return
+	}
+	if err := annotations.Save(a.Paths.StateDir, b.BookID, anns); err != nil {
+		return
+	}
+	_, _ = annotations.Export(a.Paths.NotesDir, b, anns)
+	b.WereadNotes = len(anns)
+	if len(anns) == 0 {
+		return
+	}
+	notesEPUB := filepath.Join(targetDir, convert.FatName(b.Title)+" - 读书笔记.epub")
+	_ = epub.BuildNotesBook(b.BookID, b.Title, b.Author, notesEPUB, anns)
+}
+
 // Download builds the EPUB for b into the KOReader cache when mounted, or the
 // pi/state cache otherwise.
 func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, total int, label string)) (*model.Book, error) {
@@ -251,6 +278,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 			b.CacheDir = targetDir
 			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 			b.Status = "待转换"
+			a.downloadNotes(ctx, b, targetDir)
 			return b, nil
 		}
 	}
@@ -266,6 +294,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 			b.CacheDir = targetDir
 			b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 			b.Status = "待转换"
+			a.downloadNotes(ctx, b, targetDir)
 			return b, nil
 		}
 	}
@@ -281,6 +310,7 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 	b.CacheDir = targetDir
 	b.OnKOReader = strings.Contains(filepath.ToSlash(targetDir), "/koreader/")
 	b.Status = "待转换"
+	a.downloadNotes(ctx, b, targetDir)
 	return b, state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
 		"book_id": b.BookID, "title": b.Title, "author": b.Author,
 		"format": "epub", "cached_full_book": out, "cached_file": out,
@@ -304,6 +334,11 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
 		return err
 	}
+	if b.EPUBPath != "" {
+		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
+	}
+	// Deliver the companion notes book alongside the book when notes exist.
+	_, _ = a.BuildNotesBook(ctx, b, nil)
 	return a.SaveState()
 }
 
@@ -314,11 +349,18 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
 		}
+	} else {
+		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
 	}
 	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+		_, _ = a.BuildNotesBook(ctx, b, nil)
 		return nil
 	}
-	return convert.ConvertBook(ctx, b)
+	if err := convert.ConvertBook(ctx, b); err != nil {
+		return err
+	}
+	_, _ = a.BuildNotesBook(ctx, b, nil)
+	return nil
 }
 
 // DeleteKOReader removes the EPUB and KOReader sidecar for b.
@@ -328,6 +370,10 @@ func (a *App) DeleteKOReader(b *model.Book) error {
 		sidecar := strings.TrimSuffix(b.EPUBPath, filepath.Ext(b.EPUBPath)) + ".sdr"
 		_ = os.RemoveAll(sidecar)
 	}
+	if b.CacheDir != "" {
+		_ = os.Remove(filepath.Join(b.CacheDir, convert.FatName(b.Title)+" - 读书笔记.epub"))
+	}
+	_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
 	b.EPUBPath = ""
 	b.OnKOReader = false
 	b.Status = "待转换"
@@ -340,7 +386,11 @@ func (a *App) DeleteKindle(b *model.Book) error {
 		_ = os.Remove(b.Shelf)
 		sidecar := filepath.Join(filepath.Dir(b.Shelf), strings.TrimSuffix(filepath.Base(b.Shelf), filepath.Ext(b.Shelf))+".sdr")
 		_ = os.RemoveAll(sidecar)
+		notesShelf := filepath.Join(filepath.Dir(b.Shelf), convert.FatName(b.Title+" - 读书笔记")+".azw3")
+		_ = os.Remove(notesShelf)
+		_ = os.RemoveAll(strings.TrimSuffix(notesShelf, filepath.Ext(notesShelf)) + ".sdr")
 	}
+	_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
 	b.Shelf = ""
 	b.Status = "已转换待复制"
 	if books, ok := a.State["books"].(map[string]any); ok {

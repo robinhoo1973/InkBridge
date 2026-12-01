@@ -661,12 +661,12 @@ html[data-theme="light"] .toast{background:#1f2937;border-color:#374151;color:#f
         <p>同一处划线，两个来源的批注不同。选择保留方式；默认两条都保留。</p>
         <div class="compare-grid">
           <div class="compare-card picked" data-choice="we">
-            <span class="src w">微信读书</span>
+            <span class="src w">微信读书 · 我的</span>
             <div class="q" id="cmpWeQuote">划线原文</div>
             <div class="th" id="cmpWeNote">微信读书批注</div>
           </div>
           <div class="compare-card" data-choice="kd">
-            <span class="src k">Kindle</span>
+            <span class="src k">Kindle · 我的</span>
             <div class="q" id="cmpKdQuote">划线原文</div>
             <div class="th" id="cmpKdNote">Kindle 批注</div>
           </div>
@@ -1167,7 +1167,7 @@ function renderDrawer(){
     const row=document.createElement('div');
     row.className='note-row'+(sel?' selected':'')+(n.conflict?' conflict':'');
     row.dataset.key=n.id+':'+n.src;
-    const src=n.src==='w'?'<span class="src w">微信读书</span>':'<span class="src k">Kindle</span>';
+    const src=n.src==='w'?'<span class="src w">微信读书 · 我的</span>':'<span class="src k">Kindle · 我的</span>';
     const pulled=n.src==='w'&&n.pulled?'<span class="src pulled">已拉取</span>':'';
     const conflict=n.conflict
       ? '<span class="badge-warn">批注不同</span> <button class="compare-link" data-cmp="1">对比</button>'

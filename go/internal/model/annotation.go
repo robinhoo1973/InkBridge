@@ -15,4 +15,5 @@ type Annotation struct {
 	Text         string `json:"text"`
 	Note         string `json:"note"`
 	CreatedAt    int64  `json:"created_at"`
+	IsMine       bool   `json:"is_mine"`
 }

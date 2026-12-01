@@ -433,7 +433,7 @@ func (u *ui) renderKindle(p *notesPanel) {
 		if c.Location != nil {
 			meta += fmt.Sprintf(" · 位置 %d", *c.Location)
 		}
-		body.Add(widget.NewLabelWithStyle(meta, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
+		body.Add(widget.NewLabelWithStyle("我的 · "+meta, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
 		p.kdBox.Add(body)
 		p.kdBox.Add(widget.NewSeparator())
 	}
@@ -456,7 +456,7 @@ func (u *ui) renderMerged(p *notesPanel) {
 			text += "  ｜批注：" + a.Note
 		}
 		seen[strings.TrimSpace(a.Text)] = true
-		label := widget.NewLabel("微信读书  " + text)
+		label := widget.NewLabel("微信读书 · 我的  " + text)
 		label.Wrapping = fyne.TextWrapWord
 		p.mgBox.Add(label)
 	}
@@ -468,7 +468,7 @@ func (u *ui) renderMerged(p *notesPanel) {
 		if c.Note != "" {
 			text += "  ｜笔记：" + c.Note
 		}
-		label := widget.NewLabel("Kindle  " + text)
+		label := widget.NewLabel("Kindle · 我的  " + text)
 		label.Wrapping = fyne.TextWrapWord
 		p.mgBox.Add(label)
 	}

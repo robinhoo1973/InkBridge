@@ -86,7 +86,7 @@
 | AZW3 转换 | `internal/convert` + `go-azw3`，纯 Go KF8、暂存、原子复制、state 记录 | `convert_test.go` |
 | My Clippings 解析 | `internal/clippings`，分组配对、作者匹配、稳定 key | `clippings_test.go` |
 | Kindle 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
-| 微信读书笔记拉取 | `internal/weread.Bookmarks/Reviews` + `internal/annotations`，只读缓存、去重、导出 | `weread/notes_test.go`、`annotations_test.go` |
+| 微信读书笔记拉取 | `internal/weread.Bookmarks/Reviews` + `internal/annotations`，当前账号 `mine=1`、只读缓存、去重、导出；下载书籍时自动拉取 | `weread/notes_test.go`、`annotations_test.go` |
 | 笔记书 | `internal/epub.BuildNotesBook` + `internal/convert`，独立 EPUB/AZW3 | `notesbook_test.go`、实机待验收 |
 | 笔记上传 | `internal/omni` + `go-weread`，章节匹配、原生 addBookmark/review、ledger 记账 | `omni_test.go`、`service_test.go` |
 | 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |

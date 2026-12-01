@@ -35,6 +35,9 @@ func TestPullMergesBookmarkAndReview(t *testing.T) {
 	if len(anns) != 2 {
 		t.Fatalf("annotations = %d, want 2", len(anns))
 	}
+	if !anns[0].IsMine || !anns[1].IsMine {
+		t.Fatalf("pulled notes must be marked mine: %#v", anns)
+	}
 	if anns[0].Note != "天文与统治合法性有关。" || anns[0].Kind != "note" {
 		t.Fatalf("merged annotation = %#v", anns[0])
 	}
