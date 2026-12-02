@@ -92,7 +92,15 @@ func Open(opts Options) (*App, error) {
 	return app, nil
 }
 
+func (a *App) logoutMarker() string {
+	return filepath.Join(a.Paths.StateDir, "logged-out")
+}
+
 func (a *App) reloadSessionLocked() {
+	if _, err := os.Stat(a.logoutMarker()); err == nil {
+		a.Session = nil
+		return
+	}
 	session, err := weread.NewSession(a.Settings)
 	if err != nil {
 		a.Session = nil
@@ -132,9 +140,91 @@ func (a *App) HasSession() bool { return a.session() != nil }
 
 // ReloadSession picks up fresh native WeRead credentials.
 func (a *App) ReloadSession() {
+	_ = os.Remove(a.logoutMarker())
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reloadSessionLocked()
+}
+
+// Logout clears the in-memory session and persists a logout marker so the
+// next launch does not auto-login from an older credential file.
+func (a *App) Logout() error {
+	a.mu.Lock()
+	a.Session = nil
+	a.mu.Unlock()
+	weread.ClearCredentials()
+	if err := os.MkdirAll(a.Paths.StateDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(a.logoutMarker(), []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+}
+
+// Profile returns the current WeRead web profile.
+func (a *App) Profile(ctx context.Context) (*weread.UserProfile, error) {
+	session := a.session()
+	if session == nil {
+		return nil, fmt.Errorf("微信读书未登录")
+	}
+	ch := make(chan struct {
+		p   *weread.UserProfile
+		err error
+	}, 1)
+	go func() {
+		p, err := session.Profile()
+		ch <- struct {
+			p   *weread.UserProfile
+			err error
+		}{p, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-ch:
+		return r.p, r.err
+	}
+}
+
+// Avatar downloads and caches the current user's avatar. Third-party avatar
+// hosts never receive the WeRead cookie jar.
+func (a *App) Avatar(ctx context.Context, rawURL string) ([]byte, error) {
+	session := a.session()
+	if session == nil || rawURL == "" {
+		return nil, fmt.Errorf("无头像")
+	}
+	sum := sha1.Sum([]byte(rawURL))
+	cache := filepath.Join(a.Paths.StateDir, "avatars", hex.EncodeToString(sum[:8])+".img")
+	if data, err := os.ReadFile(cache); err == nil && len(data) > 0 {
+		return data, nil
+	}
+	ch := make(chan struct {
+		data []byte
+		err  error
+	}, 1)
+	go func() {
+		data, err := session.Asset(rawURL, weread.Origin+"/")
+		ch <- struct {
+			data []byte
+			err  error
+		}{data, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		if !strings.HasPrefix(http.DetectContentType(r.data), "image/") {
+			return nil, fmt.Errorf("头像不是图片")
+		}
+		if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
+			tmp := cache + ".part"
+			if os.WriteFile(tmp, r.data, 0o644) == nil {
+				_ = os.Rename(tmp, cache)
+			}
+		}
+		return r.data, nil
+	}
 }
 
 // SetRoot switches the active Kindle root, or the no-Kindle placeholder.

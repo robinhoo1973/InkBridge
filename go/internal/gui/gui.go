@@ -93,9 +93,7 @@ func Run(opts service.Options) int {
 		ui.progressInf.Stop()
 		applyWindowsTitleBar(win.Title(), ui.dark)
 		ui.tryCustomTitlebar()
-		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
-			ui.showLogin()
-		}
+
 	})
 	win.ShowAndRun()
 	return 0
@@ -126,6 +124,9 @@ type ui struct {
 	kindleChip    *chip
 	customLogin   *chip
 	customKindle  *chip
+	avatar        *avatarButton
+	customAvatar  *avatarButton
+	profileName   string
 	legacyTop     fyne.CanvasObject
 	customTitle   fyne.CanvasObject
 	titleHost     *fyne.Container
@@ -194,13 +195,14 @@ func (u *ui) build() {
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
 	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.syncSelectedNotes)
+	u.avatar = newAvatarButton(u.showAccountMenu)
 	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, widget.NewLabel("搜索:"),
 		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
 	icon.SetMinSize(fyne.NewSize(24, 24))
 	topLeft := container.NewHBox(icon, title)
-	topRight := container.NewHBox(u.loginChip, u.kindleChip)
+	topRight := container.NewHBox(u.avatar, u.loginChip, u.kindleChip)
 	u.legacyTop = container.NewBorder(nil, nil, topLeft, topRight)
 	u.customTitle = u.buildCustomTitlebar()
 	u.titleHost = container.NewStack(u.legacyTop)
@@ -326,6 +328,12 @@ func (u *ui) start() {
 	u.updateDeviceChip()
 	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
 		u.refreshCatalog(u.svc.HasSession())
+		u.loadAvatar()
+	} else if u.svc.HasSession() {
+		u.refreshCatalog(true)
+		u.loadAvatar()
+	} else {
+		u.showLogin()
 	}
 	go u.pollUSB()
 }
@@ -475,6 +483,9 @@ func (u *ui) refreshCatalog(withRemote bool) {
 					}
 				} else {
 					u.setStatus("读取书架失败: %s", err)
+					if strings.Contains(err.Error(), "登录态") || strings.Contains(err.Error(), "-2012") {
+						u.showLogin()
+					}
 				}
 				return
 			}
@@ -939,6 +950,86 @@ func syncQueue(books []*model.Book) []syncPlan {
 	return plans
 }
 
+func (u *ui) setAvatar(img image.Image) {
+	for _, a := range []*avatarButton{u.avatar, u.customAvatar} {
+		if a == nil {
+			continue
+		}
+		if img == nil {
+			a.Reset()
+		} else {
+			a.SetImage(img)
+		}
+	}
+}
+
+func (u *ui) loadAvatar() {
+	if !u.svc.HasSession() {
+		u.setAvatar(nil)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		profile, err := u.svc.Profile(ctx)
+		if err != nil {
+			return
+		}
+		var img image.Image
+		if profile.Avatar != "" {
+			if data, err := u.svc.Avatar(ctx, profile.Avatar); err == nil {
+				img, _, _ = image.Decode(bytes.NewReader(data))
+			}
+		}
+		fyne.Do(func() {
+			if !u.svc.HasSession() {
+				return
+			}
+			u.profileName = profile.Name
+			u.setAvatar(img)
+		})
+	}()
+}
+
+func (u *ui) showAccountMenu() {
+	if !u.svc.HasSession() {
+		u.showLogin()
+		return
+	}
+	name := u.profileName
+	if name == "" {
+		name = "微信读书账户"
+	}
+	label := widget.NewLabel("当前账号：" + name)
+	var dlg *dialog.CustomDialog
+	refresh := widget.NewButtonWithIcon("刷新登录", theme.LoginIcon(), func() {
+		if dlg != nil {
+			dlg.Hide()
+		}
+		u.showLogin()
+	})
+	logout := widget.NewButtonWithIcon("登出", theme.LogoutIcon(), func() {
+		if dlg != nil {
+			dlg.Hide()
+		}
+		dialog.ShowConfirm("登出", "确定退出当前微信读书账号？\n退出后下次启动不会自动登录。", func(ok bool) {
+			if !ok {
+				return
+			}
+			if err := u.svc.Logout(); err != nil {
+				dialog.ShowError(err, u.win)
+				return
+			}
+			u.profileName = ""
+			u.setAvatar(nil)
+			u.updateLoginChip()
+			u.showLogin()
+		}, u.win)
+	})
+	dlg = dialog.NewCustom("微信读书账户", "关闭", container.NewVBox(label, widget.NewSeparator(), refresh, logout), u.win)
+	dlg.Show()
+}
+
 // ------------------------------------------------------------------- login
 
 func (u *ui) onLogin() {
@@ -1071,6 +1162,7 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 						fyne.Do(func() {
 							u.updateLoginChip()
 							if u.svc.HasSession() {
+								u.loadAvatar()
 								u.refreshCatalog(true)
 								return
 							}

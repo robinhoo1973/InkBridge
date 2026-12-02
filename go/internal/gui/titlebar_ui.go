@@ -60,7 +60,8 @@ func (u *ui) buildCustomTitlebar() fyne.CanvasObject {
 	u.maxBtn.Importance = widget.LowImportance
 	maxBtn := container.NewGridWrap(fyne.NewSize(46, 40), u.maxBtn)
 	closeBtn := newTitleControl(theme.WindowCloseIcon(), u.requestClose)
-	right := container.NewHBox(u.customLogin, u.customKindle, minBtn, maxBtn, closeBtn)
+	u.customAvatar = newAvatarButton(u.showAccountMenu)
+	right := container.NewHBox(u.customAvatar, u.customLogin, u.customKindle, minBtn, maxBtn, closeBtn)
 
 	drag := newTitleDragSurface(u)
 	content := container.NewBorder(nil, nil, left, right, drag)

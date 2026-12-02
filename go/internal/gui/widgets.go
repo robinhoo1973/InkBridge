@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"image"
 	"image/color"
 
 	"fyne.io/fyne/v2"
@@ -286,7 +287,7 @@ func (b *countBadge) SetText(text string) {
 	b.text.Refresh()
 }
 
-// SetDot shows a small state dot. Public mismatches use red; a local-only
+// SetDot shows a small state dot. A cloud surplus uses red; a local-only
 // surplus uses blue.
 func (b *countBadge) SetDot(fill color.Color, visible bool) {
 	if visible {
@@ -334,3 +335,46 @@ func (r *countBadgeRenderer) Refresh() {
 func (r *countBadgeRenderer) Objects() []fyne.CanvasObject { return r.objects }
 
 func (r *countBadgeRenderer) Destroy() {}
+
+// avatarButton is a compact tappable account avatar for the title bar.
+type avatarButton struct {
+	widget.BaseWidget
+	img   *canvas.Image
+	onTap func()
+}
+
+func newAvatarButton(onTap func()) *avatarButton {
+	b := &avatarButton{onTap: onTap}
+	b.img = canvas.NewImageFromResource(theme.AccountIcon())
+	b.img.FillMode = canvas.ImageFillContain
+	b.img.SetMinSize(fyne.NewSize(32, 32))
+	b.img.CornerRadius = 16
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *avatarButton) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.img)
+}
+
+func (b *avatarButton) SetImage(img image.Image) {
+	b.img.Resource = nil
+	b.img.Image = img
+	b.img.Show()
+	b.img.Refresh()
+}
+
+func (b *avatarButton) Reset() {
+	b.img.Resource = theme.AccountIcon()
+	b.img.Image = nil
+	b.img.Show()
+	b.img.Refresh()
+}
+
+func (b *avatarButton) Tapped(*fyne.PointEvent) {
+	if b.onTap != nil {
+		b.onTap()
+	}
+}
+
+func (b *avatarButton) Cursor() desktop.Cursor { return desktop.PointerCursor }
