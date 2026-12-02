@@ -53,8 +53,17 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				continue
 			}
 			dir := filepath.Join(cache, entry.Name())
-			epubs, _ := filepath.Glob(filepath.Join(dir, "*- full.epub"))
-			sort.Strings(epubs)
+			// ReadDir + suffix avoids filepath.Glob treating '[' '?' '*' in the
+			// cached directory path as pattern syntax.
+			var epubs []string
+			if files, err := os.ReadDir(dir); err == nil {
+				for _, f := range files {
+					if !f.IsDir() && strings.HasSuffix(f.Name(), " - full.epub") {
+						epubs = append(epubs, filepath.Join(dir, f.Name()))
+					}
+				}
+				sort.Strings(epubs)
+			}
 			metaf := filepath.Join(dir, "metadata.json")
 			meta := state.Load(metaf, map[string]any{})
 			epub := ""
@@ -106,8 +115,15 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				continue
 			}
 			dir := filepath.Join(piRoot, entry.Name())
-			epubs, _ := filepath.Glob(filepath.Join(dir, "*.epub"))
-			sort.Strings(epubs)
+			var epubs []string
+			if files, err := os.ReadDir(dir); err == nil {
+				for _, f := range files {
+					if !f.IsDir() && strings.HasSuffix(f.Name(), " - full.epub") {
+						epubs = append(epubs, filepath.Join(dir, f.Name()))
+					}
+				}
+				sort.Strings(epubs)
+			}
 			meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
 			epub := ""
 			if len(epubs) > 0 {
@@ -148,7 +164,7 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 // different note counts than the current caches. Pulling notes never rewrites
 // the baseline; only a rebuild does.
 func applyNoteMismatch(b *model.Book, meta map[string]any, stateDir string) {
-	if stateDir == "" {
+	if stateDir == "" || len(meta) == 0 {
 		return
 	}
 	mine, err := annotations.Load(stateDir, b.BookID)
@@ -162,8 +178,15 @@ func applyNoteMismatch(b *model.Book, meta map[string]any, stateDir string) {
 	builtMine := intValue(meta["my_notes"])
 	builtPublic := intValue(meta["public_notes"])
 	publicChanged := builtPublic == nil || *builtPublic != int64(len(public))
-	cloudMore := builtMine == nil || len(mine) > int(*builtMine)
-	if publicChanged || cloudMore {
+	// Compare with != rather than >: deleted cloud notes still change the
+	// inline appendix, and service.Catalog already uses inequality. Keeping
+	// the rules aligned stops --list/--convert from calling a book current
+	// while the GUI shows 有更新.
+	mineChanged := builtMine == nil || len(mine) != int(*builtMine)
+	b.NotesOutOfSync = publicChanged || mineChanged
+	if b.NotesOutOfSync {
+		// Inline notes live in the main AZW3, so note changes require a
+		// rebuild (using the cached base EPUB, not a chapter re-download).
 		b.Stale = true
 		b.Status = "有更新"
 	}
@@ -290,16 +313,23 @@ func RefreshLibrary(root string, stateData, ledger map[string]any, session *were
 		} else {
 			ids := map[string]bool{}
 			covers := map[string]string{}
+			shelfByID := map[string]*model.Book{}
 			local := map[string]bool{}
 			for _, b := range shelf {
 				ids[b.BookID] = true
 				covers[b.BookID] = b.CoverURL
+				shelfByID[b.BookID] = b
 			}
 			for _, b := range books {
 				local[b.BookID] = true
 				b.InWeRead = ids[b.BookID]
 				if b.CoverURL == "" {
 					b.CoverURL = covers[b.BookID]
+				}
+				// buildCatalog only sees shelf-only books, so copy the read-only
+				// progress here for books that also have a local cache.
+				if r := shelfByID[b.BookID]; r != nil && (r.ReadingProgress > 0 || r.ReadingUpdated > 0) {
+					b.ReadingProgress, b.ReadingUpdated = r.ReadingProgress, r.ReadingUpdated
 				}
 			}
 			for _, b := range shelf {
@@ -318,6 +348,19 @@ func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model
 	for _, b := range local {
 		byID[b.BookID] = b
 	}
+	// The Kindle file is named after FatName(title), so count collisions by
+	// that on-disk name across local and remote books. Raw-title or
+	// remote-only counting still lets a book adopt another book's AZW3.
+	titleKey := func(title string) string {
+		return strings.ToLower(strings.TrimSpace(convert.FatName(title)))
+	}
+	titleCount := map[string]int{}
+	for _, b := range local {
+		titleCount[titleKey(b.Title)]++
+	}
+	for _, r := range remote {
+		titleCount[titleKey(r.Title)]++
+	}
 	var out []*model.Book
 	for _, r := range remote {
 		if b := byID[r.BookID]; b != nil {
@@ -326,13 +369,19 @@ func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model
 			if b.CoverURL == "" {
 				b.CoverURL = r.CoverURL
 			}
+			if r.ReadingProgress > 0 || r.ReadingUpdated > 0 {
+				b.ReadingProgress, b.ReadingUpdated = r.ReadingProgress, r.ReadingUpdated
+			}
 			out = append(out, b)
 			continue
 		}
 		r.InWeRead = true
 		r.Staged = filepath.Join(cfg.StageDir, r.BookID+".azw3")
 		shelf := filepath.Join(root, "documents", convert.FatName(r.Title)+".azw3")
-		if fileExists(shelf) {
+		// A title is not a stable book identity. If two remote books share a
+		// title, do not guess that either owns the Kindle file; wait for an
+		// ID-matched local cache instead.
+		if titleCount[titleKey(r.Title)] == 1 && fileExists(shelf) {
 			r.Shelf = shelf
 			r.Status = "已入书架"
 		} else if fileExists(r.Staged) {

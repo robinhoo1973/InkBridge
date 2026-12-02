@@ -34,7 +34,7 @@ type Source interface {
 // GeneratorVersion changes whenever the generated EPUB content must be
 // rebuilt (for example when note markers become footnotes). Cached EPUBs and
 // AZW3 files carrying an older value are treated as stale.
-const GeneratorVersion = 2
+const GeneratorVersion = 3
 
 // Options controls progress, cancellation, and diagnostics.
 type Options struct {

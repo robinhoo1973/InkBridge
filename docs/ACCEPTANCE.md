@@ -40,22 +40,25 @@ ebook-convert book.azw3 /tmp/roundtrip.epub
 Check title/author/language and that chapter text survives the round trip. This
 does not replace the Kindle checks above.
 
-## WeRead notes pull and notes book
+## WeRead read-only detail page and notes
 
 Run with a logged-in account that already has highlights/thoughts.
 
-1. Open the GUI, select a book, click the notes chip.
+1. Open the GUI and double-click a book card (or click “查看详情”).
 2. Check:
-   - [ ] Panel shows 微信读书 / Kindle / 合并 tabs.
-   - [ ] “拉取笔记” fills the 微信读书 tab; original EPUB/AZW3 is unchanged.
-   - [ ] Export writes `weread-notes.md` and `weread-notes.json` under the notes directory.
-   - [ ] “拉到 Kindle” creates `documents/<title> - 读书笔记.azw3` (or stages it when no Kindle is attached).
-   - [ ] The original book and its `.sdr` still exist after the notes book is generated.
-   - [ ] A book with no WeRead notes shows a clear empty state, not an error.
-3. Read-only API check:
+   - [ ] The detail page slides in from the right; the catalog stays behind the scrim.
+   - [ ] Header shows cover, title, author, and static WeRead/Kindle status.
+   - [ ] 概览 shows the WeRead introduction, recommendation score, publisher/word count when available.
+   - [ ] 我的 shows my highlights/thoughts grouped by chapter.
+   - [ ] 书友 shows 热门划线 / 想法 / 书评 with author, likes, and “N 人划线”; content is read-only.
+   - [ ] No sync, upload, export, push, selection, checkbox, or delete control exists inside the page.
+   - [ ] Esc, the close button, and a scrim click close the page without changing selection.
+   - [ ] 友人/我 count badges open the detail page at 书友/我的 respectively.
+3. Pull notes with the toolbar “笔记同步”; the original EPUB/AZW3 and `.sdr` remain unchanged.
+4. Read-only API check:
    - [ ] `Bookmarks` and `Reviews` return no error for a book with notes.
    - [ ] A second pull produces the same local count (no duplicates).
-4. Do not test remote update/delete: those APIs are not implemented or claimed.
+5. Do not test remote update/delete: those APIs are not implemented or claimed.
 
 Known limitation: pulls take a full snapshot; `synckey` delta and `removed`
 semantics remain unverified. Uploads are still add-only and require confirmation.

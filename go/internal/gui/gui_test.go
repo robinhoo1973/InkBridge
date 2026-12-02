@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
@@ -214,40 +216,113 @@ func TestCardCloudCountWhenNoPendingUpload(t *testing.T) {
 	}
 }
 
-func TestNotesPanelOpensAndCloses(t *testing.T) {
+func TestBookDetailOpensReadOnly(t *testing.T) {
 	u := newTestUI(t)
 	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
-	u.showNotes(b)
-	if u.notes == nil || !u.notes.overlay.Visible() {
-		t.Fatal("notes panel did not open")
+	u.showBookDetail(b, detailOverview)
+	if u.detail == nil || !u.detail.visible || !u.detail.surface.Visible() {
+		t.Fatal("detail page did not open")
 	}
-	if u.notes.title.Text != "三体" || u.notes.meta.Text != "刘慈欣" {
-		t.Fatalf("panel header = %q / %q", u.notes.title.Text, u.notes.meta.Text)
+	if u.detail.title.Text != "三体" || u.detail.author.Text != "刘慈欣" {
+		t.Fatalf("detail header = %q / %q", u.detail.title.Text, u.detail.author.Text)
 	}
-	u.notes.gen.Add(1) // invalidate the async cache load from showNotes
-	u.notes.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true}}
-	u.notes.selected = map[string]bool{"w:b1:1:1-2": true}
-	u.renderNotes(u.notes)
-	if len(u.notes.weBox.Objects) == 0 || u.notes.weTab.Text != "微信读书 1" {
-		t.Fatalf("notes tab = %q objects=%d", u.notes.weTab.Text, len(u.notes.weBox.Objects))
-	}
-	if got := u.notes.summary.Text; !strings.Contains(got, "已选 1") {
-		t.Fatalf("summary = %q", got)
-	}
-	u.notes.public = []model.Annotation{{
+	u.detail.gen.Add(1) // invalidate the async cache load from showBookDetail
+	u.detail.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true}}
+	u.detail.public = []model.Annotation{{
 		Key: "pub:b1:thought:r1", Text: "热门划线", Note: "书友想法",
 		Author: "张三", Visibility: "public", SourceKind: "thought", Kind: "note",
 	}}
-	u.renderNotes(u.notes)
-	if u.notes.pubTab.Text != "书友 1" || len(u.notes.pubBox.Objects) == 0 {
-		t.Fatalf("public tab = %q objects=%d", u.notes.pubTab.Text, len(u.notes.pubBox.Objects))
+	u.detail.renderMine()
+	u.detail.renderPublic()
+	u.detail.updateSegments()
+	if len(u.detail.mineBox.Objects) == 0 || u.detail.segButtons[detailMine].btn.Text != "我的 1" {
+		t.Fatalf("mine section objects=%d", len(u.detail.mineBox.Objects))
 	}
-	if got := u.notes.summary.Text; !strings.Contains(got, "书友 1") || !strings.Contains(got, "已选 1") {
-		t.Fatalf("summary with public = %q", got)
+	if len(u.detail.publicBox.Objects) == 0 || u.detail.segButtons[detailPublic].btn.Text != "书友 1" {
+		t.Fatalf("public section objects=%d", len(u.detail.publicBox.Objects))
 	}
-	u.hideNotes()
-	if u.notes.overlay.Visible() {
-		t.Fatal("notes panel did not close")
+	if detailHasForbiddenControl(u.detail.sheetBg) {
+		t.Fatal("detail page contains an action or selection control")
+	}
+	u.hideBookDetail()
+	if u.detail.visible || u.detail.surface.Visible() {
+		t.Fatal("detail page did not close")
+	}
+}
+
+func detailHasForbiddenControl(obj fyne.CanvasObject) bool {
+	switch x := obj.(type) {
+	case *fyne.Container:
+		for _, child := range x.Objects {
+			if detailHasForbiddenControl(child) {
+				return true
+			}
+		}
+	case *widget.Check, *widget.Entry, *widget.Select, *widget.RadioGroup:
+		return true
+	case *widget.Button:
+		for _, bad := range []string{"导出", "拉到 Kindle", "上传", "同步", "删除", "推送", "已选"} {
+			if strings.Contains(x.Text, bad) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestHasLocalRequiresRealAZW3(t *testing.T) {
+	dir := t.TempDir()
+	b := &model.Book{BookID: "b1", EPUBPath: filepath.Join(dir, "book.epub")}
+	if hasLocal(b) {
+		t.Fatal("intermediate EPUB counted as a local AZW3")
+	}
+	staged := filepath.Join(dir, "b1.azw3")
+	if err := os.WriteFile(staged, []byte("mobi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.Staged = staged
+	b.Status = "有更新"
+	if !hasLocal(b) {
+		t.Fatal("existing staged AZW3 not recognized")
+	}
+	b.Staged = filepath.Join(dir, "missing.azw3")
+	if hasLocal(b) {
+		t.Fatal("missing staged AZW3 counted as local")
+	}
+}
+
+func TestCardDoubleTapOpensDetail(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	card := u.cards[b.BookID]
+	if card == nil {
+		t.Fatal("card missing")
+	}
+	card.tapWindowOverride = time.Second
+	card.Tapped(&fyne.PointEvent{})
+	if u.detail.visible {
+		t.Fatal("single tap opened detail")
+	}
+	card.Tapped(&fyne.PointEvent{})
+	if !u.detail.visible || u.detail.book == nil || u.detail.book.BookID != "b1" {
+		t.Fatal("double tap did not open detail")
+	}
+}
+
+func TestBadgeOpensDetailSection(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体"}
+	card := newBookCard(u, b)
+	card.mineCount.Tapped(&fyne.PointEvent{})
+	if !u.detail.visible || u.detail.section != detailMine {
+		t.Fatalf("mine badge section = %v", u.detail.section)
+	}
+	u.hideBookDetail()
+	card.friendCount.Tapped(&fyne.PointEvent{})
+	if !u.detail.visible || u.detail.section != detailPublic {
+		t.Fatalf("friend badge section = %v", u.detail.section)
 	}
 }
 
@@ -328,7 +403,7 @@ func TestDotButtonTapped(t *testing.T) {
 }
 
 func TestCountBadgeIcons(t *testing.T) {
-	for _, kind := range []string{"cloud", "storage"} {
+	for _, kind := range []string{"friend", "own"} {
 		res := countIcon(kind, color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff})
 		if res == nil {
 			t.Fatalf("%s icon is nil", kind)

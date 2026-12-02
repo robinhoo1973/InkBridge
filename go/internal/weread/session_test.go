@@ -89,7 +89,7 @@ func TestSessionHTTP(t *testing.T) {
 		_, _ = w.Write([]byte(`"chapter-text"`))
 	})
 	mux.HandleFunc("/web/shelf/sync", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"books":[{"bookId":"b1","title":"书名","author":"作者","format":"epub"}]}`))
+		_, _ = w.Write([]byte(`{"books":[{"bookId":"b1","title":"书名","author":"作者","format":"epub"}],"bookProgress":[{"bookId":"b1","progress":42,"updateTime":1700000000}]}`))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -121,5 +121,8 @@ func TestSessionHTTP(t *testing.T) {
 	modelBooks, err := FetchShelfBooks(s)
 	if err != nil || len(modelBooks) != 1 || modelBooks[0].Title != "书名" {
 		t.Fatalf("fetch = %#v, %v", modelBooks, err)
+	}
+	if modelBooks[0].ReadingProgress != 42 || modelBooks[0].ReadingUpdated != 1700000000 {
+		t.Fatalf("progress = %#v", modelBooks[0])
 	}
 }

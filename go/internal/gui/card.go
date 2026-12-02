@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"os"
+	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -20,25 +23,37 @@ import (
 // Python card: cover, two-line title, KOReader/Kindle/notes actions.
 type bookCard struct {
 	widget.BaseWidget
-	ui          *ui
-	book        *model.Book
-	cover       *canvas.Image
-	coverBg     *canvas.Rectangle
-	coverText   *canvas.Text
-	coverTitle  *canvas.Text
-	placeholder fyne.CanvasObject
-	dotOverlay  *fyne.Container
-	bg          *canvas.Rectangle
-	title       *widget.Label
-	kindle      *iconAction
-	friendCount *countBadge
-	mineCount   *countBadge
-	content     fyne.CanvasObject
-	selected    bool
+	ui                *ui
+	book              *model.Book
+	cover             *canvas.Image
+	coverBg           *canvas.Rectangle
+	coverText         *canvas.Text
+	coverTitle        *canvas.Text
+	placeholder       fyne.CanvasObject
+	dotOverlay        *fyne.Container
+	dot               *dotButton
+	bg                *canvas.Rectangle
+	title             *widget.Label
+	kindle            *iconAction
+	friendCount       *countBadge
+	mineCount         *countBadge
+	actions           *fyne.Container
+	tip               hoverTip
+	content           fyne.CanvasObject
+	selected          bool
+	focused           bool
+	lastTap           time.Time
+	lastTapPos        fyne.Position
+	tapWindowOverride time.Duration
+	lastAction        time.Time
+	lastActionKind    string
+	disabled          bool
 }
 
 func newBookCard(u *ui, b *model.Book) *bookCard {
 	c := &bookCard{ui: u, book: b}
+	tip := u.tooltipManager()
+	c.tip.bind(tip, cardHoverText(b))
 	c.bg = canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
 	c.bg.CornerRadius = 8
 	c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
@@ -63,7 +78,16 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		container.NewCenter(c.coverTitle),
 	)
 	c.placeholder = container.NewStack(c.coverBg, container.NewCenter(placeholderText))
-	dot := container.NewGridWrap(fyne.NewSize(14, 14), newDotButton(hex("#ef4444"), func() { u.forceUpdate(b) }))
+	dotBtn := newDotButton(hex("#ef4444"), func() {
+		c.cancelPendingTap()
+		if c.allowAction("update") {
+			u.forceUpdate(b)
+		}
+	})
+	dotBtn.a11y = "有更新，强制更新《" + b.Title + "》"
+	dotBtn.tip.bind(tip, updateDotHoverText())
+	c.dot = dotBtn
+	dot := container.NewGridWrap(fyne.NewSize(dotHitSize, dotHitSize), dotBtn)
 	c.dotOverlay = container.NewVBox(
 		container.NewPadded(container.NewHBox(layout.NewSpacer(), dot)),
 		layout.NewSpacer(),
@@ -71,7 +95,10 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	if !needsUpdate(b) {
 		c.dotOverlay.Hide()
 	}
-	coverBox := container.NewStack(c.placeholder, c.cover, c.dotOverlay)
+	// Keep the cover at its intended 2:3 aspect. A bare Stack inside the
+	// full-width card VBox would stretch the placeholder to the cell width.
+	coverBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(112, 150),
+		container.NewStack(c.placeholder, c.cover, c.dotOverlay)))
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
@@ -82,14 +109,30 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	titleBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(130, 42), c.title))
 
 	c.kindle = newImageAction(cardIcon("azw3", true), cardIcon("azw3", false),
-		hasLocal(b), hex("#10b981"), func() { u.toggleKindle(b) })
+		hasLocal(b), hex("#10b981"), func() {
+			c.cancelPendingTap()
+			if c.allowAction("kindle") {
+				u.toggleKindle(b)
+			}
+		})
+	c.kindle.tip.bind(tip, azw3HoverText(b))
 
-	publicColor := color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff}
-	mineColor := color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
-	badgeTap := func() { u.showNotes(b) }
-	c.friendCount = newCountBadge(countIcon("friend", publicColor), publicColor, badgeCount("友", b.PublicNotes), badgeTap)
-	c.mineCount = newCountBadge(countIcon("own", mineColor), mineColor, badgeCount("我", b.WereadNotes), badgeTap)
-	actions := container.NewHBox(c.friendCount, c.mineCount, c.kindle)
+	publicColor := publicAccent(u.dark)
+	mineColor := ownAccent(u.dark)
+	c.friendCount = newCountBadge("friend", publicColor, badgeCount("友", b.PublicNotes), func() {
+		c.cancelPendingTap()
+		u.showBookDetail(b, detailPublic)
+	})
+	c.friendCount.tip.bind(tip, friendHoverText(b))
+	c.mineCount = newCountBadge("own", mineColor, badgeCount("我", b.WereadNotes), func() {
+		c.cancelPendingTap()
+		u.showBookDetail(b, detailMine)
+	})
+	c.mineCount.tip.bind(tip, mineHoverText(b))
+	// Center the action row under the centered cover and title; a bare HBox
+	// would hug the card's left edge on wider cells.
+	c.actions = container.NewHBox(c.friendCount, c.mineCount, c.kindle)
+	actions := container.NewCenter(c.actions)
 	// Explicit spacers give the cover breathing room from the top border and
 	// keep the count grid separated from the two-line title.
 	inner := container.New(
@@ -103,16 +146,72 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	return c
 }
 
+func cardHoverText(b *model.Book) string {
+	if b == nil || strings.TrimSpace(b.Title) == "" {
+		return "双击查看详情；友/我打开分区"
+	}
+	return fmt.Sprintf("《%s》：双击查看详情；友/我打开分区", b.Title)
+}
+
+func azw3HoverText(b *model.Book) string {
+	switch {
+	case b == nil:
+		return "AZW3：下载、转换并推送到 Kindle"
+	case b.Shelf != "" && !b.Stale:
+		return "AZW3：已推送到 Kindle；点击可删除"
+	case b.Shelf != "":
+		return "AZW3：Kindle 文件有更新；点击重新推送"
+	case hasLocal(b):
+		return "AZW3：已生成；点击推送到 Kindle"
+	default:
+		return "AZW3：下载、转换并推送到 Kindle；队列中点击可取消"
+	}
+}
+
+func friendHoverText(b *model.Book) string {
+	if b == nil {
+		return "书友公开内容：点击查看"
+	}
+	return fmt.Sprintf("书友公开内容 %d 条：点击查看热门划线、想法与书评", b.PublicNotes)
+}
+
+func mineHoverText(b *model.Book) string {
+	if b == nil {
+		return "我的微信读书笔记：点击查看"
+	}
+	return fmt.Sprintf("我的微信读书笔记 %d 条：点击查看", b.WereadNotes)
+}
+
+func updateDotHoverText() string {
+	return "有更新：点击同步或重建本书"
+}
+
 // needsUpdate shows the red cover dot for any note-count mismatch or stale
 // file. The friend/own icons carry their own red/blue dots.
 func needsUpdate(b *model.Book) bool {
-	return b != nil && (b.Stale || b.Status == "有更新" ||
+	return b != nil && (b.Stale || b.Status == "有更新" || b.NotesOutOfSync ||
 		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes)
 }
 
+// hasLocal reports whether the book has a local AZW3: on the Kindle shelf or
+// present in the staging directory. A cached intermediate EPUB does not count,
+// or every un-converted download would show the green "downloaded" AZW3 icon.
+// Stat the staged path instead of trusting Status: staleness checks overwrite
+// Status with "有更新" even when the AZW3 is still there.
 func hasLocal(b *model.Book) bool {
-	return b != nil && (b.Shelf != "" || b.EPUBPath != "" ||
-		b.Status == "已转换待复制" || b.Status == "已入书架")
+	if b == nil {
+		return false
+	}
+	if b.Shelf != "" {
+		return true
+	}
+	if b.Staged == "" {
+		return false
+	}
+	info, err := os.Stat(b.Staged)
+	// An interrupted conversion or external tool can leave a zero-byte file;
+	// never advertise (or later copy) an empty AZW3 as a real local book.
+	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 func cardSpacer(height float32) fyne.CanvasObject {
@@ -197,9 +296,71 @@ func (c *bookCard) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(c.content)
 }
 
-// Tapped implements fyne.Tappable.
-func (c *bookCard) Tapped(_ *fyne.PointEvent) {
+// Tapped implements fyne.Tappable. The second tap on the same card within the
+// platform double-click window opens the read-only detail page. Selection is
+// applied on the first tap, so the grid never waits for Fyne's DoubleTappable
+// dispatch delay.
+func (c *bookCard) Tapped(e *fyne.PointEvent) {
+	c.tip.click()
+	if c.disabled || (c.ui.detail != nil && c.ui.detail.visible) {
+		return
+	}
+	// A tap on another card breaks any half-finished double tap on this one,
+	// so clicking A, B, A quickly is three single clicks, not a double tap.
+	for _, other := range c.ui.cards {
+		if other != c {
+			other.cancelPendingTap()
+		}
+	}
+	now := time.Now()
+	pos := fyne.Position{}
+	if e != nil {
+		pos = e.Position
+	}
+	if !c.lastTap.IsZero() && now.Sub(c.lastTap) <= c.tapWindow() && nearPoint(pos, c.lastTapPos) {
+		c.lastTap = time.Time{}
+		b := c.ui.bookByID(c.book.BookID)
+		if b == nil {
+			b = c.book
+		}
+		c.ui.selectBook(b)
+		c.ui.showBookDetail(b, detailOverview)
+		return
+	}
+	c.lastTap = now
+	c.lastTapPos = pos
 	c.ui.selectBook(c.book)
+}
+
+func (c *bookCard) tapWindow() time.Duration {
+	if c.tapWindowOverride > 0 {
+		return c.tapWindowOverride
+	}
+	if app := fyne.CurrentApp(); app != nil {
+		if d := app.Driver().DoubleTapDelay(); d > 0 {
+			return d
+		}
+	}
+	return 350 * time.Millisecond
+}
+
+func (c *bookCard) cancelPendingTap() { c.lastTap = time.Time{} }
+
+// allowAction debounces the state-changing card actions. A double click on a
+// 24px icon must not enqueue then immediately cancel/duplicate the same job.
+func (c *bookCard) allowAction(kind string) bool {
+	now := time.Now()
+	if c.lastActionKind == kind && now.Sub(c.lastAction) < 400*time.Millisecond {
+		return false
+	}
+	c.lastAction = now
+	c.lastActionKind = kind
+	return true
+}
+
+func nearPoint(a, b fyne.Position) bool {
+	dx, dy := a.X-b.X, a.Y-b.Y
+	return dx*dx+dy*dy <= 20*20
 }
 
 func (c *bookCard) showCover(img image.Image) {
@@ -211,11 +372,7 @@ func (c *bookCard) showCover(img image.Image) {
 
 func (c *bookCard) applyTheme() {
 	c.bg.FillColor = theme.Color(theme.ColorNameInputBackground)
-	c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
-	if c.selected {
-		c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
-	}
-	c.bg.Refresh()
+	c.updateBorder()
 	if c.coverBg != nil {
 		if !c.ui.dark {
 			if c.book.InWeRead {
@@ -224,22 +381,42 @@ func (c *bookCard) applyTheme() {
 				c.coverBg.FillColor = hex("#f3f4f6")
 			}
 			c.coverText.Color = hex("#64748b")
-			c.coverTitle.Color = hex("#64748b")
+			c.coverTitle.Color = hex("#334155")
 		} else {
 			c.coverBg.FillColor = hex("#1e3a8a")
 			c.coverText.Color = color.White
-			c.coverTitle.Color = theme.Color(theme.ColorNameDisabled)
+			c.coverTitle.Color = hex("#cbd5e1")
 		}
 		c.coverBg.Refresh()
 		c.coverText.Refresh()
 		c.coverTitle.Refresh()
 	}
+	c.friendCount.SetAccent(publicAccent(c.ui.dark))
+	c.mineCount.SetAccent(ownAccent(c.ui.dark))
 	c.kindle.applyTheme()
+}
+
+// updateBorder draws selection/focus without fighting the theme-derived fill.
+func (c *bookCard) updateBorder() {
+	width := float32(1)
+	stroke := theme.Color(theme.ColorNameInputBorder)
+	switch {
+	case c.focused:
+		width, stroke = 2, theme.Color(theme.ColorNameFocus)
+	case c.selected:
+		width, stroke = 2, theme.Color(theme.ColorNamePrimary)
+	}
+	c.bg.StrokeWidth = width
+	c.bg.StrokeColor = stroke
+	c.bg.Refresh()
 }
 
 func (c *bookCard) refreshCounts() {
 	c.friendCount.SetText(badgeCount("友", c.book.PublicNotes))
 	c.mineCount.SetText(badgeCount("我", c.book.WereadNotes))
+	c.friendCount.tip.setText(friendHoverText(c.book))
+	c.mineCount.tip.setText(mineHoverText(c.book))
+	c.kindle.tip.setText(azw3HoverText(c.book))
 	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
 	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
 	c.friendCount.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
@@ -253,22 +430,67 @@ func (c *bookCard) refreshCounts() {
 	} else {
 		c.dotOverlay.Hide()
 	}
+	// Count widths change after a sync ("我9" -> "我99+"). The badge grows,
+	// so the action HBox must lay out again or the last glyph is clipped.
+	// Refresh the whole card: the centered action row changed width and the
+	// parent layout must re-run, not only the inner HBox at its old size.
+	c.Refresh()
 }
+
+func (c *bookCard) Disable()       { c.disabled = true }
+func (c *bookCard) Enable()        { c.disabled = false }
+func (c *bookCard) Disabled() bool { return c.disabled }
 
 func (c *bookCard) setSelected(selected bool) {
 	c.selected = selected
-	if selected {
-		c.bg.StrokeWidth = 2
-		c.bg.StrokeColor = theme.Color(theme.ColorNamePrimary)
-	} else {
-		c.bg.StrokeWidth = 1
-		c.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
+	c.updateBorder()
+}
+
+// FocusGained implements fyne.Focusable so Tab reaches every card.
+func (c *bookCard) FocusGained() {
+	if c.disabled {
+		return
 	}
-	c.bg.Refresh()
+	c.focused = true
+	c.updateBorder()
+}
+
+// FocusLost implements fyne.Focusable.
+func (c *bookCard) FocusLost() {
+	c.focused = false
+	c.updateBorder()
+}
+
+// TypedRune implements fyne.Focusable.
+func (c *bookCard) TypedRune(rune) {}
+
+// TypedKey implements fyne.Focusable. Enter opens the read-only detail sheet;
+// Space only selects, matching the mouse single-click behavior.
+func (c *bookCard) TypedKey(ev *fyne.KeyEvent) {
+	if ev == nil || c.disabled || (c.ui.detail != nil && c.ui.detail.visible) {
+		return
+	}
+	c.tip.click()
+	switch ev.Name {
+	case fyne.KeyReturn, fyne.KeyEnter:
+		c.cancelPendingTap()
+		b := c.ui.bookByID(c.book.BookID)
+		if b == nil {
+			b = c.book
+		}
+		c.ui.selectBook(b)
+		c.ui.showBookDetail(b, detailOverview)
+	case fyne.KeySpace:
+		c.ui.selectBook(c.book)
+	}
 }
 
 // MouseIn implements desktop.Hoverable.
-func (c *bookCard) MouseIn(*desktop.MouseEvent) {
+func (c *bookCard) MouseIn(ev *desktop.MouseEvent) {
+	if c.ui != nil && c.ui.hint != nil {
+		c.ui.setHint("《" + c.book.Title + "》：双击查看详情；友/我打开分区")
+	}
+	c.tip.in(ev)
 	if !c.selected {
 		c.bg.FillColor = theme.Color(theme.ColorNameHover)
 		c.bg.Refresh()
@@ -276,10 +498,14 @@ func (c *bookCard) MouseIn(*desktop.MouseEvent) {
 }
 
 // MouseMoved implements desktop.Hoverable.
-func (c *bookCard) MouseMoved(*desktop.MouseEvent) {}
+func (c *bookCard) MouseMoved(ev *desktop.MouseEvent) { c.tip.move(ev) }
 
 // MouseOut implements desktop.Hoverable.
 func (c *bookCard) MouseOut() {
+	c.tip.out()
+	if c.ui != nil {
+		c.ui.setHint("双击卡片查看详情")
+	}
 	c.applyTheme()
 }
 

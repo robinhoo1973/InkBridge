@@ -41,6 +41,8 @@ type PublicReview struct {
 
 // SelfVID returns the current account's VID when the session knows it.
 func (s *Session) SelfVID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.Tokens != nil && s.Tokens.VID != "" {
 		return s.Tokens.VID
 	}

@@ -121,8 +121,12 @@ func (u *ui) tryCustomTitlebar() {
 			fyne.Do(func() {
 				u.titleHost.Objects = []fyne.CanvasObject{u.customTitle}
 				u.titleHost.Refresh()
-				u.resizeOverlay.Show()
-				u.resizeOverlay.Refresh()
+				// The detail sheet owns the workspace while open; do not put
+				// resize grips back on top of it.
+				if u.detail == nil || !u.detail.visible {
+					u.resizeOverlay.Show()
+					u.resizeOverlay.Refresh()
+				}
 				u.maximized = windowIsMaximized()
 				u.updateMaximizeIcon()
 				u.applyTheme()

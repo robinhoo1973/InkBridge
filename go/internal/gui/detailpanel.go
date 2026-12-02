@@ -1,0 +1,1333 @@
+package gui
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/InkBridge/go/internal/service"
+)
+
+type detailSection int
+
+const (
+	detailOverview detailSection = iota
+	detailMine
+	detailPublic
+)
+
+// detailPanel is the read-only book dossier. It intentionally has no note
+// selection, export, upload, sync, or push controls; those stay outside this
+// surface.
+type detailPanel struct {
+	u       *ui
+	surface *detailSurface
+	scrim   *detailScrim
+	sheet   *detailSheet
+
+	title    *widget.Label
+	author   *widget.Label
+	cover    *canvas.Image
+	coverBg  *canvas.Rectangle
+	coverTxt *canvas.Text
+	chips    *fyne.Container
+	closeBtn *detailFocusButton
+
+	segButtons [3]*detailFocusButton
+	segBar     *fyne.Container
+
+	overviewBox *fyne.Container
+	mineBox     *fyne.Container
+	publicBox   *fyne.Container
+	bodyStack   *fyne.Container
+	scroll      *container.Scroll
+
+	rating     *widget.Label
+	meta       *widget.Label
+	intro      *widget.Label
+	introBtn   *detailFocusButton
+	infoStatus *widget.Label
+	social     *widget.Label
+	sheetBg    *fyne.Container
+	bg         *canvas.Rectangle
+
+	book              *model.Book
+	section           detailSection
+	info              *model.BookInfo
+	anns              []model.Annotation
+	public            []model.Annotation
+	annErr            string
+	publicErr         string
+	introExpanded     bool
+	infoLoading       bool
+	cacheLoaded       bool
+	visible           bool
+	closing           bool
+	anim              *fyne.Animation
+	gen               atomic.Int64
+	infoGen           atomic.Int64
+	inputBlockUntil   time.Time
+	workspaceDisabled []fyne.Disableable
+	workspacePrev     []bool
+
+	cardBg color.Color
+	line   color.Color
+}
+
+// detailFocusButton keeps keyboard handling inside the modal. Fyne delivers
+// Tab to the focus manager before the focused widget sees it, so a plain
+// button would let focus escape behind the scrim; AcceptsTab keeps it here and
+// forwards Escape, arrows, and Tab to the panel.
+type detailFocusButton struct {
+	widget.BaseWidget
+	btn   *widget.Button
+	panel *detailPanel
+}
+
+func newDetailFocusButton(btn *widget.Button, p *detailPanel) *detailFocusButton {
+	b := &detailFocusButton{btn: btn, panel: p}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+// CreateRenderer hosts the real Button as a child. The wrapper stays the
+// object mounted in the canvas tree, while the Button remains renderable so
+// theme, focus, and text refreshes reach the visible control.
+func (b *detailFocusButton) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.btn)
+}
+
+func (b *detailFocusButton) SetText(text string)               { b.btn.SetText(text) }
+func (b *detailFocusButton) SetImportance(v widget.Importance) { b.btn.Importance = v }
+func (b *detailFocusButton) AcceptsTab() bool                  { return true }
+
+func (b *detailFocusButton) Refresh() {
+	b.btn.Refresh()
+	b.BaseWidget.Refresh()
+}
+
+func (b *detailFocusButton) FocusGained() {
+	b.btn.FocusGained()
+	b.Refresh()
+}
+
+func (b *detailFocusButton) FocusLost() {
+	b.btn.FocusLost()
+	b.Refresh()
+}
+
+func (b *detailFocusButton) TypedRune(rune) {}
+
+func (b *detailFocusButton) TypedKey(ev *fyne.KeyEvent) {
+	if ev == nil {
+		return
+	}
+	if b.panel != nil && b.panel.handleKey(ev) {
+		return
+	}
+	if ev.Name == fyne.KeyReturn {
+		b.btn.Tapped(nil)
+		b.keepFocus()
+		return
+	}
+	b.btn.TypedKey(ev)
+	b.keepFocus()
+}
+
+// keepFocus restores the ring after Button.Tapped clears focus by design.
+func (b *detailFocusButton) keepFocus() {
+	if b.panel == nil || !b.panel.visible || b.panel.closing {
+		return
+	}
+	if b.panel.u == nil || b.panel.u.win == nil || b.panel.u.win.Canvas() == nil {
+		return
+	}
+	b.panel.u.win.Canvas().Focus(b)
+}
+
+func (u *ui) buildDetailPanel() {
+	p := &detailPanel{u: u, section: detailOverview}
+	p.bg = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
+	p.sheetBg = container.NewStack(p.bg)
+
+	p.title = widget.NewLabel("")
+	p.title.Truncation = fyne.TextTruncateEllipsis
+	p.title.TextStyle = fyne.TextStyle{Bold: true}
+	p.title.SizeName = theme.SizeNameSubHeadingText
+	p.author = widget.NewLabel("")
+	p.author.Truncation = fyne.TextTruncateEllipsis
+	p.author.SizeName = theme.SizeNameCaptionText
+	p.coverBg = canvas.NewRectangle(hex("#1e3a8a"))
+	p.coverBg.CornerRadius = 4
+	p.coverBg.SetMinSize(fyne.NewSize(76, 108))
+	p.cover = canvas.NewImageFromImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	p.cover.FillMode = canvas.ImageFillContain
+	p.cover.CornerRadius = 4
+	p.cover.SetMinSize(fyne.NewSize(76, 108))
+	p.cover.Hide()
+	p.coverTxt = canvas.NewText("书", color.White)
+	p.coverTxt.TextSize = 24
+	p.coverTxt.Alignment = fyne.TextAlignCenter
+	coverBox := container.NewGridWrap(fyne.NewSize(76, 108), container.NewStack(p.coverBg, p.cover, container.NewCenter(p.coverTxt)))
+	p.coverTxt.Resize(fyne.NewSize(76, 108))
+	p.coverTxt.Move(fyne.NewPos(0, 0))
+
+	p.closeBtn = newDetailFocusButton(widget.NewButtonWithIcon("", theme.CancelIcon(), u.hideBookDetail), p)
+	p.closeBtn.SetImportance(widget.LowImportance)
+	top := container.NewBorder(nil, nil,
+		widget.NewLabelWithStyle("书籍详情", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		container.NewGridWrap(fyne.NewSize(36, 36), p.closeBtn))
+	p.chips = container.NewHBox()
+	hero := container.NewBorder(nil, nil, coverBox, nil,
+		container.NewVBox(p.title, p.author, p.chips))
+
+	labels := []string{"概览", "我的 0", "书友 0"}
+	for i := range labels {
+		section := detailSection(i)
+		btn := widget.NewButton(labels[i], func() {
+			p.setSection(section)
+			// Button.Tapped clears focus; keep the keyboard ring inside the
+			// sheet after a mouse or keyboard activation.
+			if p.visible && p.u.win != nil && p.u.win.Canvas() != nil {
+				p.u.win.Canvas().Focus(p.segButtons[section])
+			}
+		})
+		btn.Importance = widget.LowImportance
+		p.segButtons[i] = newDetailFocusButton(btn, p)
+	}
+	p.segBar = container.NewGridWithColumns(3, p.segButtons[0], p.segButtons[1], p.segButtons[2])
+
+	p.rating = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	p.rating.SizeName = theme.SizeNameSubHeadingText
+	p.meta = widget.NewLabel("")
+	p.meta.Wrapping = fyne.TextWrapWord
+	p.meta.SizeName = theme.SizeNameCaptionText
+	p.intro = widget.NewLabel("")
+	p.intro.Wrapping = fyne.TextWrapWord
+	p.introBtn = newDetailFocusButton(widget.NewButton("展开全文", func() {
+		p.toggleIntro()
+		if p.visible && p.u.win != nil && p.u.win.Canvas() != nil {
+			if p.introBtn.Visible() {
+				p.u.win.Canvas().Focus(p.introBtn)
+			} else {
+				p.u.win.Canvas().Focus(p.segButtons[p.section])
+			}
+		}
+	}), p)
+	p.introBtn.SetImportance(widget.LowImportance)
+	p.infoStatus = widget.NewLabel("")
+	p.infoStatus.Wrapping = fyne.TextWrapWord
+	p.infoStatus.SizeName = theme.SizeNameCaptionText
+	p.social = widget.NewLabel("")
+	p.social.Wrapping = fyne.TextWrapWord
+
+	p.overviewBox = container.New(layout.NewCustomPaddedVBoxLayout(8),
+		p.rating,
+		p.meta,
+		widget.NewSeparator(),
+		detailHeading("内容简介", theme.Color(theme.ColorNamePrimary)),
+		p.intro,
+		p.introBtn,
+		p.infoStatus,
+		widget.NewSeparator(),
+		detailHeading("书友怎么说", publicAccent(p.u.dark)),
+		p.social,
+	)
+	p.mineBox = container.New(layout.NewCustomPaddedVBoxLayout(8))
+	p.publicBox = container.New(layout.NewCustomPaddedVBoxLayout(8))
+	p.bodyStack = container.NewStack(p.overviewBox, p.mineBox, p.publicBox)
+	p.scroll = container.NewVScroll(p.bodyStack)
+
+	p.sheetBg = container.NewStack(p.bg, container.New(layout.NewCustomPaddedLayout(12, 16, 20, 20),
+		container.NewBorder(
+			container.NewVBox(top, widget.NewSeparator(), hero, widget.NewSeparator(), p.segBar, widget.NewSeparator()),
+			nil, nil, nil, p.scroll,
+		)))
+	p.sheetBg.Resize(fyne.NewSize(500, 700))
+	p.sheet = &detailSheet{content: p.sheetBg, panel: p}
+	p.sheet.ExtendBaseWidget(p.sheet)
+	p.scrim = newDetailScrim(u.hideBookDetail)
+	p.surface = &detailSurface{panel: p, sheet: p.sheet, scrim: p.scrim, width: 500}
+	p.surface.ExtendBaseWidget(p.surface)
+	p.surface.Hide()
+	u.detail = p
+	p.applyTheme()
+}
+
+func (p *detailPanel) activeBox() fyne.CanvasObject {
+	switch p.section {
+	case detailMine:
+		return p.mineBox
+	case detailPublic:
+		return p.publicBox
+	default:
+		return p.overviewBox
+	}
+}
+
+func (p *detailPanel) showBook(b *model.Book, section detailSection) {
+	if b == nil {
+		return
+	}
+	gen := p.gen.Add(1)
+	p.book = b
+	p.section = section
+	p.info = nil
+	p.infoLoading = false
+	p.setInfoStatus("")
+	p.anns = nil
+	p.public = nil
+	p.annErr = ""
+	p.publicErr = ""
+	p.cacheLoaded = false
+	p.introExpanded = false
+	p.cover.Image = nil
+	p.cover.Hide()
+	p.coverBg.Show()
+	p.coverTxt.Show()
+	if p.anim != nil {
+		p.anim.Stop()
+		p.anim = nil
+	}
+	p.closing = false
+	p.visible = true
+	p.updateHeader()
+	p.renderOverview()
+	p.renderMine()
+	p.renderPublic()
+	p.setSection(section)
+	p.surface.width = detailPanelWidth(p.u.win.Canvas().Size().Width)
+	p.surface.offset = p.surface.width
+	p.inputBlockUntil = time.Now().Add(320 * time.Millisecond)
+	p.scrim.guard = func() bool { return time.Now().Before(p.inputBlockUntil) }
+	p.surface.Show()
+	if p.u.workspace != nil {
+		if size := p.u.workspace.Size(); size.Width > 0 && size.Height > 0 {
+			p.surface.Resize(size)
+		}
+	}
+	p.disableWorkspace()
+	p.startSlide()
+	p.u.selectBook(b)
+	if p.u.resizeOverlay != nil {
+		p.u.resizeOverlay.Hide()
+	}
+	// Move focus into the sheet so typing cannot reach the search field
+	// behind the scrim. The section buttons forward Escape/arrows/Tab, which
+	// keeps the modal keyboard behaviour independent of the canvas fallback.
+	// The surface renderer is created on the next frame, so focus must be
+	// deferred until the sheet is part of the canvas tree.
+	if canvas := p.u.win.Canvas(); canvas != nil {
+		button := p.segButtons[p.section]
+		fyne.Do(func() {
+			if p.visible && !p.closing && p.section == section {
+				canvas.Focus(button)
+			}
+		})
+	}
+	go p.load(gen, b)
+}
+
+func (p *detailPanel) hide() {
+	if !p.visible || p.closing {
+		return
+	}
+	p.gen.Add(1)
+	p.infoGen.Add(1)
+	p.visible = false
+	p.infoLoading = false
+	if p.anim != nil {
+		p.anim.Stop()
+		p.anim = nil
+	}
+	if !p.u.app.Settings().ShowAnimations() {
+		p.hideNow()
+		return
+	}
+	p.closing = true
+	start := p.surface.offset
+	p.anim = fyne.NewAnimation(160*time.Millisecond, func(v float32) {
+		p.surface.offset = start + (p.surface.width-start)*v
+		p.scrim.setOpacity(1 - v)
+		p.surface.Refresh()
+		if v >= 1 {
+			p.hideNow()
+		}
+	})
+	p.anim.Curve = fyne.AnimationEaseIn
+	p.anim.Start()
+}
+
+func (p *detailPanel) hideNow() {
+	if p.anim != nil {
+		p.anim.Stop()
+		p.anim = nil
+	}
+	p.closing = false
+	p.restoreWorkspace()
+	p.surface.Hide()
+	if p.u.win != nil && p.u.win.Canvas() != nil {
+		p.u.win.Canvas().Unfocus()
+	}
+	if p.u.resizeOverlay != nil && p.customTitlebarActive() {
+		p.u.resizeOverlay.Show()
+	}
+}
+
+// customTitlebarActive reports whether the client-side title bar (and thus
+// the invisible resize grips) is actually in use. The overlay must stay
+// hidden on native-decorated platforms.
+func (p *detailPanel) customTitlebarActive() bool {
+	u := p.u
+	return u.titleHost != nil && len(u.titleHost.Objects) > 0 && u.titleHost.Objects[0] == u.customTitle
+}
+
+// disableWorkspace makes covered controls inert for keyboard focus while the
+// sheet is open. Mouse events are already blocked by the scrim.
+func (p *detailPanel) disableWorkspace() {
+	p.workspaceDisabled = p.workspaceDisabled[:0]
+	p.workspacePrev = p.workspacePrev[:0]
+	for _, w := range []fyne.Disableable{p.u.search, p.u.notesBtn, p.u.refreshBtn, p.u.progressBtn, p.u.detailBtn} {
+		if w == nil {
+			continue
+		}
+		p.workspaceDisabled = append(p.workspaceDisabled, w)
+		p.workspacePrev = append(p.workspacePrev, w.Disabled())
+		w.Disable()
+	}
+	for _, card := range p.u.cards {
+		p.workspaceDisabled = append(p.workspaceDisabled, card)
+		p.workspacePrev = append(p.workspacePrev, card.Disabled())
+		card.Disable()
+		if f := p.u.win.Canvas().Focused(); f == card {
+			p.u.win.Canvas().Unfocus()
+		}
+	}
+}
+
+func (p *detailPanel) restoreWorkspace() {
+	var notesBtn, refreshBtn fyne.Disableable
+	queueBusy := false
+	if p.u != nil {
+		notesBtn, refreshBtn = p.u.notesBtn, p.u.refreshBtn
+		p.u.jobsMu.Lock()
+		queueBusy = p.u.active != nil || len(p.u.queued) > 0
+		p.u.jobsMu.Unlock()
+	}
+	for i, w := range p.workspaceDisabled {
+		if w == nil {
+			continue
+		}
+		// 笔记同步/刷新 are owned by setBusy. Re-apply the queue's current
+		// state instead of the snapshot taken when the sheet opened, or a job
+		// that finished behind the sheet can leave the toolbar stuck disabled.
+		if w == notesBtn || w == refreshBtn {
+			if queueBusy {
+				w.Disable()
+			} else {
+				w.Enable()
+			}
+			continue
+		}
+		if i < len(p.workspacePrev) && p.workspacePrev[i] {
+			w.Disable()
+		} else {
+			w.Enable()
+		}
+	}
+	// A catalog refresh while the sheet is open replaces u.cards with new
+	// cards and disables them (renderCatalog). Those cards are not part of
+	// the snapshot above, so re-enable everything currently mounted or the
+	// grid stays inert after the sheet closes.
+	for _, card := range p.u.cards {
+		card.Enable()
+	}
+	// The catalog may have been refreshed empty while the sheet was open.
+	// Recompute the detail button from the live selection instead of the
+	// snapshot, or it can be enabled with nothing to open.
+	if p.u.selected == nil {
+		p.u.showEmptyDetail()
+	} else if p.u.detailBtn != nil {
+		p.u.detailBtn.Enable()
+	}
+	p.workspaceDisabled = nil
+	p.workspacePrev = nil
+}
+
+func (p *detailPanel) setSection(section detailSection) {
+	if section < detailOverview || section > detailPublic {
+		section = detailOverview
+	}
+	p.section = section
+	p.overviewBox.Hide()
+	p.mineBox.Hide()
+	p.publicBox.Hide()
+	p.activeBox().Show()
+	for i, btn := range p.segButtons {
+		if detailSection(i) == section {
+			btn.SetImportance(widget.HighImportance)
+		} else {
+			btn.SetImportance(widget.LowImportance)
+		}
+		btn.Refresh()
+	}
+	p.refreshScroll()
+	p.scroll.ScrollToTop()
+	if section == detailOverview {
+		p.ensureInfo()
+	}
+}
+
+// refreshScroll re-measures the scroll content after a section or async
+// render changes its height; without this, long note lists keep the old
+// scroll bounds and cannot reach later items.
+func (p *detailPanel) refreshScroll() {
+	if p.scroll != nil {
+		p.scroll.Refresh()
+	}
+}
+
+func (p *detailPanel) startSlide() {
+	if p.anim != nil {
+		p.anim.Stop()
+	}
+	width := p.surface.width
+	if !p.u.app.Settings().ShowAnimations() {
+		p.surface.offset = 0
+		p.scrim.setOpacity(1)
+		p.surface.Refresh()
+		return
+	}
+	p.scrim.setOpacity(0)
+	p.anim = fyne.NewAnimation(190*time.Millisecond, func(v float32) {
+		p.surface.offset = width * (1 - v)
+		p.scrim.setOpacity(v)
+		p.surface.Refresh()
+	})
+	p.anim.Curve = fyne.AnimationEaseOut
+	p.anim.Start()
+}
+
+func (p *detailPanel) load(gen int64, b *model.Book) {
+	if b == nil {
+		return
+	}
+	anns, annErr := p.u.svc.CachedNotes(b)
+	public, pubErr := p.u.svc.CachedPublicNotes(b)
+	fyne.Do(func() {
+		if p.gen.Load() != gen || p.book != b {
+			return
+		}
+		p.anns = anns
+		p.public = public
+		p.cacheLoaded = true
+		if annErr != nil {
+			p.annErr = annErr.Error()
+		}
+		if pubErr != nil {
+			p.publicErr = pubErr.Error()
+		}
+		// Keep card badges, red dots and the detail line in sync with the
+		// cache just read. Books with no built files use the cache as their
+		// baseline (Catalog does the same), so only built books can become
+		// out of sync here.
+		if b.CacheDir != "" {
+			b.WereadNotes = len(anns)
+			b.PublicNotes = len(public)
+			p.u.updateBookDisplay(b)
+		}
+		p.renderOverview()
+		p.renderMine()
+		p.renderPublic()
+		p.updateSegments()
+		p.updateChips()
+		if p.section == detailOverview {
+			p.ensureInfo()
+		}
+	})
+}
+
+func (p *detailPanel) ensureInfo() {
+	if p.book == nil || p.infoLoading {
+		return
+	}
+	gen := p.gen.Load()
+	if p.info != nil && service.BookInfoFresh(p.info, time.Now()) {
+		return
+	}
+	cached, _ := p.u.svc.CachedBookInfo(p.book)
+	if cached != nil {
+		p.info = cached
+		p.renderOverview()
+		if service.BookInfoFresh(cached, time.Now()) {
+			return
+		}
+	}
+	if !p.u.svc.HasSession() {
+		p.setInfoStatus("登录微信读书后可刷新简介。")
+		p.renderOverview()
+		return
+	}
+	infoGen := p.infoGen.Add(1)
+	p.infoLoading = true
+	p.setInfoStatus("正在加载微信读书简介…")
+	p.renderOverview()
+	book := p.book
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		info, err := p.u.svc.RefreshBookInfo(ctx, book)
+		fyne.Do(func() {
+			// Only the currently displayed fetch may clear the shared
+			// loading flag; an older book's completion must not make the
+			// new book look idle and trigger a duplicate request.
+			if p.gen.Load() != gen || p.infoGen.Load() != infoGen {
+				return
+			}
+			p.infoLoading = false
+			if err != nil {
+				if p.info == nil {
+					p.setInfoStatus("简介暂不可用：" + err.Error())
+				} else {
+					p.setInfoStatus("简介刷新失败，显示上次缓存。")
+				}
+				p.renderOverview()
+				return
+			}
+			p.info = info
+			p.setInfoStatus("")
+			p.renderOverview()
+		})
+	}()
+}
+
+func (p *detailPanel) setInfoStatus(text string) {
+	p.infoStatus.SetText(text)
+	if strings.TrimSpace(text) == "" {
+		p.infoStatus.Hide()
+	} else {
+		p.infoStatus.Show()
+	}
+}
+
+func (p *detailPanel) toggleIntro() {
+	p.introExpanded = !p.introExpanded
+	p.renderOverview()
+}
+
+func (p *detailPanel) updateHeader() {
+	b := p.book
+	if b == nil {
+		return
+	}
+	p.title.SetText(b.Title)
+	author := strings.TrimSpace(b.Author)
+	if author == "" {
+		author = "作者未知"
+	}
+	p.author.SetText(author)
+	p.updateChips()
+	p.updateSegments()
+	if b.CoverURL != "" {
+		gen := p.gen.Load()
+		b := b
+		p.u.loadCover(b, func(img image.Image) {
+			if p.gen.Load() != gen || p.book != b {
+				return
+			}
+			p.cover.Image = img
+			p.cover.Show()
+			p.coverBg.Hide()
+			p.coverTxt.Hide()
+			p.cover.Refresh()
+		})
+	}
+}
+
+func (p *detailPanel) updateChips() {
+	b := p.book
+	if b == nil {
+		return
+	}
+	dark := p.u.dark
+	objs := make([]fyne.CanvasObject, 0, 3)
+	if b.InWeRead {
+		accent := publicAccent(dark)
+		objs = append(objs, detailPill("微信读书", accent, darkTint(accent)))
+	} else {
+		accent := neutralAccent(dark)
+		objs = append(objs, detailPill("本地", accent, darkTint(accent)))
+	}
+	status := b.Status
+	if status == "" {
+		status = "未下载"
+	}
+	statusColor := neutralAccent(dark)
+	switch {
+	case b.Stale || status == "有更新":
+		// Never paint a stale rebuild request green: the card shows a red
+		// update dot for the same state.
+		statusColor = ownAccent(dark)
+	case b.Shelf != "" || hasLocal(b):
+		statusColor = successAccent(dark)
+	}
+	objs = append(objs, detailPill(status, statusColor, darkTint(statusColor)))
+	if b.ReadingProgress > 0 {
+		objs = append(objs, detailPill(fmt.Sprintf("进度 %d%%", b.ReadingProgress), neutralAccent(dark), darkTint(neutralAccent(dark))))
+	}
+	if b.Format != "" {
+		objs = append(objs, detailPill(strings.ToUpper(b.Format), theme.Color(theme.ColorNameForeground), theme.Color(theme.ColorNameInputBackground)))
+	}
+	p.chips.Objects = objs
+	p.chips.Refresh()
+}
+
+func (p *detailPanel) updateSegments() {
+	texts := []string{
+		"概览",
+		fmt.Sprintf("我的 %d", len(p.anns)),
+		fmt.Sprintf("书友 %d", len(p.public)),
+	}
+	for i, btn := range p.segButtons {
+		btn.SetText(texts[i])
+	}
+}
+
+func (p *detailPanel) renderOverview() {
+	defer p.refreshScroll()
+	if p.book == nil {
+		return
+	}
+	info := p.info
+	if info == nil {
+		p.rating.SetText("")
+		p.rating.Hide()
+		p.meta.SetText("")
+		p.meta.Hide()
+		// Only an actual completion may show "暂无简介"; while the request
+		// is in flight the same line must not contradict the status label.
+		if p.infoLoading || p.infoStatus.Text == "" {
+			p.intro.SetText("正在加载微信读书简介…")
+		} else {
+			p.intro.SetText("暂无简介")
+		}
+		p.introBtn.Hide()
+	} else {
+		if info.Rating > 0 {
+			label := fmt.Sprintf("推荐值 %.1f%%", info.Rating)
+			if info.RatingCount > 0 {
+				label += fmt.Sprintf(" · %s人评分", formatCN(info.RatingCount))
+			}
+			p.rating.SetText(label)
+			p.rating.Show()
+		} else {
+			p.rating.SetText("")
+			p.rating.Hide()
+		}
+		var meta []string
+		if info.Category != "" {
+			meta = append(meta, info.Category)
+		}
+		if info.Publisher != "" {
+			meta = append(meta, info.Publisher)
+		}
+		if info.PublishTime != "" {
+			meta = append(meta, info.PublishTime)
+		}
+		if info.WordCount > 0 {
+			meta = append(meta, formatCN(info.WordCount)+"字")
+		}
+		p.meta.SetText(strings.Join(meta, " · "))
+		if len(meta) == 0 {
+			p.meta.Hide()
+		} else {
+			p.meta.Show()
+		}
+		text := strings.TrimSpace(info.Intro)
+		if text == "" {
+			p.intro.SetText("暂无简介")
+			p.introBtn.Hide()
+		} else if !p.introExpanded && len([]rune(text)) > 160 {
+			p.intro.SetText(truncateRunes(text, 160) + "…")
+			p.introBtn.SetText("展开全文")
+			p.introBtn.Show()
+		} else {
+			p.intro.SetText(text)
+			p.introBtn.SetText("收起")
+			p.introBtn.Show()
+			if len([]rune(text)) <= 160 {
+				p.introBtn.Hide()
+			}
+		}
+	}
+	pubHi, pubThought, pubReview := publicCounts(p.public)
+	p.social.SetText(fmt.Sprintf("热门划线 %d · 想法 %d · 书评 %d", pubHi, pubThought, pubReview))
+	p.overviewBox.Refresh()
+	p.refreshScroll()
+}
+
+func (p *detailPanel) renderMine() {
+	defer p.refreshScroll()
+	p.mineBox.Objects = p.mineBox.Objects[:0]
+	if len(p.anns) == 0 {
+		if !p.cacheLoaded {
+			p.mineBox.Add(detailEmpty("正在读取本地笔记…"))
+			p.mineBox.Refresh()
+			p.refreshScroll()
+			return
+		}
+		msg := "还没有我的微信读书笔记。"
+		if p.annErr != "" {
+			msg = "读取微信读书笔记失败：" + p.annErr
+			p.mineBox.Add(detailError(msg))
+			p.mineBox.Refresh()
+			return
+		}
+		if !p.u.svc.HasSession() {
+			msg = "登录微信读书后，可在工具栏“笔记同步”里拉取我的笔记。"
+		} else {
+			msg += "关闭详情后，可用工具栏“笔记同步”从微信读书拉取。"
+		}
+		p.mineBox.Add(detailEmpty(msg))
+		p.mineBox.Refresh()
+		return
+	}
+	lastChapter := ""
+	for i := range p.anns {
+		a := p.anns[i]
+		chapter := strings.TrimSpace(a.ChapterTitle)
+		if chapter == "" {
+			chapter = "未分章"
+		}
+		if chapter != lastChapter {
+			lastChapter = chapter
+			p.mineBox.Add(detailHeading(chapter, theme.Color(theme.ColorNamePrimary)))
+		}
+		p.mineBox.Add(p.noteCard(a.Text, a.Note, mineMeta(a), ownAccent(p.u.dark), "批注：", "", 0, 0))
+	}
+	if p.annErr != "" {
+		p.mineBox.Add(detailError("微信读书笔记读取失败：" + p.annErr))
+	}
+	p.mineBox.Refresh()
+	p.refreshScroll()
+}
+
+func (p *detailPanel) renderPublic() {
+	defer p.refreshScroll()
+	p.publicBox.Objects = p.publicBox.Objects[:0]
+	if len(p.public) == 0 {
+		if !p.cacheLoaded {
+			p.publicBox.Add(detailEmpty("正在读取书友公开内容…"))
+			p.publicBox.Refresh()
+			return
+		}
+		msg := "还没有书友公开内容。关闭详情后，可用工具栏“笔记同步”拉取热门划线、书评与想法。"
+		if p.publicErr != "" {
+			msg = "读取书友内容失败：" + p.publicErr
+			p.publicBox.Add(detailError(msg))
+			p.publicBox.Refresh()
+			return
+		}
+		p.publicBox.Add(detailEmpty(msg))
+		p.publicBox.Refresh()
+		return
+	}
+	note := widget.NewLabel("公开内容 · 只读 · 来自微信读书")
+	note.SizeName = theme.SizeNameCaptionText
+	p.publicBox.Add(note)
+	for _, group := range []struct{ kind, label string }{
+		{"bestbookmark", "热门划线"},
+		{"thought", "书友想法"},
+		{"review", "书友书评"},
+	} {
+		var rows []model.Annotation
+		for _, a := range p.public {
+			if publicKind(a) == group.kind {
+				rows = append(rows, a)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		sort.SliceStable(rows, func(i, j int) bool {
+			if group.kind == "bestbookmark" {
+				return rows[i].Users > rows[j].Users
+			}
+			return rows[i].Likes > rows[j].Likes
+		})
+		p.publicBox.Add(detailHeading(fmt.Sprintf("%s · %d", group.label, len(rows)), publicAccent(p.u.dark)))
+		for _, a := range rows {
+			p.publicBox.Add(p.noteCard(a.Text, a.Note, publicMeta(a), publicAccent(p.u.dark), "内容：", a.Author, a.Likes, a.Users))
+		}
+	}
+	if p.publicErr != "" {
+		p.publicBox.Add(detailError("部分书友内容读取失败：" + p.publicErr))
+	}
+	p.publicBox.Refresh()
+	p.refreshScroll()
+}
+
+func (p *detailPanel) noteCard(quote, note, meta string, accent color.Color, noteLabel, author string, likes, users int) fyne.CanvasObject {
+	bg := canvas.NewRectangle(p.cardBg)
+	bg.CornerRadius = 8
+	bg.StrokeColor = p.line
+	bg.StrokeWidth = 1
+	bar := canvas.NewRectangle(accent)
+	bar.SetMinSize(fyne.NewSize(3, 1))
+	body := container.NewVBox()
+	if strings.TrimSpace(author) != "" {
+		head := container.NewHBox(detailAvatar(author, accent), widget.NewLabelWithStyle(author, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		if likes > 0 {
+			head.Add(detailPill(fmt.Sprintf("%d 赞", likes), theme.Color(theme.ColorNameForeground), theme.Color(theme.ColorNameInputBackground)))
+		}
+		body.Add(head)
+	}
+	if strings.TrimSpace(quote) != "" {
+		q := widget.NewLabel(quote)
+		q.Wrapping = fyne.TextWrapWord
+		body.Add(q)
+	}
+	if strings.TrimSpace(note) != "" {
+		n := widget.NewLabel(noteLabel + note)
+		n.Wrapping = fyne.TextWrapWord
+		body.Add(n)
+	}
+	if strings.TrimSpace(meta) != "" {
+		m := widget.NewLabel(meta)
+		m.Wrapping = fyne.TextWrapWord
+		m.SizeName = theme.SizeNameCaptionText
+		body.Add(m)
+	}
+	if users > 0 {
+		body.Add(detailPill(fmt.Sprintf("%d 人划线", users), publicAccent(p.u.dark), darkTint(publicAccent(p.u.dark))))
+	}
+	content := container.NewBorder(nil, nil, bar, nil,
+		container.New(layout.NewCustomPaddedLayout(12, 12, 12, 12), body))
+	return container.NewStack(bg, content)
+}
+
+func (p *detailPanel) applyTheme() {
+	if p == nil {
+		return
+	}
+	dark := p.u.dark
+	if dark {
+		p.bg.FillColor = hex("#0f172a")
+		p.cardBg = hex("#1e293b")
+		p.line = hex("#334155")
+		p.coverBg.FillColor = hex("#1e3a8a")
+		p.coverTxt.Color = color.White
+		p.scrim.setColor(color.NRGBA{R: 2, G: 6, B: 23, A: 150})
+	} else {
+		p.bg.FillColor = hex("#ffffff")
+		p.cardBg = hex("#ffffff")
+		p.line = hex("#e5e7eb")
+		p.coverBg.FillColor = hex("#dbeafe")
+		p.coverTxt.Color = hex("#1e3a8a")
+		p.scrim.setColor(color.NRGBA{R: 15, G: 23, B: 42, A: 80})
+	}
+	p.bg.Refresh()
+	p.coverBg.Refresh()
+	p.coverTxt.Refresh()
+	if p.book != nil {
+		p.updateChips()
+		p.renderOverview()
+		p.renderMine()
+		p.renderPublic()
+	}
+}
+
+func detailPanelWidth(canvasWidth float32) float32 {
+	if canvasWidth <= 0 {
+		return 500
+	}
+	// Cap at 500px so a four-column slice of the 148px grid stays fully
+	// visible at the default 1180px window. Below the breakpoint, use the
+	// available width minus a small gutter.
+	w := canvasWidth * 0.66
+	if w > 500 {
+		w = 500
+	}
+	if w < 460 {
+		w = 460
+	}
+	if w > canvasWidth-16 {
+		w = canvasWidth - 16
+	}
+	if w < 280 {
+		return canvasWidth
+	}
+	return w
+}
+
+func detailHeading(text string, accent color.Color) fyne.CanvasObject {
+	bar := canvas.NewRectangle(accent)
+	l := widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	l.Truncation = fyne.TextTruncateEllipsis
+	// A Label with ellipsis truncation reports the ellipsis as its minimum
+	// width. An HBox therefore allocates only "…" and the heading vanishes.
+	// Border gives the label the remaining row width, so it truncates only
+	// when the chapter title is actually too long.
+	return container.NewBorder(nil, nil,
+		container.NewGridWrap(fyne.NewSize(3, 14), bar), nil, l)
+}
+
+func detailPill(text string, fg, bg color.Color) fyne.CanvasObject {
+	r := canvas.NewRectangle(bg)
+	r.CornerRadius = 10
+	t := canvas.NewText(text, fg)
+	t.TextSize = 11
+	t.Alignment = fyne.TextAlignCenter
+	size := fyne.MeasureText(text, 11, fyne.TextStyle{Bold: true})
+	r.SetMinSize(fyne.NewSize(size.Width+16, 22))
+	return container.NewStack(r, container.NewCenter(t))
+}
+
+func detailAvatar(name string, fill color.Color) fyne.CanvasObject {
+	initial := "友"
+	if runes := []rune(strings.TrimSpace(name)); len(runes) > 0 {
+		initial = string(runes[0])
+	}
+	circle := canvas.NewCircle(fill)
+	// Dark ink on light accents, light ink on dark accents.
+	t := canvas.NewText(initial, theme.Color(theme.ColorNameForegroundOnPrimary))
+	t.TextSize = 11
+	t.Alignment = fyne.TextAlignCenter
+	return container.NewGridWrap(fyne.NewSize(24, 24), container.NewStack(circle, container.NewCenter(t)))
+}
+
+func detailEmpty(text string) fyne.CanvasObject {
+	l := widget.NewLabel(text)
+	l.Wrapping = fyne.TextWrapWord
+	return container.New(layout.NewCustomPaddedLayout(10, 10, 12, 12), l)
+}
+
+func detailError(text string) fyne.CanvasObject {
+	l := widget.NewLabel(text)
+	l.Wrapping = fyne.TextWrapWord
+	l.TextStyle = fyne.TextStyle{Italic: true}
+	l.Importance = widget.DangerImportance
+	return container.New(layout.NewCustomPaddedLayout(10, 10, 12, 12), l)
+}
+
+func mineMeta(a model.Annotation) string {
+	parts := []string{"微信读书 · 我的"}
+	if a.ChapterTitle != "" {
+		parts = append(parts, a.ChapterTitle)
+	}
+	if a.Range != "" {
+		parts = append(parts, a.Range)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func publicMeta(a model.Annotation) string {
+	parts := []string{"书友"}
+	if a.ChapterTitle != "" {
+		parts = append(parts, a.ChapterTitle)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func publicKind(a model.Annotation) string {
+	if a.SourceKind != "" {
+		return a.SourceKind
+	}
+	switch a.Kind {
+	case "highlight":
+		return "bestbookmark"
+	case "review":
+		return "review"
+	default:
+		return "thought"
+	}
+}
+
+func publicCounts(anns []model.Annotation) (hi, thought, review int) {
+	for _, a := range anns {
+		switch publicKind(a) {
+		case "bestbookmark":
+			hi++
+		case "review":
+			review++
+		default:
+			thought++
+		}
+	}
+	return
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n])
+}
+
+func formatCN(n int) string {
+	if n < 10000 {
+		return fmt.Sprintf("%d", n)
+	}
+	return fmt.Sprintf("%.1f万", float64(n)/10000)
+}
+
+func darkTint(c color.Color) color.Color {
+	r, g, b, _ := c.RGBA()
+	return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 38}
+}
+
+// detailScrim dims the application content and closes the sheet when tapped.
+type detailScrim struct {
+	widget.BaseWidget
+	fill  *canvas.Rectangle
+	base  color.NRGBA
+	onTap func()
+	guard func() bool
+}
+
+func newDetailScrim(onTap func()) *detailScrim {
+	s := &detailScrim{
+		fill:  canvas.NewRectangle(color.NRGBA{R: 2, G: 6, B: 23, A: 150}),
+		base:  color.NRGBA{R: 2, G: 6, B: 23, A: 150},
+		onTap: onTap,
+	}
+	s.ExtendBaseWidget(s)
+	return s
+}
+
+func (s *detailScrim) CreateRenderer() fyne.WidgetRenderer { return widget.NewSimpleRenderer(s.fill) }
+
+func (s *detailScrim) setColor(c color.Color) {
+	s.base = color.NRGBAModel.Convert(c).(color.NRGBA)
+	s.setOpacity(1)
+}
+
+// setOpacity scales the themed scrim alpha so open can fade it in.
+func (s *detailScrim) setOpacity(ratio float32) {
+	if ratio < 0 {
+		ratio = 0
+	} else if ratio > 1 {
+		ratio = 1
+	}
+	c := s.base
+	c.A = uint8(float32(s.base.A) * ratio)
+	s.fill.FillColor = c
+	s.fill.Refresh()
+}
+
+func (s *detailScrim) Tapped(*fyne.PointEvent) {
+	if s.guard != nil && s.guard() {
+		return
+	}
+	if s.onTap != nil {
+		s.onTap()
+	}
+}
+
+// Scrolled consumes wheel/trackpad input over the dimmed workspace.
+func (s *detailScrim) Scrolled(*fyne.ScrollEvent) {}
+
+// detailSheet consumes taps inside the sheet so they cannot reach the scrim.
+type detailSheet struct {
+	widget.BaseWidget
+	content fyne.CanvasObject
+	panel   *detailPanel
+}
+
+func (s *detailSheet) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(s.content)
+}
+
+// Tapped fires for clicks on non-focusable sheet content. Fyne unfocuses on
+// such clicks, which would let Shift+Tab reach the window controls; restore
+// the ring to the active section.
+func (s *detailSheet) Tapped(*fyne.PointEvent) {
+	if s.panel != nil && s.panel.visible {
+		s.panel.focusActive()
+	}
+}
+
+// detailSurface lays the scrim and the sliding sheet inside the content stack
+// below the titlebar. The sheet is a layout input, not a raw Move animation.
+type detailSurface struct {
+	widget.BaseWidget
+	panel  *detailPanel
+	scrim  *detailScrim
+	sheet  *detailSheet
+	width  float32
+	offset float32
+}
+
+func (s *detailSurface) CreateRenderer() fyne.WidgetRenderer {
+	return &detailSurfaceRenderer{surface: s, objects: []fyne.CanvasObject{s.scrim, s.sheet}}
+}
+
+func (s *detailSurface) MinSize() fyne.Size { return fyne.NewSize(0, 0) }
+
+type detailSurfaceRenderer struct {
+	surface *detailSurface
+	objects []fyne.CanvasObject
+}
+
+func (r *detailSurfaceRenderer) Layout(size fyne.Size) {
+	r.surface.scrim.Move(fyne.NewPos(0, 0))
+	r.surface.scrim.Resize(size)
+	// Recompute from the live surface width so the sheet follows window
+	// resizes while it is open, instead of freezing the width from open time.
+	w := detailPanelWidth(size.Width)
+	if w > size.Width {
+		w = size.Width
+	}
+	if w < 0 {
+		w = 0
+	}
+	r.surface.width = w
+	x := size.Width - w + r.surface.offset
+	r.surface.sheet.Move(fyne.NewPos(x, 0))
+	r.surface.sheet.Resize(fyne.NewSize(w, size.Height))
+}
+
+func (r *detailSurfaceRenderer) MinSize() fyne.Size           { return fyne.NewSize(0, 0) }
+func (r *detailSurfaceRenderer) Refresh()                     { r.Layout(r.surface.Size()) }
+func (r *detailSurfaceRenderer) Objects() []fyne.CanvasObject { return r.objects }
+func (r *detailSurfaceRenderer) Destroy()                     {}
+
+func (u *ui) installDetailShortcuts() {
+	if u.win == nil || u.win.Canvas() == nil {
+		return
+	}
+	// Fyne only turns a CustomShortcut into a shortcut when a modifier is
+	// present, so an unmodified Escape must go through a focused widget or
+	// the canvas fallback. The fallback stays for the no-focus case.
+	u.win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
+		if u.detail != nil {
+			u.detail.handleKey(ev)
+		}
+	})
+}
+
+// handleKey is shared by the focused sheet controls and the canvas fallback.
+func (p *detailPanel) handleKey(ev *fyne.KeyEvent) bool {
+	if ev == nil || !p.visible {
+		return false
+	}
+	switch ev.Name {
+	case fyne.KeyEscape:
+		p.hide()
+		return true
+	case fyne.KeyUp:
+		p.scrollBy(-48)
+		return true
+	case fyne.KeyDown:
+		p.scrollBy(48)
+		return true
+	case fyne.KeyPageUp:
+		p.scrollBy(-p.pageStep())
+		return true
+	case fyne.KeyPageDown:
+		p.scrollBy(p.pageStep())
+		return true
+	case fyne.KeyTab:
+		p.focusNext()
+		return true
+	}
+	return false
+}
+
+// focusNext cycles focus through the sheet's own controls. Wrapping here is
+// what makes the sheet modal for keyboard users: focus never reaches the
+// toolbar or title bar behind the scrim.
+func (p *detailPanel) focusNext() {
+	if p.u == nil || p.u.win == nil || p.u.win.Canvas() == nil {
+		return
+	}
+	canvas := p.u.win.Canvas()
+	ring := make([]fyne.Focusable, 0, 6)
+	if p.closeBtn != nil && p.closeBtn.Visible() {
+		ring = append(ring, p.closeBtn)
+	}
+	for i := range p.segButtons {
+		if p.segButtons[i] != nil && p.segButtons[i].Visible() {
+			ring = append(ring, p.segButtons[i])
+		}
+	}
+	// introBtn keeps Visible()==true when its overview box is hidden.
+	if p.section == detailOverview && p.introBtn != nil && p.introBtn.Visible() {
+		ring = append(ring, p.introBtn)
+	}
+	if len(ring) == 0 {
+		return
+	}
+	next := 0
+	if focused := canvas.Focused(); focused != nil {
+		for i, item := range ring {
+			if item == focused {
+				next = (i + 1) % len(ring)
+				break
+			}
+		}
+	}
+	// Skip targets Fyne cannot focus (hidden ancestor); otherwise a single
+	// dead entry would pin Tab on the previous button forever.
+	for i := 0; i < len(ring); i++ {
+		item := ring[(next+i)%len(ring)]
+		canvas.Focus(item)
+		if canvas.Focused() == item {
+			return
+		}
+	}
+}
+
+// focusActive restores focus to the current section button after a click
+// cleared it. Keeping the focus non-nil preserves Escape and the focus ring.
+func (p *detailPanel) focusActive() {
+	if p.u == nil || p.u.win == nil || p.u.win.Canvas() == nil {
+		return
+	}
+	if p.section < detailOverview || p.section > detailPublic {
+		return
+	}
+	p.u.win.Canvas().Focus(p.segButtons[p.section])
+}
+
+func (p *detailPanel) pageStep() float32 {
+	if p.scroll == nil {
+		return 320
+	}
+	step := p.scroll.Size().Height * 0.85
+	if step < 120 {
+		step = 320
+	}
+	return step
+}
+
+func (p *detailPanel) scrollBy(dy float32) {
+	if p.scroll == nil {
+		return
+	}
+	maxY := p.scroll.Content.MinSize().Height - p.scroll.Size().Height
+	if maxY < 0 {
+		maxY = 0
+	}
+	y := p.scroll.Offset.Y + dy
+	if y < 0 {
+		y = 0
+	} else if y > maxY {
+		y = maxY
+	}
+	p.scroll.ScrollToOffset(fyne.NewPos(p.scroll.Offset.X, y))
+}

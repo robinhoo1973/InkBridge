@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,6 +38,8 @@ type Tokens struct {
 
 // Session is the Go equivalent of the Python WeReadSession.
 type Session struct {
+	mu        sync.RWMutex
+	authMu    sync.Mutex
 	Cookies   map[string]string
 	Tokens    *Tokens
 	webInited bool
@@ -174,6 +177,8 @@ func EinkTokens() *Tokens {
 }
 
 func (s *Session) cookieHeader() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	keys := make([]string, 0, len(s.Cookies))
 	for key := range s.Cookies {
 		keys = append(keys, key)
@@ -187,20 +192,35 @@ func (s *Session) cookieHeader() string {
 	return strings.Join(parts, "; ")
 }
 
-// EnsureAuth mirrors ensure_auth.
+// Cookie returns one session cookie without exposing the underlying map.
+func (s *Session) Cookie(name string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Cookies[name]
+}
+
+// EnsureAuth mirrors ensure_auth. Auth attempts are serialized by authMu,
+// but the state lock is only held while reading or publishing tokens and
+// cookies, so unrelated requests never block for the HTTP timeouts.
 func (s *Session) EnsureAuth() {
-	if s.Tokens != nil && !s.webInited {
-		if err := s.InitWebCookies(); err != nil {
-			if refreshNativeTokens(s) {
-				_ = s.InitWebCookies()
-			}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	s.mu.RLock()
+	need := s.Tokens != nil && !s.webInited
+	s.mu.RUnlock()
+	if !need {
+		return
+	}
+	if err := s.initWebCookies(); err != nil {
+		if s.refreshNativeTokens() {
+			_ = s.initWebCookies()
 		}
 	}
 }
 
 // refreshNativeTokens mints a fresh access token through go-weread when the
 // web-reader exchange rejects an expired token.
-func refreshNativeTokens(s *Session) bool {
+func (s *Session) refreshNativeTokens() bool {
 	creds, err := we.LoadCredentials("")
 	if err != nil {
 		return false
@@ -216,18 +236,32 @@ func refreshNativeTokens(s *Session) bool {
 	if err != nil {
 		return false
 	}
+	s.mu.Lock()
 	s.Tokens = &Tokens{VID: fresh.VID, AccessToken: fresh.AccessToken, RefreshToken: fresh.RefreshToken}
+	s.mu.Unlock()
 	return true
 }
 
 // InitWebCookies exchanges E-Ink tokens for a web wr_skey.
 func (s *Session) InitWebCookies() error {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return s.initWebCookies()
+}
+
+// initWebCookies performs the exchange. authMu is held for the whole attempt,
+// preventing duplicate exchanges; the state lock is released during I/O.
+func (s *Session) initWebCookies() error {
+	s.mu.Lock()
 	if s.webInited || s.Tokens == nil {
+		s.mu.Unlock()
 		return fmt.Errorf("无可用微信读书登录令牌")
 	}
+	tokens := *s.Tokens
+	s.mu.Unlock()
 	payload, _ := json.Marshal(map[string]any{
-		"vid": s.Tokens.VID, "skey": s.Tokens.AccessToken,
-		"rt": s.Tokens.RefreshToken, "pf": 2, "ql": false,
+		"vid": tokens.VID, "skey": tokens.AccessToken,
+		"rt": tokens.RefreshToken, "pf": 2, "ql": false,
 	})
 	req, err := http.NewRequest(http.MethodPost, s.base()+"/web/login/session/init", bytes.NewReader(payload))
 	if err != nil {
@@ -254,6 +288,11 @@ func (s *Session) InitWebCookies() error {
 		return fmt.Errorf("微信读书网页会话建立失败")
 	}
 	allowed := map[string]bool{"wr_vid": true, "wr_skey": true, "wr_rt": true, "wr_pf": true, "wr_ql": true}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.webInited {
+		return nil
+	}
 	for _, c := range resp.Cookies() {
 		if allowed[c.Name] {
 			s.Cookies[c.Name] = c.Value
@@ -333,6 +372,23 @@ func (s *Session) Renew() error {
 	return nil
 }
 
+func (s *Session) hasTokens() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Tokens != nil
+}
+
+// reinitWebAuth refreshes native tokens and re-establishes the web cookie.
+func (s *Session) reinitWebAuth() error {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	s.refreshNativeTokens()
+	s.mu.Lock()
+	s.webInited = false
+	s.mu.Unlock()
+	return s.initWebCookies()
+}
+
 func (s *Session) RequestJSON(rawURL string, data any, referer string, retry bool) (any, error) {
 	body, _, err := s.Raw(rawURL, data, referer)
 	var obj any
@@ -353,10 +409,8 @@ func (s *Session) RequestJSON(rawURL string, data any, referer string, retry boo
 			if !retry {
 				return nil, fmt.Errorf("微信读书登录态已失效（错误码 %d），请重新扫码登录", code)
 			}
-			if s.Tokens != nil {
-				refreshNativeTokens(s)
-				s.webInited = false
-				if err := s.InitWebCookies(); err != nil {
+			if s.hasTokens() {
+				if err := s.reinitWebAuth(); err != nil {
 					if err := s.Renew(); err != nil {
 						return nil, err
 					}
@@ -471,12 +525,20 @@ func (s *Session) Shard(bookID string, chapterUID any, psvts, endpoint string, s
 	return text, nil
 }
 
-func (s *Session) Shelf() ([]map[string]any, error) {
+func (s *Session) shelfRoot() (map[string]any, error) {
 	obj, err := s.RequestJSON(s.base()+"/web/shelf/sync?synckey=0&lectureSynckey=0", nil, Origin+"/", true)
 	if err != nil {
 		return nil, err
 	}
 	root, _ := obj.(map[string]any)
+	return root, nil
+}
+
+func (s *Session) Shelf() ([]map[string]any, error) {
+	root, err := s.shelfRoot()
+	if err != nil {
+		return nil, err
+	}
 	books, _ := root["books"].([]any)
 	var out []map[string]any
 	for _, item := range books {
@@ -489,19 +551,42 @@ func (s *Session) Shelf() ([]map[string]any, error) {
 
 // FetchShelfBooks mirrors fetch_shelf_books.
 func FetchShelfBooks(s *Session) ([]*model.Book, error) {
-	items, err := s.Shelf()
+	root, err := s.shelfRoot()
 	if err != nil {
 		return nil, err
 	}
+	items, _ := root["books"].([]any)
+	progress := map[string]map[string]any{}
+	if rows, ok := root["bookProgress"].([]any); ok {
+		for _, row := range rows {
+			m, ok := row.(map[string]any)
+			if !ok {
+				continue
+			}
+			id := idField(m["bookId"])
+			if id != "" {
+				progress[id] = m
+			}
+		}
+	}
 	out := make([]*model.Book, 0, len(items))
-	for _, raw := range items {
+	for _, item := range items {
+		raw, ok := item.(map[string]any)
+		if !ok || raw["bookId"] == nil {
+			continue
+		}
 		bid := fmt.Sprint(raw["bookId"])
 		title := stringOr(raw["title"], bid)
-		out = append(out, &model.Book{
+		b := &model.Book{
 			BookID: bid, Title: title, Author: stringOr(raw["author"], ""),
 			CoverURL: stringOr(raw["cover"], ""), Format: stringOr(raw["format"], ""),
 			Source: "remote", Status: "未下载",
-		})
+		}
+		if p := progress[bid]; p != nil {
+			b.ReadingProgress = intField(p["progress"])
+			b.ReadingUpdated = int64Field(p["updateTime"])
+		}
+		out = append(out, b)
 	}
 	return out, nil
 }
