@@ -118,6 +118,15 @@ func TestBuildFromWeRead(t *testing.T) {
 	}
 }
 
+func TestRewriteAssetsMalformedURL(t *testing.T) {
+	b := &chapterBuilder{images: map[string]string{}, used: map[string]bool{}}
+	html := `<html><body><img src="https:/res.weread.qq.com/broken.jpg"/></body></html>`
+	got := rewriteAssets(context.Background(), fakeSource{}, html, "", "", b, func(string, ...any) {})
+	if !strings.Contains(got, "https:/res.weread.qq.com/broken.jpg") {
+		t.Fatalf("malformed URL changed: %s", got)
+	}
+}
+
 func TestRewriteAssets(t *testing.T) {
 	b := &chapterBuilder{images: map[string]string{}, used: map[string]bool{}}
 	html := `<html><body><img src="https://cdn.example/x.png"/></body></html>`

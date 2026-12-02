@@ -40,7 +40,8 @@ func countIcon(kind string, fill color.NRGBA) fyne.Resource {
 		dx, dy := x-cx, y-cy
 		return dx*dx+dy*dy <= r*r
 	}
-	if kind == "cloud" {
+	switch kind {
+	case "cloud":
 		for y := 0; y < size; y++ {
 			for x := 0; x < size; x++ {
 				if circle(x, y, 7, 15, 5) || circle(x, y, 12, 11, 6) ||
@@ -49,7 +50,25 @@ func countIcon(kind string, fill color.NRGBA) fyne.Resource {
 				}
 			}
 		}
-	} else {
+	case "friend":
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				if circle(x, y, 8, 8, 3) || circle(x, y, 16, 9, 2) ||
+					roundedInside(x, y, 3, 13, 14, 21, 3) ||
+					roundedInside(x, y, 13, 14, 22, 21, 2) {
+					set(x, y)
+				}
+			}
+		}
+	case "own":
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				if circle(x, y, 12, 7, 4) || roundedInside(x, y, 6, 12, 18, 21, 4) {
+					set(x, y)
+				}
+			}
+		}
+	default:
 		for y := 0; y < size; y++ {
 			for x := 0; x < size; x++ {
 				if roundedInside(x, y, 3, 4, 21, 20, 3) {
@@ -98,6 +117,9 @@ func cardIcon(kind string, active bool) fyne.Resource {
 	if active && kind == "kindle" {
 		fill = color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
 	}
+	if active && kind == "azw3" {
+		fill = color.NRGBA{R: 0x10, G: 0xb9, B: 0x81, A: 0xff}
+	}
 	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -109,6 +131,10 @@ func cardIcon(kind string, active bool) fyne.Resource {
 	if kind == "koreader" {
 		fillPoly(img, white, [][2]int{{10, 14}, {22, 18}, {22, 40}, {10, 36}})
 		fillPoly(img, white, [][2]int{{42, 14}, {30, 18}, {30, 40}, {42, 36}})
+	} else if kind == "azw3" {
+		fillPoly(img, white, [][2]int{{14, 13}, {24, 17}, {24, 40}, {14, 36}})
+		fillPoly(img, white, [][2]int{{38, 13}, {28, 17}, {28, 40}, {38, 36}})
+		fillPoly(img, white, [][2]int{{19, 23}, {24, 28}, {34, 17}, {38, 21}, {24, 36}})
 	} else {
 		for y := 10; y <= 40; y++ {
 			for x := 14; x <= 38; x++ {

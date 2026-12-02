@@ -31,10 +31,8 @@ type bookCard struct {
 	bg          *canvas.Rectangle
 	title       *widget.Label
 	kindle      *iconAction
-	cloudPublic *countBadge
-	cloudMine   *countBadge
-	localPublic *countBadge
-	localMine   *countBadge
+	friendCount *countBadge
+	mineCount   *countBadge
 	content     fyne.CanvasObject
 	selected    bool
 }
@@ -83,19 +81,15 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.title.Wrapping = fyne.TextWrapOff
 	titleBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(130, 42), c.title))
 
-	c.kindle = newImageAction(cardIcon("kindle", true), cardIcon("kindle", false),
-		b.Shelf != "", hex("#f59e0b"), func() { u.toggleKindle(b) })
+	c.kindle = newImageAction(cardIcon("azw3", true), cardIcon("azw3", false),
+		hasLocal(b), hex("#10b981"), func() { u.toggleKindle(b) })
 
 	publicColor := color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff}
 	mineColor := color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
 	badgeTap := func() { u.showNotes(b) }
-	c.cloudPublic = newCountBadge(countIcon("cloud", publicColor), publicColor, badgeCount("友", b.PublicNotes), badgeTap)
-	c.cloudMine = newCountBadge(countIcon("cloud", mineColor), mineColor, badgeCount("我", b.WereadNotes), badgeTap)
-	c.localPublic = newCountBadge(countIcon("storage", publicColor), publicColor, badgeCount("友", b.LocalPublicNotes), badgeTap)
-	c.localMine = newCountBadge(countIcon("storage", mineColor), mineColor, badgeCount("我", b.LocalNotes), badgeTap)
-	badges := container.NewGridWithColumns(2, c.cloudPublic, c.cloudMine, c.localPublic, c.localMine)
-	downloads := container.NewHBox(c.kindle)
-	actions := container.NewHBox(downloads, layout.NewSpacer(), badges)
+	c.friendCount = newCountBadge(countIcon("friend", publicColor), publicColor, badgeCount("友", b.PublicNotes), badgeTap)
+	c.mineCount = newCountBadge(countIcon("own", mineColor), mineColor, badgeCount("我", b.WereadNotes), badgeTap)
+	actions := container.NewHBox(c.friendCount, c.mineCount, c.kindle)
 	// Explicit spacers give the cover breathing room from the top border and
 	// keep the count grid separated from the two-line title.
 	inner := container.New(
@@ -109,15 +103,17 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	return c
 }
 
-// needsUpdate shows the red cover dot. Blue local-only surplus never reaches
-// the cover: it is shown on the local badge instead.
+// needsUpdate shows the red cover dot for any note-count mismatch or stale
+// file. The friend/own icons carry their own red/blue dots.
 func needsUpdate(b *model.Book) bool {
 	return b != nil && (b.Stale || b.Status == "有更新" ||
-		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes)
+		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes)
 }
 
-func mineCloudMore(b *model.Book) bool { return b.WereadNotes > b.LocalNotes }
-func mineLocalMore(b *model.Book) bool { return b.LocalNotes > b.WereadNotes }
+func hasLocal(b *model.Book) bool {
+	return b != nil && (b.Shelf != "" || b.EPUBPath != "" ||
+		b.Status == "已转换待复制" || b.Status == "已入书架")
+}
 
 func cardSpacer(height float32) fyne.CanvasObject {
 	r := canvas.NewRectangle(color.Transparent)
@@ -242,16 +238,12 @@ func (c *bookCard) applyTheme() {
 }
 
 func (c *bookCard) refreshCounts() {
-	c.cloudPublic.SetText(badgeCount("友", c.book.PublicNotes))
-	c.cloudMine.SetText(badgeCount("我", c.book.WereadNotes))
-	c.localPublic.SetText(badgeCount("友", c.book.LocalPublicNotes))
-	c.localMine.SetText(badgeCount("我", c.book.LocalNotes))
+	c.friendCount.SetText(badgeCount("友", c.book.PublicNotes))
+	c.mineCount.SetText(badgeCount("我", c.book.WereadNotes))
 	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
 	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
-	c.cloudPublic.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
-	c.localPublic.SetDot(color.Transparent, false)
-	c.cloudMine.SetDot(red, mineCloudMore(c.book))
-	c.localMine.SetDot(blue, mineLocalMore(c.book))
+	c.friendCount.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
+	c.mineCount.SetDot(blue, c.book.WereadNotes != c.book.LocalNotes)
 	if needsUpdate(c.book) {
 		c.dotOverlay.Show()
 	} else {

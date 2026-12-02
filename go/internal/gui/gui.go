@@ -81,6 +81,7 @@ func Run(opts service.Options) int {
 	ui.applyTheme()
 	win.SetContent(ui.root)
 	win.Resize(fyne.NewSize(1180, 760))
+	win.CenterOnScreen()
 	win.SetCloseIntercept(func() {
 		ui.shutdown()
 		win.Close()
@@ -563,7 +564,7 @@ func (u *ui) updateBookDisplay(b *model.Book) {
 	if b == nil {
 		return
 	}
-	if b.PublicNotes != b.LocalPublicNotes || mineCloudMore(b) {
+	if b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes {
 		b.Stale = true
 		b.Status = "有更新"
 	}

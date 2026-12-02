@@ -133,10 +133,8 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	if !card.kindle.active {
 		t.Fatal("Kindle card action is inactive")
 	}
-	if card.cloudPublic.text.Text != "友3" || card.cloudMine.text.Text != "我2" ||
-		card.localPublic.text.Text != "友1" || card.localMine.text.Text != "我2" {
-		t.Fatalf("card counts = %q/%q/%q/%q", card.cloudPublic.text.Text, card.cloudMine.text.Text,
-			card.localPublic.text.Text, card.localMine.text.Text)
+	if card.friendCount.text.Text != "友3" || card.mineCount.text.Text != "我2" {
+		t.Fatalf("card counts = %q/%q", card.friendCount.text.Text, card.mineCount.text.Text)
 	}
 	detail := u.detailBar.Text
 	for _, want := range []string{"三体", "刘慈欣", "Kindle: 已转换", "未同步1"} {
@@ -312,8 +310,7 @@ func TestUpdateBookDisplayRefreshesCounts(t *testing.T) {
 	b.LocalPublicNotes = 4
 	u.updateBookDisplay(b)
 	card := u.cards["b1"]
-	if card == nil || card.cloudMine.text.Text != "我2" || card.cloudPublic.text.Text != "友3" ||
-		card.localMine.text.Text != "我1" || card.localPublic.text.Text != "友4" {
+	if card == nil || card.mineCount.text.Text != "我2" || card.friendCount.text.Text != "友3" {
 		t.Fatalf("card counts = %#v", card)
 	}
 	if !strings.Contains(u.detailBar.Text, "云端2") || !strings.Contains(u.detailBar.Text, "书友3") {
@@ -359,17 +356,14 @@ func TestBadgeDotsFollowCountDirection(t *testing.T) {
 	cloudMore := newBookCard(u, &model.Book{
 		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
 	})
-	if !cloudMore.dotOverlay.Visible() || !cloudMore.cloudMine.dot.Visible() || !cloudMore.cloudPublic.dot.Visible() {
-		t.Fatal("red dots missing for cloud-more/public mismatch")
+	if !cloudMore.dotOverlay.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
+		t.Fatal("mismatch dots missing")
 	}
 	localMore := newBookCard(u, &model.Book{
 		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
 	})
-	if localMore.dotOverlay.Visible() {
-		t.Fatal("blue-only local surplus must not show the cover red dot")
-	}
-	if !localMore.localMine.dot.Visible() {
-		t.Fatal("blue local badge dot missing")
+	if !localMore.dotOverlay.Visible() || !localMore.mineCount.dot.Visible() {
+		t.Fatal("any mismatch must show cover red dot and own blue dot")
 	}
 }
 

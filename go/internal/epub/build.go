@@ -160,7 +160,10 @@ func rewriteAssets(ctx context.Context, src Source, text, rawURL, referer string
 			if err != nil {
 				return match
 			}
-			parsed, _ := url.Parse(srcURL)
+			parsed, err := url.Parse(srcURL)
+			if err != nil || parsed == nil {
+				return match
+			}
 			name := path.Base(parsed.Path)
 			if name == "" || name == "." || name == "/" {
 				name = "remote"
@@ -170,7 +173,10 @@ func rewriteAssets(ctx context.Context, src Source, text, rawURL, referer string
 			}
 			return match
 		}
-		parsed, _ := url.Parse(srcURL)
+		parsed, err := url.Parse(srcURL)
+		if err != nil || parsed == nil {
+			return match
+		}
 		base := path.Base(parsed.Path)
 		href := tarMap[base]
 		if href == "" {
