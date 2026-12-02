@@ -133,6 +133,12 @@ func Load(file string) (*Index, error) {
 		if !ok {
 			continue
 		}
+		// Inline-note appendix pages are not book chapters. Indexing their
+		// quotes would make FindText ambiguous and mark Kindle clippings as
+		// unmatched, so they must never enter the clipping-matching index.
+		if strings.Contains(item.href, "inkbridge-notes") {
+			continue
+		}
 		if !strings.Contains(item.mtype, "html") && !htmlSuffixRE.MatchString(item.href) {
 			continue
 		}
@@ -303,6 +309,12 @@ func chapterTitle(toc [][2]string, href, full string) string {
 
 // stripHTML mirrors _TextCollector: skip script/style/head and concatenate
 // text nodes.
+// PlainText extracts readable text using the same tokenizer rules as the
+// chapter index. Kindle progress mapping needs identical text normalization.
+func PlainText(data []byte) string {
+	return stripHTML(data)
+}
+
 func stripHTML(data []byte) string {
 	z := xhtml.NewTokenizer(bytes.NewReader(data))
 	skip := 0
@@ -337,14 +349,18 @@ func stripHTML(data []byte) string {
 
 // FindText mirrors EpubIndex.find_text.
 func (idx *Index) FindText(needle string) (*Chapter, bool) {
-	n := util.NormText(needle)
+	// Inline-note markers are injected into the main book text as "[注]"
+	// link text. They are not part of the prose, so a Kindle clipping made
+	// before (or across) a marker insertion must still match the chapter
+	// text. Strip the marker text from both sides before comparing.
+	n := strings.ReplaceAll(util.NormText(needle), "[注]", "")
 	if len([]rune(n)) < 4 {
 		return nil, false
 	}
 	if idx.normTexts == nil {
 		idx.normTexts = make([]string, len(idx.Chapters))
 		for i := range idx.Chapters {
-			idx.normTexts[i] = util.NormText(idx.Chapters[i].Text)
+			idx.normTexts[i] = strings.ReplaceAll(util.NormText(idx.Chapters[i].Text), "[注]", "")
 		}
 	}
 	var hits []*Chapter

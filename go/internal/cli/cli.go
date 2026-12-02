@@ -8,12 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
@@ -29,28 +27,32 @@ import (
 // Options is the CLI surface. It intentionally mirrors the Python flags that
 // are already implemented in Go; notes/GUI/TUI are added phase by phase.
 type Options struct {
-	List       bool
-	Download   []string
-	Convert    []string
-	Notes      []string
-	TUI        bool
-	Plain      bool
-	Foreground bool
-	Upload     bool
-	DryRun     bool
-	KeepMount  bool
-	Root       string
-	StateDir   string
-	Settings   string
-	Doctor     bool
-	Login      bool
-	GUI        bool
-	CheckDeps  bool
-	Install    bool
+	List        bool
+	Download    []string
+	Convert     []string
+	Notes       []string
+	PublicNotes []string
+	Progress    []string
+	BookInfo    string
+	TUI         bool
+	Plain       bool
+	Foreground  bool
+	Upload      bool
+	Yes         bool
+	DryRun      bool
+	KeepMount   bool
+	Root        string
+	StateDir    string
+	Settings    string
+	Doctor      bool
+	Login       bool
+	GUI         bool
+	CheckDeps   bool
+	Install     bool
 }
 
 func (o Options) interactive() bool {
-	return !o.List && o.Download == nil && o.Convert == nil && o.Notes == nil
+	return !o.List && o.Download == nil && o.Convert == nil && o.Notes == nil && o.PublicNotes == nil && o.Progress == nil && o.BookInfo == ""
 }
 
 func guiAvailable() bool {
@@ -136,8 +138,14 @@ func Run(opts Options) int {
 		var err error
 		root, mountedHere, err = kindle.EnsureMounted()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+			// These read-only WeRead commands do not touch the Kindle, so a
+			// missing device must not block them.
+			if opts.PublicNotes != nil || opts.BookInfo != "" {
+				root = service.NoKindleRoot
+			} else {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
 		}
 	} else {
 		if info, err := os.Stat(root); err != nil || !info.IsDir() {
@@ -172,10 +180,19 @@ func Run(opts Options) int {
 		return runDownload(root, paths.StateDir, stateData, session, opts)
 	}
 	if opts.Convert != nil {
-		return runConvert(root, stateData, cfg, opts)
+		return runConvert(root, paths, stateData, ledger, session, cfg, opts)
 	}
 	if opts.Notes != nil {
 		return runNotes(root, paths, stateData, ledger, settings, opts)
+	}
+	if opts.PublicNotes != nil {
+		return runPublicNotes(root, paths, stateData, ledger, session, opts)
+	}
+	if opts.Progress != nil {
+		return runProgress(root, paths, stateData, ledger, session, cfg, opts)
+	}
+	if opts.BookInfo != "" {
+		return runBookInfo(root, paths, stateData, ledger, session, opts.BookInfo)
 	}
 	if opts.Plain && opts.interactive() {
 		if !isTerminal() {
@@ -203,7 +220,7 @@ func runPlainMenu(root string, paths config.Paths, stateData, ledger map[string]
 		case "1":
 			runDownload(root, paths.StateDir, stateData, session, Options{Download: []string{"missing"}, Root: root})
 		case "2":
-			runConvert(root, stateData, cfg, Options{Convert: []string{"pending"}})
+			runConvert(root, paths, stateData, ledger, session, cfg, Options{Convert: []string{"pending"}})
 		case "3":
 			runNotes(root, paths, stateData, ledger, settings, Options{Notes: []string{"all"}, Upload: true, Root: root})
 		case "4":
@@ -340,7 +357,7 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 			return nil
 		},
 		Detail: func(item tui.Item) string {
-			return tuiBookDetail(item)
+			return tuiBookDetail(item) + tuiPublicNotices(svc, book(item))
 		},
 	}
 	if err := tui.Run(app); err != nil {
@@ -393,6 +410,9 @@ func tuiBookDetail(item tui.Item) string {
 		}
 		sb.WriteString("转换暂存：" + b.Staged + exists + "\n")
 	}
+	if b.ReadingProgress > 0 {
+		sb.WriteString(fmt.Sprintf("微信读书进度：%d%%\n", b.ReadingProgress))
+	}
 	sb.WriteString(fmt.Sprintf("\nKindle 笔记：%d 条，新增 %d 条\n", b.NotesCount, len(b.NewNotes)))
 	if b.NotesCount > 0 {
 		if len(b.NewNotes) == 0 {
@@ -416,6 +436,188 @@ func tuiBookDetail(item tui.Item) string {
 		}
 	}
 	return sb.String()
+}
+
+// publicNoteText combines a public highlight with the reader's thought. The
+// thought lives in Note; showing only Text hid every comment from CLI/TUI.
+func publicNoteText(a model.Annotation) string {
+	text := strings.TrimSpace(a.Text)
+	note := strings.TrimSpace(a.Note)
+	switch {
+	case text != "" && note != "":
+		return text + " —— " + note
+	case note != "":
+		return note
+	default:
+		return text
+	}
+}
+
+func tuiPublicNotices(svc *service.App, b *model.Book) string {
+	if svc == nil || b == nil {
+		return ""
+	}
+	public, err := svc.CachedPublicNotes(b)
+	if err != nil || len(public) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("\n书友公开内容：%d 条（只读，来自本地缓存）\n", len(public)))
+	for i, a := range public {
+		if i >= 8 {
+			sb.WriteString(fmt.Sprintf("  … 另有 %d 条，运行 --public-notes 查看/导出\n", len(public)-8))
+			break
+		}
+		text := publicNoteText(a)
+		if text == "" {
+			text = "（无正文）"
+		}
+		r := []rune(text)
+		if len(r) > 52 {
+			text = string(r[:52]) + "…"
+		}
+		like := ""
+		if a.Users > 0 {
+			like = fmt.Sprintf(" · %d 人划线", a.Users)
+		} else if a.Likes > 0 {
+			like = fmt.Sprintf(" · %d 赞", a.Likes)
+		}
+		sb.WriteString(fmt.Sprintf("  - %s%s\n", text, like))
+	}
+	return sb.String()
+}
+
+func runBookInfo(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, bookID string) int {
+	if session == nil {
+		fmt.Fprintln(os.Stderr, "微信读书登录态不可用，无法读取书籍简介")
+		return 2
+	}
+	app := service.Adopt(root, paths, stateData, ledger, "", session)
+	info, err := app.RefreshBookInfo(context.Background(), &model.Book{BookID: bookID})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Printf("书名：%s\n作者：%s\n译者：%s\n分类：%s\n出版：%s %s\n字数：%d\n评分：%.1f（%d 人）\n简介：\n%s\n",
+		info.Title, info.Author, info.Translator, info.Category,
+		info.Publisher, info.PublishTime, info.WordCount, info.Rating, info.RatingCount, info.Intro)
+	return 0
+}
+
+func runPublicNotes(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, opts Options) int {
+	if session == nil {
+		fmt.Fprintln(os.Stderr, "微信读书登录态不可用，无法拉取书友公开内容")
+		return 2
+	}
+	cfg := library.DefaultConfig(paths.StateDir)
+	books, remote, _, err := library.RefreshLibrary(root, stateData, ledger, session, cfg, true)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, weread.LoginFailureHelp(err.Error()))
+		return 1
+	}
+	catalog := library.BuildCatalog(root, books, remote, cfg)
+	var remoteOnly []*model.Book
+	for _, b := range catalog {
+		if b.InWeRead {
+			remoteOnly = append(remoteOnly, b)
+		}
+	}
+	chosen := selectBooks(remoteOnly, opts.PublicNotes)
+	if len(chosen) == 0 {
+		fmt.Println("没有匹配的微信读书书目")
+		return 0
+	}
+	if opts.DryRun {
+		for _, b := range chosen {
+			fmt.Printf("[dry-run] 将拉取书友公开内容: %s\n", b.Title)
+		}
+		return 0
+	}
+	app := service.Adopt(root, paths, stateData, ledger, "", session)
+	failed := false
+	for _, b := range chosen {
+		public, err := app.PullPublicNotes(context.Background(), b)
+		if err != nil && len(public) == 0 {
+			fmt.Fprintf(os.Stderr, "拉取失败 %s: %v\n", b.Title, err)
+			failed = true
+			continue
+		}
+		fmt.Printf("%s: 书友公开内容 %d 条\n", b.Title, len(public))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  部分失败: %v\n", err)
+		}
+		for i, a := range public {
+			if i >= 10 {
+				fmt.Printf("  … 另有 %d 条\n", len(public)-10)
+				break
+			}
+			text := publicNoteText(a)
+			r := []rune(text)
+			if len(r) > 64 {
+				text = string(r[:64]) + "…"
+			}
+			fmt.Printf("  - [%s] %s\n", a.OwnerLabel(), text)
+		}
+	}
+	return boolExit(failed)
+}
+
+func runProgress(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, cfg library.Config, opts Options) int {
+	if session == nil {
+		fmt.Fprintln(os.Stderr, "微信读书登录态不可用，无法同步阅读进度")
+		return 2
+	}
+	books, remote, _, err := library.RefreshLibrary(root, stateData, ledger, session, cfg, true)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, weread.LoginFailureHelp(err.Error()))
+		return 1
+	}
+	catalog := library.BuildCatalog(root, books, remote, cfg)
+	chosen := selectBooks(catalog, opts.Progress)
+	if len(chosen) == 0 {
+		fmt.Println("没有匹配的微信读书书目")
+		return 0
+	}
+	app := service.Adopt(root, paths, stateData, ledger, "", session)
+	failed := false
+	for _, b := range chosen {
+		if b.Shelf == "" {
+			fmt.Fprintf(os.Stderr, "Kindle 上没有《%s》的 AZW3\n", b.Title)
+			failed = true
+			continue
+		}
+		plan, err := app.KindleProgressPlan(context.Background(), b)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "读取进度失败 %s: %v\n", b.Title, err)
+			failed = true
+			continue
+		}
+		current := "未找到云端进度"
+		if plan.Current != nil {
+			current = fmt.Sprintf("%d%%（第 %d 章，偏移 %d）", plan.Current.Progress, plan.Current.ChapterIndex+1, plan.Current.ChapterOffset)
+		}
+		fmt.Printf("%s\n  Kindle 位置 %d → 第 %d 章 %s，偏移 %d，约 %d%%\n  云端当前：%s\n",
+			b.Title, plan.Mapped.KindlePosition, plan.Mapped.ChapterIndex+1, plan.Mapped.ChapterTitle,
+			plan.Mapped.ChapterOffset, plan.Mapped.Progress, current)
+		if plan.Current != nil && plan.Target.Progress < plan.Current.Progress {
+			fmt.Println("  注意：微信读书可能保留更高的历史进度百分比，只更新当前章节位置")
+		}
+		if opts.DryRun {
+			fmt.Println("  [dry-run] 不写入")
+			continue
+		}
+		if !opts.Yes {
+			fmt.Println("  未写入；确认后加 --yes 执行")
+			continue
+		}
+		if _, err := app.PushKindleProgress(context.Background(), b, true); err != nil {
+			fmt.Fprintf(os.Stderr, "写入进度失败 %s: %v\n", b.Title, err)
+			failed = true
+			continue
+		}
+		fmt.Println("  已写入并回读校验通过")
+	}
+	return boolExit(failed)
 }
 
 func boolTextDetail(ok bool, yes, no string) string {
@@ -558,43 +760,36 @@ func runDownload(root, stateDir string, stateData map[string]any, session *werea
 		fmt.Println("网络书架没有匹配的书。")
 		return 0
 	}
+	paths := config.Default()
+	paths.StateDir = stateDir
+	paths.StageDir = filepath.Join(stateDir, "azw3")
+	paths.NotesDir = filepath.Join(stateDir, "notes")
+	paths.StateFile = filepath.Join(stateDir, config.StateFileName)
+	paths.Ledger = filepath.Join(stateDir, config.LedgerFileName)
+	ledger := state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}})
+	app := service.Adopt(root, paths, stateData, ledger, "", session)
+	progress := func(done, total int, label string) {
+		fmt.Printf("\r  下载 %d/%d %s", done, total, label)
+		if done == total {
+			fmt.Println()
+		}
+	}
 	failed := false
 	for _, b := range chosen {
 		if opts.DryRun {
 			fmt.Printf("[dry-run] 将下载: %s (%s)\n", b.Title, b.Format)
 			continue
 		}
-		targetDir := filepath.Join(stateDir, "epub", b.BookID)
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			failed = true
-			continue
-		}
-		out := filepath.Join(targetDir, convert.FatName(b.Title)+" - full.epub")
 		fmt.Printf("下载微信读书 EPUB: %s ...\n", b.Title)
-		err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, out, epub.Options{
-			Progress: func(done, total int, label string) {
-				fmt.Printf("\r  下载 %d/%d %s", done, total, label)
-				if done == total {
-					fmt.Println()
-				}
-			},
-		})
-		if err != nil {
+		if _, err := app.Download(context.Background(), b, progress); err != nil {
 			fmt.Fprintf(os.Stderr, "下载失败 %s: %v\n", b.Title, err)
 			failed = true
 			continue
 		}
-		b.EPUBPath = out
-		b.CacheDir = targetDir
-		b.Status = "待转换"
-		if err := state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
-			"book_id": b.BookID, "title": b.Title, "author": b.Author,
-			"format": "epub", "cached_full_book": out, "cached_file": out,
-			"cached_chapters": map[string]any{}, "source": "weread-network",
-			"generator_version": epub.GeneratorVersion,
-			"downloaded_at":     time.Now().Unix(),
-		}); err != nil {
+		fmt.Printf("已生成基础 EPUB 与内嵌笔记 EPUB: %s\n", b.Title)
+	}
+	if !opts.DryRun {
+		if err := app.SaveState(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			failed = true
 		}
@@ -668,7 +863,7 @@ func runNotes(root string, paths config.Paths, stateData, ledger map[string]any,
 	return boolExit(failed)
 }
 
-func runConvert(root string, stateData map[string]any, cfg library.Config, opts Options) int {
+func runConvert(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, cfg library.Config, opts Options) int {
 	if len(opts.Convert) == 0 {
 		fmt.Fprintln(os.Stderr, "--convert 需要参数: all 或 ID/书名")
 		return 2
@@ -690,6 +885,21 @@ func runConvert(root string, stateData map[string]any, cfg library.Config, opts 
 		if opts.DryRun {
 			fmt.Printf("[dry-run] 将转换并复制: %s\n", b.Title)
 			continue
+		}
+		if b.Stale {
+			// The service can rebuild from the cached base EPUB without a
+			// session; only a truly missing base requires the network.
+			app := service.Adopt(root, paths, stateData, ledger, "", session)
+			if _, err := app.Download(context.Background(), b, nil); err != nil {
+				if b.EPUBPath == "" {
+					fmt.Fprintf(os.Stderr, "重建 EPUB 失败 %s: %v\n", b.Title, err)
+					failed = true
+					continue
+				}
+				// Local-only/off-shelf books cannot be rebuilt; convert
+				// whatever EPUB still exists rather than aborting.
+				fmt.Fprintf(os.Stderr, "重建 EPUB 失败，改用现有 EPUB %s: %v\n", b.Title, err)
+			}
 		}
 		if err := convert.ConvertAndCopy(context.Background(), b, root, stateData); err != nil {
 			fmt.Fprintf(os.Stderr, "处理失败 %s: %v\n", b.Title, err)

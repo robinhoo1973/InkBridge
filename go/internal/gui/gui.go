@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -25,6 +26,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	_ "golang.org/x/image/webp"
@@ -111,14 +113,17 @@ type ui struct {
 	win fyne.Window
 	svc *service.App
 
-	root        fyne.CanvasObject
-	grid        *fyne.Container
-	catalogView fyne.CanvasObject
-	empty       fyne.CanvasObject
-	emptyLabel  *widget.Label
-	cards       map[string]*bookCard
-	catalog     []*model.Book
-	selected    *model.Book
+	root          fyne.CanvasObject
+	grid          *fyne.Container
+	gridLayout    *coverGridLayout
+	catalogScroll *container.Scroll
+	catalogView   fyne.CanvasObject
+	empty         fyne.CanvasObject
+	emptyLabel    *widget.Label
+	cards         map[string]*bookCard
+	catalog       []*model.Book
+	selected      *model.Book
+	catalogGen    atomic.Int64
 
 	loginChip     *chip
 	kindleChip    *chip
@@ -143,8 +148,12 @@ type ui struct {
 	bodyBg        *canvas.Rectangle
 	notesBtn      *widget.Button
 	refreshBtn    *widget.Button
+	detailBtn     *widget.Button
+	progressBtn   *widget.Button
+	hint          *widget.Label
 
-	notes *notesPanel
+	detail    *detailPanel
+	workspace *fyne.Container
 
 	loginOverlay fyne.CanvasObject
 	loginBg      *canvas.Rectangle
@@ -192,12 +201,16 @@ func (u *ui) build() {
 	u.kindleChip.Reserve("Kindle 挂载失败")
 	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	u.search = widget.NewEntry()
+	u.search.SetPlaceHolder("书名或作者")
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
 	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.syncSelectedNotes)
 	u.avatar = newAvatarButton(u.showAccountMenu)
-	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, widget.NewLabel("搜索:"),
-		container.NewGridWrap(fyne.NewSize(220, 36), u.search))
+	u.hint = widget.NewLabel("双击卡片查看详情")
+	u.hint.SizeName = theme.SizeNameCaptionText
+	u.hint.Importance = widget.MediumImportance
+	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, layout.NewSpacer(), u.hint,
+		widget.NewLabel("搜索:"), container.NewGridWrap(fyne.NewSize(220, 36), u.search))
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
 	icon.SetMinSize(fyne.NewSize(24, 24))
@@ -206,9 +219,18 @@ func (u *ui) build() {
 	u.legacyTop = container.NewBorder(nil, nil, topLeft, topRight)
 	u.customTitle = u.buildCustomTitlebar()
 	u.titleHost = container.NewStack(u.legacyTop)
+	// The status chips are the natural place to start a login; make them
+	// interactive without turning them into themed buttons.
+	u.loginChip.onTap = u.onLogin
+	if u.customLogin != nil {
+		u.customLogin.onTap = u.onLogin
+	}
 
-	u.grid = container.New(&coverGridLayout{minWidth: 148, height: 264, gap: 8})
+	u.gridLayout = &coverGridLayout{minWidth: 148, height: 264, gap: 8}
+	u.grid = container.New(u.gridLayout)
 	u.emptyLabel = widget.NewLabel("还没有书；请连接 Kindle 或登录微信读书")
+	u.emptyLabel.Wrapping = fyne.TextWrapWord
+	u.emptyLabel.Alignment = fyne.TextAlignCenter
 	u.empty = container.NewCenter(u.emptyLabel)
 	u.empty.Hide()
 	sidePad := func(width float32) fyne.CanvasObject {
@@ -216,21 +238,32 @@ func (u *ui) build() {
 		r.SetMinSize(fyne.NewSize(width, 1))
 		return r
 	}
+	u.catalogScroll = container.NewVScroll(u.grid)
 	u.catalogView = container.NewStack(container.NewPadded(container.NewBorder(
-		nil, nil, sidePad(4), sidePad(4), container.NewVScroll(u.grid),
+		nil, nil, sidePad(4), sidePad(4), u.catalogScroll,
 	)), u.empty)
 
-	u.detailBar = widget.NewLabel("选择一本书查看详情")
+	u.detailBar = widget.NewLabel("单击选择 · 双击查看详情")
 	u.detailBar.Truncation = fyne.TextTruncateEllipsis
+	u.detailBtn = widget.NewButtonWithIcon("查看详情", theme.NavigateNextIcon(), u.showSelectedDetail)
+	u.detailBtn.Importance = widget.LowImportance
+	u.detailBtn.Disable()
+	u.progressBtn = widget.NewButtonWithIcon("同步进度", theme.UploadIcon(), u.pushSelectedProgress)
+	u.progressBtn.Importance = widget.LowImportance
+	u.progressBtn.Disable()
 	u.status = widget.NewLabel("准备中…")
+	u.status.Truncation = fyne.TextTruncateEllipsis
 	u.progress = widget.NewProgressBar()
 	u.progress.Hide()
 	u.progressInf = widget.NewProgressBarInfinite()
 	u.progressInf.Hide()
 	u.progressHost = container.NewStack(u.progress)
 	progressBox := container.NewGridWrap(fyne.NewSize(190, 24), u.progressHost)
-	statusRow := container.NewBorder(nil, nil, u.status, container.NewHBox(progressBox, newResizeSurface(u, 4)))
-	bottom := container.NewVBox(widget.NewSeparator(), u.detailBar, statusRow)
+	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(progressBox, newResizeSurface(u, 4)), u.status)
+	detailRow := container.NewBorder(nil, nil, nil, container.NewHBox(u.progressBtn, u.detailBtn), u.detailBar)
+	paddedDetailRow := container.New(layout.NewCustomPaddedLayout(2, 2, 12, 12), detailRow)
+	paddedStatusRow := container.New(layout.NewCustomPaddedLayout(2, 6, 12, 12), statusRow)
+	bottom := container.NewVBox(widget.NewSeparator(), paddedDetailRow, paddedStatusRow)
 
 	u.bodyBg = canvas.NewRectangle(hex("#0b1220"))
 	u.loginBg = canvas.NewRectangle(hex("#0b1220"))
@@ -239,7 +272,9 @@ func (u *ui) build() {
 	u.loginQR.SetMinSize(fyne.NewSize(320, 320))
 	u.loginStatus = widget.NewLabelWithStyle("正在获取微信读书登录二维码…", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
 	u.loginStatus.Wrapping = fyne.TextWrapWord
-	u.loginRetry = widget.NewButton("重新扫码", func() { u.beginLogin() })
+	// Retry must go through showLogin: loginFailed clears loginActive, and
+	// beginLogin would see an inactive session and stop the new login.
+	u.loginRetry = widget.NewButton("重新扫码", func() { u.showLogin() })
 	u.loginRetry.Hide()
 	u.loginHelp = widget.NewLabel("")
 	u.loginHelp.Alignment = fyne.TextAlignCenter
@@ -255,18 +290,25 @@ func (u *ui) build() {
 	))
 	u.loginOverlay = container.NewStack(u.loginBg, loginContent)
 	u.loginOverlay.Hide()
-	u.buildNotesPanel()
-	body := container.NewStack(u.bodyBg, u.catalogView, u.notes.overlay, u.loginOverlay)
+	body := container.NewStack(u.bodyBg, u.catalogView, u.loginOverlay)
+	u.buildDetailPanel()
 
 	u.updateDeviceChip()
 	u.applyTheme()
 	u.resizeOverlay = newResizeOverlay(u)
 	u.resizeOverlay.Hide()
-	base := container.NewBorder(
-		container.NewVBox(u.titleHost, toolbar, widget.NewSeparator()),
+	paddedToolbar := container.New(layout.NewCustomPaddedLayout(6, 6, 12, 12), toolbar)
+	workspace := container.NewBorder(
+		container.NewVBox(paddedToolbar, widget.NewSeparator()),
 		bottom, nil, nil, body,
 	)
-	u.root = container.NewStack(base, u.resizeOverlay)
+	workspaceWithDetail := container.NewStack(workspace, u.detail.surface)
+	u.workspace = workspaceWithDetail
+	u.root = container.NewStack(
+		container.NewBorder(u.titleHost, nil, nil, nil, workspaceWithDetail),
+		u.resizeOverlay,
+	)
+	u.installDetailShortcuts()
 }
 
 func (u *ui) toggleTheme() {
@@ -306,7 +348,9 @@ func (u *ui) applyTheme() {
 		u.customBarBg.Refresh()
 	}
 	u.updateMaximizeIcon()
-	u.applyNotesTheme()
+	if u.detail != nil {
+		u.detail.applyTheme()
+	}
 }
 
 func (u *ui) updateDeviceChip() {
@@ -339,6 +383,14 @@ func (u *ui) start() {
 }
 
 func (u *ui) shutdown() {
+	// Drop the window-scoped tooltip manager so its watch goroutine stops and
+	// the map does not keep this UI/window tree alive after close.
+	uiTooltipsMu.Lock()
+	if tip := uiTooltips[u]; tip != nil {
+		tip.Hide()
+		delete(uiTooltips, u)
+	}
+	uiTooltipsMu.Unlock()
 	u.jobsMu.Lock()
 	u.closed = true
 	active := u.active
@@ -449,11 +501,17 @@ func (u *ui) setBusy(busy bool) {
 				u.notesBtn.Disable()
 			}
 			u.refreshBtn.Disable()
-		} else {
+			if u.progressBtn != nil {
+				u.progressBtn.Disable()
+			}
+		} else if u.detail == nil || !u.detail.visible {
 			if u.notesBtn != nil {
 				u.notesBtn.Enable()
 			}
 			u.refreshBtn.Enable()
+			if u.progressBtn != nil && u.selected != nil {
+				u.progressBtn.Enable()
+			}
 		}
 	})
 }
@@ -468,9 +526,13 @@ func (u *ui) refreshCatalog(withRemote bool) {
 	}
 	u.setStatus("正在读取书架…")
 	u.setBusy(true)
+	gen := u.catalogGen.Add(1)
 	go func() {
 		books, err := u.svc.Catalog(withRemote)
 		fyne.Do(func() {
+			if gen != u.catalogGen.Load() {
+				return
+			}
 			u.applyCatalog(books)
 			u.hideProgress()
 			u.setBusy(false)
@@ -492,6 +554,51 @@ func (u *ui) refreshCatalog(withRemote bool) {
 			u.setStatus("%s", u.catalogStatus())
 		})
 	}()
+}
+
+// refreshCatalogLocal refreshes disk/state while a queue is running, without
+// toggling the global busy state or touching the network.
+func (u *ui) refreshCatalogLocal() {
+	gen := u.catalogGen.Add(1)
+	// Run the scan on the queue worker goroutine, not in a background
+	// goroutine: Catalog reads App.State/App.Ledger maps, and the next queued
+	// job writes them (RecordState/DeleteKindle/MarkNotesSynced). Overlapping
+	// them can abort the process with a concurrent map read/write fatal error.
+	books, err := u.svc.Catalog(false)
+	fyne.Do(func() {
+		if gen != u.catalogGen.Load() || err != nil {
+			return
+		}
+		// Catalog(false) only sees the on-disk cache: it knows nothing about
+		// the WeRead shelf, so applying it directly would drop shelf-only
+		// books and clear InWeRead/progress until the final remote refresh.
+		// Carry those fields over from the catalog already on screen.
+		previous := make(map[string]*model.Book, len(u.catalog))
+		for _, old := range u.catalog {
+			previous[old.BookID] = old
+		}
+		seen := make(map[string]bool, len(books))
+		for _, b := range books {
+			seen[b.BookID] = true
+			old := previous[b.BookID]
+			if old == nil {
+				continue
+			}
+			b.InWeRead = old.InWeRead
+			if b.ReadingProgress == 0 && b.ReadingUpdated == 0 {
+				b.ReadingProgress, b.ReadingUpdated = old.ReadingProgress, old.ReadingUpdated
+			}
+		}
+		for _, old := range u.catalog {
+			if old.Source == "remote" && !seen[old.BookID] {
+				books = append(books, old)
+			}
+		}
+		sort.SliceStable(books, func(i, j int) bool {
+			return strings.ToLower(books[i].Title) < strings.ToLower(books[j].Title)
+		})
+		u.applyCatalog(books)
+	})
 }
 
 func (u *ui) applyCatalog(books []*model.Book) {
@@ -524,7 +631,18 @@ func (u *ui) renderCatalog() {
 			card.showCover(img)
 		})
 	}
+	// The old cards are gone; Fyne will not send MouseOut for a removed
+	// object, so a visible tooltip would keep floating over the new grid.
+	if tip := u.tooltipManager(); tip != nil {
+		tip.Hide()
+	}
+	if u.detail != nil && u.detail.visible {
+		for _, card := range u.cards {
+			card.Disable()
+		}
+	}
 	u.grid.Refresh()
+	u.relayoutCatalog()
 	if len(filtered) == 0 {
 		if len(u.catalog) == 0 {
 			u.emptyLabel.SetText("还没有书；请连接 Kindle 或登录微信读书")
@@ -552,6 +670,36 @@ func (u *ui) renderCatalog() {
 	}
 }
 
+// relayoutCatalog re-measures the grid after cards change. The scroll
+// container sizes its content from MinSize; a width-aware grid MinSize needs
+// the laid-out width, so set it explicitly before refreshing the scroll bars.
+func (u *ui) relayoutCatalog() {
+	if u.grid == nil || u.gridLayout == nil {
+		return
+	}
+	width := u.grid.Size().Width
+	if width <= 0 && u.catalogScroll != nil {
+		width = u.catalogScroll.Size().Width
+	}
+	if width <= 0 && u.win != nil && u.win.Canvas() != nil {
+		width = u.win.Canvas().Size().Width - 32
+	}
+	if width > 0 {
+		u.gridLayout.width = width
+	}
+	min := u.gridLayout.MinSize(u.grid.Objects)
+	height := min.Height
+	if u.catalogScroll != nil && u.catalogScroll.Size().Height > height {
+		height = u.catalogScroll.Size().Height
+	}
+	if width > 0 {
+		u.grid.Resize(fyne.NewSize(width, height))
+	}
+	if u.catalogScroll != nil {
+		u.catalogScroll.Refresh()
+	}
+}
+
 func (u *ui) catalogStatus() string {
 	inWeRead := 0
 	for _, b := range u.catalog {
@@ -567,7 +715,13 @@ func (u *ui) catalogStatus() string {
 
 func (u *ui) showEmptyDetail() {
 	if u.detailBar != nil {
-		u.detailBar.SetText("选择一本书查看详情")
+		u.detailBar.SetText("单击选择 · 双击查看详情")
+	}
+	if u.detailBtn != nil {
+		u.detailBtn.Disable()
+	}
+	if u.progressBtn != nil {
+		u.progressBtn.Disable()
 	}
 }
 
@@ -575,7 +729,8 @@ func (u *ui) updateBookDisplay(b *model.Book) {
 	if b == nil {
 		return
 	}
-	if b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes {
+	b.NotesOutOfSync = b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes
+	if b.NotesOutOfSync {
 		b.Stale = true
 		b.Status = "有更新"
 	}
@@ -586,6 +741,10 @@ func (u *ui) updateBookDisplay(b *model.Book) {
 }
 
 func (u *ui) selectBook(b *model.Book) {
+	if b == nil {
+		u.showEmptyDetail()
+		return
+	}
 	u.selected = b
 	for id, card := range u.cards {
 		card.setSelected(id == b.BookID)
@@ -593,6 +752,63 @@ func (u *ui) selectBook(b *model.Book) {
 	if u.detailBar != nil {
 		u.detailBar.SetText(bookDetailLine(b, u.svc.RootPath()))
 	}
+	if u.detailBtn != nil {
+		if u.detail != nil && u.detail.visible {
+			// The sheet owns the workspace; do not re-enable a covered button
+			// that keyboard focus could still reach.
+			u.detailBtn.Disable()
+		} else {
+			u.detailBtn.Enable()
+		}
+	}
+	if u.progressBtn != nil {
+		if u.detail != nil && u.detail.visible {
+			u.progressBtn.Disable()
+		} else {
+			u.progressBtn.Enable()
+		}
+	}
+}
+
+func (u *ui) setHint(text string) {
+	if u.hint != nil {
+		u.hint.SetText(text)
+	}
+}
+
+func (u *ui) bookByID(id string) *model.Book {
+	for _, b := range u.catalog {
+		if b.BookID == id {
+			return b
+		}
+	}
+	return nil
+}
+
+func (u *ui) hideBookDetail() {
+	if u.detail != nil {
+		u.detail.hide()
+	}
+}
+
+func (u *ui) showSelectedDetail() {
+	if u.selected != nil {
+		u.showBookDetail(u.selected, detailOverview)
+	}
+}
+
+func (u *ui) showBookDetail(b *model.Book, section detailSection) {
+	u.loginMu.Lock()
+	loginActive := u.loginActive
+	u.loginMu.Unlock()
+	if u.detail == nil || loginActive {
+		return
+	}
+	if u.detail.visible && u.detail.book != nil && b != nil &&
+		u.detail.book.BookID == b.BookID && u.detail.section == section {
+		return
+	}
+	u.detail.showBook(b, section)
 }
 
 func bookDetailLine(b *model.Book, root string) string {
@@ -604,11 +820,15 @@ func bookDetailLine(b *model.Book, root string) string {
 		}
 	}
 	sync := "—"
-	if b.NotesCount > 0 {
+	switch {
+	case len(b.NewNotes) > 0:
+		sync = fmt.Sprintf("未同步%d", len(b.NewNotes))
+	case b.WereadNotes > b.LocalNotes || b.PublicNotes > b.LocalPublicNotes:
+		sync = "有云端更新"
+	case b.WereadNotes < b.LocalNotes:
+		sync = "有本地待上传"
+	case b.NotesCount > 0:
 		sync = "已同步"
-		if len(b.NewNotes) > 0 {
-			sync = fmt.Sprintf("未同步%d", len(b.NewNotes))
-		}
 	}
 	author := b.Author
 	if author == "" {
@@ -717,7 +937,14 @@ func (u *ui) workerLoop() {
 		if closed {
 			return
 		}
-		u.refreshCatalog(true)
+		u.jobsMu.Lock()
+		more := len(u.queued) > 0
+		u.jobsMu.Unlock()
+		if more {
+			u.refreshCatalogLocal()
+		} else {
+			u.refreshCatalog(true)
+		}
 	}
 }
 
@@ -763,6 +990,14 @@ func (u *ui) runJob(j *job) {
 			return
 		}
 		u.setStatus("已删除 Kindle 文件：%s", b.Title)
+	case "progress":
+		u.indeterminate("正在同步阅读进度…")
+		plan, err := u.svc.PushKindleProgress(j.ctx, b, true)
+		if err != nil {
+			u.jobError("进度同步失败", err)
+			return
+		}
+		u.setStatus("阅读进度已写入并校验：%d%% · 第 %d 章", plan.Target.Progress, plan.Target.ChapterIndex+1)
 	case "sync-full":
 		u.indeterminate("正在同步笔记与文件…")
 		res, err := u.svc.SyncBook(j.ctx, b, u.setProgress)
@@ -846,7 +1081,20 @@ func (u *ui) forceUpdate(b *model.Book) {
 	}
 	u.selectBook(b)
 	if !u.svc.HasSession() {
-		dialog.ShowInformation("微信读书未登录", "强制更新需要重新登录并下载。", u.win)
+		dialog.ShowInformation("微信读书未登录", "同步笔记需要先扫码登录。", u.win)
+		return
+	}
+	if u.isPending(b.BookID, "sync-full") || u.isPending(b.BookID, "force-update") {
+		return
+	}
+	if b.NotesOutOfSync {
+		dialog.ShowConfirm("同步笔记并重建",
+			fmt.Sprintf("将拉取《%s》的云端笔记并重建主书。\n若本地有云端没有的笔记，也会上传到微信读书。继续？", b.Title),
+			func(ok bool) {
+				if ok {
+					u.enqueue(b, "sync-full", "正在同步本书笔记并重建注释书…")
+				}
+			}, u.win)
 		return
 	}
 	u.enqueue(b, "force-update", "正在强制更新 EPUB/AZW3…")
@@ -883,6 +1131,74 @@ func (u *ui) syncSelectedNotes() {
 	}, u.win)
 }
 
+func (u *ui) pushSelectedProgress() {
+	b := u.selected
+	if b == nil {
+		return
+	}
+	if !u.svc.HasSession() {
+		dialog.ShowInformation("微信读书未登录", "同步阅读进度需要先扫码登录。", u.win)
+		u.showLogin()
+		return
+	}
+	if u.isPending(b.BookID, "progress") {
+		return
+	}
+	u.setStatus("正在读取 Kindle 阅读位置…")
+	go func() {
+		plan, err := u.svc.KindleProgressPlan(context.Background(), b)
+		fyne.Do(func() {
+			if err != nil {
+				u.setStatus("读取阅读进度失败: %s", err)
+				dialog.ShowError(err, u.win)
+				return
+			}
+			current := "未找到云端进度"
+			if plan.Current != nil {
+				current = fmt.Sprintf("%d%%（第 %d 章，偏移 %d）",
+					plan.Current.Progress, plan.Current.ChapterIndex+1, plan.Current.ChapterOffset)
+				if plan.Current.ChapterUID == plan.Target.ChapterUID &&
+					absDiff(plan.Current.ChapterOffset-plan.Target.ChapterOffset) <= 1 &&
+					absDiff(plan.Current.Progress-plan.Target.Progress) <= 1 {
+					u.setStatus("微信读书进度已是该位置，无需写入")
+					dialog.ShowInformation("进度已同步", "微信读书云端进度已与 Kindle 当前位置一致。", u.win)
+					return
+				}
+			}
+			warning := ""
+			if plan.Current != nil && plan.Target.Progress < plan.Current.Progress {
+				warning = "\n注意：微信读书可能保留更高的历史进度百分比，只更新当前章节位置。"
+			}
+			msg := fmt.Sprintf("《%s》\n\nKindle 位置 %d → 第 %d 章《%s》，偏移 %d，约 %d%%\n微信读书云端当前：%s\n\n将覆盖微信读书云端阅读位置。写入后回读不一致会停止，不会重试。%s继续？",
+				b.Title, plan.Mapped.KindlePosition, plan.Mapped.ChapterIndex+1, plan.Mapped.ChapterTitle,
+				plan.Mapped.ChapterOffset, plan.Mapped.Progress, current, warning)
+			u.setStatus("Kindle 阅读位置：约 %d%% · 第 %d 章；等待确认",
+				plan.Mapped.Progress, plan.Mapped.ChapterIndex+1)
+			body := widget.NewLabel(msg)
+			body.Wrapping = fyne.TextWrapWord
+			confirm := widget.NewCheck("我确认覆盖微信读书云端阅读位置", nil)
+			content := container.NewVBox(body, widget.NewSeparator(), confirm)
+			dialog.ShowCustomConfirm("同步阅读进度到微信读书", "写入", "取消", content, func(ok bool) {
+				if !ok {
+					return
+				}
+				if !confirm.Checked {
+					dialog.ShowInformation("需要确认", "请先勾选“我确认覆盖微信读书云端阅读位置”。", u.win)
+					return
+				}
+				u.enqueue(b, "progress", "正在同步阅读进度…")
+			}, u.win)
+		})
+	}()
+}
+
+func absDiff(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 type syncDirection string
 
 const (
@@ -903,7 +1219,7 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if b == nil {
 		return syncPlan{}, false
 	}
-	download := b.Stale || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
+	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
 	upload := b.WereadNotes < b.LocalNotes || len(b.NewNotes) > 0
 	dir := syncDirection("")
 	switch {
@@ -919,7 +1235,7 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	cost := 1
 	if download {
 		cost = 2
-		if b.EPUBPath == "" || b.Stale {
+		if b.Stale {
 			cost = 3
 		}
 	}
@@ -1001,6 +1317,7 @@ func (u *ui) showAccountMenu() {
 		name = "微信读书账户"
 	}
 	label := widget.NewLabel("当前账号：" + name)
+	label.Wrapping = fyne.TextWrapWord
 	var dlg *dialog.CustomDialog
 	refresh := widget.NewButtonWithIcon("刷新登录", theme.LoginIcon(), func() {
 		if dlg != nil {
@@ -1026,7 +1343,11 @@ func (u *ui) showAccountMenu() {
 			u.showLogin()
 		}, u.win)
 	})
-	dlg = dialog.NewCustom("微信读书账户", "关闭", container.NewVBox(label, widget.NewSeparator(), refresh, logout), u.win)
+	logout.Importance = widget.DangerImportance
+	actions := container.NewGridWithColumns(2, refresh, logout)
+	content := container.NewVBox(label, widget.NewSeparator(), actions)
+	dlg = dialog.NewCustom("微信读书账户", "关闭", content, u.win)
+	dlg.Resize(fyne.NewSize(380, 230))
 	dlg.Show()
 }
 
@@ -1052,7 +1373,16 @@ func (u *ui) showLogin() {
 	}
 	u.loginActive = true
 	u.loginMu.Unlock()
+	if u.detail != nil {
+		u.detail.hide()
+	}
+	if u.detailBtn != nil {
+		u.detailBtn.Disable()
+	}
 	u.setLoginChip("微信读书 登录中", hex("#b45309"))
+	if u.win != nil && u.win.Canvas() != nil {
+		u.win.Canvas().Unfocus()
+	}
 	u.loginStatus.SetText("正在获取微信读书登录二维码…")
 	u.loginRetry.Hide()
 	u.loginHelp.SetText("")
@@ -1095,8 +1425,9 @@ func (u *ui) beginLogin() {
 				return
 			}
 			if err != nil {
-				u.loginStatus.SetText("登录启动失败：" + err.Error())
-				u.loginRetry.Show()
+				// Clear loginActive and show the retry affordance; a
+				// status-only error would leave retry unable to start.
+				u.loginFailed(err.Error())
 				return
 			}
 			go u.pollLogin(login)
@@ -1109,7 +1440,7 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 	timeout := time.NewTimer(180 * time.Second)
 	defer ticker.Stop()
 	defer timeout.Stop()
-	last := -1
+	last := ""
 	for {
 		select {
 		case <-timeout.C:
@@ -1123,8 +1454,10 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 			return
 		case <-ticker.C:
 			lines := login.QR()
-			if len(lines) != last && len(lines) > 0 {
-				last = len(lines)
+			// A refreshed QR can have the same line count; compare content.
+			key := strings.Join(lines, "\n")
+			if key != "" && key != last {
+				last = key
 				img := qrImage(lines)
 				if img != nil {
 					fyne.Do(func() {
@@ -1189,13 +1522,15 @@ func (u *ui) loginFailed(detail string) {
 	u.loginActive = false
 	u.login = nil
 	u.loginMu.Unlock()
-	u.setLoginChip("微信读书 未登录", hex("#b45309"))
 	api := weread.APIDisabled(detail)
 	msg := strings.TrimSpace(detail)
 	if msg == "" {
 		msg = "微信读书登录返回非零退出码"
 	}
 	fyne.Do(func() {
+		// loginFailed is called from the polling goroutine as well; all
+		// widget mutation belongs on the Fyne main thread.
+		u.setLoginChip("微信读书 未登录", hex("#b45309"))
 		u.loginStatus.SetText("登录失败；可重试")
 		u.loginQR.Hide()
 		u.loginHelp.SetText("登录失败\n\n" + msg + "\n\n点击「重新扫码」")

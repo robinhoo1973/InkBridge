@@ -23,5 +23,9 @@ type Book struct {
 	InWeRead         bool
 	OnKOReader       bool
 	Stale            bool
+	NotesOutOfSync   bool
 	Format           string
+
+	ReadingProgress int
+	ReadingUpdated  int64
 }

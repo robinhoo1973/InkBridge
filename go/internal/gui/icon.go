@@ -121,6 +121,12 @@ func cardIcon(kind string, active bool) fyne.Resource {
 		fill = color.NRGBA{R: 0x10, G: 0xb9, B: 0x81, A: 0xff}
 	}
 	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	glyph := white
+	if kind == "azw3" {
+		// White on the green/gray square is only ~2.5:1. A dark ink glyph
+		// keeps the downloaded check readable on both active and idle fills.
+		glyph = color.NRGBA{R: 0x05, G: 0x2e, B: 0x16, A: 0xff}
+	}
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			if roundedInside(x, y, 0, 0, size, size, 12) {
@@ -132,9 +138,9 @@ func cardIcon(kind string, active bool) fyne.Resource {
 		fillPoly(img, white, [][2]int{{10, 14}, {22, 18}, {22, 40}, {10, 36}})
 		fillPoly(img, white, [][2]int{{42, 14}, {30, 18}, {30, 40}, {42, 36}})
 	} else if kind == "azw3" {
-		fillPoly(img, white, [][2]int{{14, 13}, {24, 17}, {24, 40}, {14, 36}})
-		fillPoly(img, white, [][2]int{{38, 13}, {28, 17}, {28, 40}, {38, 36}})
-		fillPoly(img, white, [][2]int{{19, 23}, {24, 28}, {34, 17}, {38, 21}, {24, 36}})
+		fillPoly(img, glyph, [][2]int{{14, 13}, {24, 17}, {24, 40}, {14, 36}})
+		fillPoly(img, glyph, [][2]int{{38, 13}, {28, 17}, {28, 40}, {38, 36}})
+		fillPoly(img, glyph, [][2]int{{19, 23}, {24, 28}, {34, 17}, {38, 21}, {24, 36}})
 	} else {
 		for y := 10; y <= 40; y++ {
 			for x := 14; x <= 38; x++ {

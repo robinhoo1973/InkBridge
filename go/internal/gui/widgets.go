@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 
@@ -91,6 +92,8 @@ type iconAction struct {
 	onTap       func()
 	active      bool
 	activeColor color.Color
+	a11y        string
+	tip         hoverTip
 }
 
 func newIconAction(label string, active bool, activeColor color.Color, onTap func()) *iconAction {
@@ -157,13 +160,34 @@ func (a *iconAction) SetActive(active bool) {
 }
 
 func (a *iconAction) Tapped(*fyne.PointEvent) {
+	a.tip.click()
 	if a.onTap != nil {
 		a.onTap()
 	}
 }
 
+// MouseIn implements desktop.Hoverable.
+func (a *iconAction) MouseIn(ev *desktop.MouseEvent) { a.tip.in(ev) }
+
+// MouseMoved implements desktop.Hoverable.
+func (a *iconAction) MouseMoved(ev *desktop.MouseEvent) { a.tip.move(ev) }
+
+// MouseOut implements desktop.Hoverable.
+func (a *iconAction) MouseOut() { a.tip.out() }
+
 func (a *iconAction) Cursor() desktop.Cursor {
 	return desktop.PointerCursor
+}
+
+func (a *iconAction) AccessibilityLabel() string {
+	if a.a11y != "" {
+		return a.a11y
+	}
+	return "书目操作"
+}
+
+func (a *iconAction) AccessibilityRole() fyne.AccessibleRole {
+	return fyne.AccessibleRoleButton
 }
 
 // tapLabel is a text-only card action, matching the Python notes/sync labels.
@@ -215,6 +239,8 @@ type dotButton struct {
 	widget.BaseWidget
 	circle *canvas.Circle
 	onTap  func()
+	a11y   string
+	tip    hoverTip
 }
 
 func newDotButton(fill color.Color, onTap func()) *dotButton {
@@ -228,24 +254,50 @@ func (d *dotButton) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (d *dotButton) Tapped(*fyne.PointEvent) {
+	d.tip.click()
 	if d.onTap != nil {
 		d.onTap()
 	}
 }
 
+// MouseIn implements desktop.Hoverable.
+func (d *dotButton) MouseIn(ev *desktop.MouseEvent) { d.tip.in(ev) }
+
+// MouseMoved implements desktop.Hoverable.
+func (d *dotButton) MouseMoved(ev *desktop.MouseEvent) { d.tip.move(ev) }
+
+// MouseOut implements desktop.Hoverable.
+func (d *dotButton) MouseOut() { d.tip.out() }
+
 func (d *dotButton) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+func (d *dotButton) AccessibilityLabel() string {
+	if d.a11y != "" {
+		return d.a11y
+	}
+	return "有更新，点击更新"
+}
+
+func (d *dotButton) AccessibilityRole() fyne.AccessibleRole {
+	return fyne.AccessibleRoleButton
+}
 
 type dotRenderer struct {
 	circle  *canvas.Circle
 	objects []fyne.CanvasObject
 }
 
+const (
+	dotHitSize   = 20
+	dotVisualDim = 10
+)
+
 func (r *dotRenderer) Layout(size fyne.Size) {
-	r.circle.Resize(size)
-	r.circle.Move(fyne.NewPos(0, 0))
+	r.circle.Resize(fyne.NewSize(dotVisualDim, dotVisualDim))
+	r.circle.Move(fyne.NewPos((size.Width-dotVisualDim)/2, (size.Height-dotVisualDim)/2))
 }
 
-func (r *dotRenderer) MinSize() fyne.Size { return fyne.NewSize(12, 12) }
+func (r *dotRenderer) MinSize() fyne.Size { return fyne.NewSize(dotHitSize, dotHitSize) }
 
 func (r *dotRenderer) Refresh() { r.circle.Refresh() }
 
@@ -253,29 +305,55 @@ func (r *dotRenderer) Objects() []fyne.CanvasObject { return r.objects }
 
 func (r *dotRenderer) Destroy() {}
 
-// countBadge is one of the four card count indicators: cloud/storage icon
-// followed by a compact number and an optional red/blue state dot.
+// countBadge is one of the card count indicators: a friend/own glyph followed
+// by a compact number and an optional red/blue state dot. The 24px height is
+// the hit area; the glyph stays small so the 148px card still fits.
 type countBadge struct {
 	widget.BaseWidget
+	kind  string
 	icon  *canvas.Image
 	text  *canvas.Text
 	dot   *canvas.Circle
 	onTap func()
+	tip   hoverTip
 }
 
-func newCountBadge(res fyne.Resource, fill color.Color, label string, onTap func()) *countBadge {
-	b := &countBadge{onTap: onTap}
-	b.icon = canvas.NewImageFromResource(res)
+const (
+	countBadgeHeight  = 24
+	countBadgeIcon    = 13
+	countBadgeDot     = 7
+	countBadgeGutter  = 8
+	countBadgeLeftPad = 14
+)
+
+func newCountBadge(kind string, fill color.Color, label string, onTap func()) *countBadge {
+	b := &countBadge{onTap: onTap, kind: kind}
+	b.icon = canvas.NewImageFromResource(countIcon(kind, nrgba(fill)))
 	b.icon.FillMode = canvas.ImageFillContain
-	b.icon.SetMinSize(fyne.NewSize(12, 12))
+	b.icon.SetMinSize(fyne.NewSize(countBadgeIcon, countBadgeIcon))
 	b.text = canvas.NewText(label, fill)
-	b.text.TextSize = 10
+	b.text.TextSize = 11
 	b.text.TextStyle = fyne.TextStyle{Bold: true}
 	b.text.Alignment = fyne.TextAlignLeading
 	b.dot = canvas.NewCircle(color.Transparent)
 	b.dot.Hide()
 	b.ExtendBaseWidget(b)
 	return b
+}
+
+func nrgba(c color.Color) color.NRGBA {
+	return color.NRGBAModel.Convert(c).(color.NRGBA)
+}
+
+// SetAccent keeps the badge readable after a theme switch: it updates both the
+// number and the freshly rendered glyph, since countIcon caches per color.
+func (b *countBadge) SetAccent(fill color.Color) {
+	b.text.Color = fill
+	b.text.Refresh()
+	if res := countIcon(b.kind, nrgba(fill)); res != nil {
+		b.icon.Resource = res
+		b.icon.Refresh()
+	}
 }
 
 func (b *countBadge) CreateRenderer() fyne.WidgetRenderer {
@@ -300,12 +378,34 @@ func (b *countBadge) SetDot(fill color.Color, visible bool) {
 }
 
 func (b *countBadge) Tapped(*fyne.PointEvent) {
+	b.tip.click()
 	if b.onTap != nil {
 		b.onTap()
 	}
 }
 
+// MouseIn implements desktop.Hoverable.
+func (b *countBadge) MouseIn(ev *desktop.MouseEvent) { b.tip.in(ev) }
+
+// MouseMoved implements desktop.Hoverable.
+func (b *countBadge) MouseMoved(ev *desktop.MouseEvent) { b.tip.move(ev) }
+
+// MouseOut implements desktop.Hoverable.
+func (b *countBadge) MouseOut() { b.tip.out() }
+
 func (b *countBadge) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+func (b *countBadge) AccessibilityLabel() string {
+	name := "书友公开内容"
+	if b.kind == "own" {
+		name = "我的笔记"
+	}
+	return fmt.Sprintf("%s %s", name, b.text.Text)
+}
+
+func (b *countBadge) AccessibilityRole() fyne.AccessibleRole {
+	return fyne.AccessibleRoleButton
+}
 
 type countBadgeRenderer struct {
 	badge   *countBadge
@@ -313,17 +413,18 @@ type countBadgeRenderer struct {
 }
 
 func (r *countBadgeRenderer) Layout(size fyne.Size) {
-	r.badge.icon.Move(fyne.NewPos(0, (size.Height-12)/2))
-	r.badge.icon.Resize(fyne.NewSize(12, 12))
-	r.badge.text.Move(fyne.NewPos(14, 0))
-	r.badge.text.Resize(fyne.NewSize(size.Width-14, size.Height))
-	r.badge.dot.Move(fyne.NewPos(size.Width-6, 0))
-	r.badge.dot.Resize(fyne.NewSize(6, 6))
+	r.badge.icon.Move(fyne.NewPos(0, (size.Height-countBadgeIcon)/2))
+	r.badge.icon.Resize(fyne.NewSize(countBadgeIcon, countBadgeIcon))
+	textHeight := r.badge.text.MinSize().Height
+	r.badge.text.Move(fyne.NewPos(countBadgeLeftPad, (size.Height-textHeight)/2))
+	r.badge.text.Resize(fyne.NewSize(size.Width-countBadgeLeftPad-countBadgeGutter, textHeight))
+	r.badge.dot.Move(fyne.NewPos(size.Width-countBadgeGutter, (size.Height-countBadgeDot)/2))
+	r.badge.dot.Resize(fyne.NewSize(countBadgeDot, countBadgeDot))
 }
 
 func (r *countBadgeRenderer) MinSize() fyne.Size {
 	w := fyne.MeasureText(r.badge.text.Text, r.badge.text.TextSize, r.badge.text.TextStyle).Width
-	return fyne.NewSize(14+w+4, 14)
+	return fyne.NewSize(countBadgeLeftPad+w+countBadgeGutter, countBadgeHeight)
 }
 
 func (r *countBadgeRenderer) Refresh() {

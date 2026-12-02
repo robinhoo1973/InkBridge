@@ -32,8 +32,10 @@ func (t *inkTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Co
 			return hex("#ffffff")
 		case theme.ColorNameForeground:
 			return hex("#1f2937")
-		case theme.ColorNameDisabled, theme.ColorNamePlaceHolder:
+		case theme.ColorNameDisabled:
 			return hex("#94a3b8")
+		case theme.ColorNamePlaceHolder:
+			return hex("#64748b")
 		case theme.ColorNameHover, theme.ColorNamePressed:
 			return hex("#e2e8f0")
 		case theme.ColorNameInputBorder, theme.ColorNameSeparator:
@@ -60,8 +62,10 @@ func (t *inkTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Co
 		return hex("#1e293b")
 	case theme.ColorNameForeground:
 		return hex("#e5e7eb")
-	case theme.ColorNameDisabled, theme.ColorNamePlaceHolder:
+	case theme.ColorNameDisabled:
 		return hex("#64748b")
+	case theme.ColorNamePlaceHolder:
+		return hex("#94a3b8")
 	case theme.ColorNameHover, theme.ColorNamePressed:
 		return hex("#334155")
 	case theme.ColorNameInputBorder, theme.ColorNameSeparator:
@@ -85,4 +89,36 @@ func (t *inkTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Co
 func hex(s string) color.Color {
 	v, _ := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
 	return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
+}
+
+// The public/own/success accents are used both as small text and as icon
+// fills. The light values are deliberately darker than the usual 400/500
+// shades so 10-11px labels still clear WCAG AA on white and on their own
+// tinted pill backgrounds. Dark values are the corresponding light shades.
+func publicAccent(dark bool) color.Color {
+	if dark {
+		return hex("#7dd3fc")
+	}
+	return hex("#075985")
+}
+
+func ownAccent(dark bool) color.Color {
+	if dark {
+		return hex("#fbbf24")
+	}
+	return hex("#92400e")
+}
+
+func successAccent(dark bool) color.Color {
+	if dark {
+		return hex("#4ade80")
+	}
+	return hex("#166534")
+}
+
+func neutralAccent(dark bool) color.Color {
+	if dark {
+		return hex("#94a3b8")
+	}
+	return hex("#475569")
 }

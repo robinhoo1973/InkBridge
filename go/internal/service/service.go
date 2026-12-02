@@ -107,7 +107,7 @@ func (a *App) reloadSessionLocked() {
 		return
 	}
 	session.EnsureAuth()
-	if session.Cookies["wr_skey"] == "" {
+	if session.Cookie("wr_skey") == "" {
 		a.Session = nil
 		return
 	}
@@ -287,8 +287,19 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 		if public, loadErr := annotations.LoadPublic(a.Paths.StateDir, b.BookID); loadErr == nil {
 			b.PublicNotes = len(public)
 		}
-		if b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes {
+		if b.CacheDir == "" {
+			// Nothing has been built for this book yet, so cached note counts
+			// are not a rebuild signal. Treat them as the baseline to avoid
+			// bogus red dots / queue entries after --public-notes fills caches.
+			b.LocalNotes, b.LocalPublicNotes = b.WereadNotes, b.PublicNotes
+		}
+		b.NotesOutOfSync = b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes
+		if b.NotesOutOfSync && b.CacheDir != "" {
+			// Inline notes require rebuilding the annotated main book.
 			b.Stale = true
+			if b.Status == "" || b.Status == "已入书架" || b.Status == "已转换待复制" {
+				b.Status = "有更新"
+			}
 		}
 	}
 	return catalog, err
@@ -404,22 +415,44 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 // download is Download with an optional cache bypass used by the red-dot
 // forced update.
 func (a *App) download(ctx context.Context, b *model.Book, progress func(done, total int, label string), force bool) (*model.Book, error) {
-	session := a.session()
-	if session == nil {
-		return b, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
-	}
 	targetDir := filepath.Join(a.Paths.StateDir, "epub", b.BookID)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return b, err
 	}
 	out := filepath.Join(targetDir, convert.FatName(b.Title)+" - full.epub")
-	if !force && b.EPUBPath == "" && generatedByCurrent(targetDir) && a.noteCountsCurrent(targetDir, b) {
+	base := filepath.Join(targetDir, "base.epub")
+	mine, public := a.noteCounts(b.BookID)
+
+	// Reuse a current annotated EPUB only when its note baseline still
+	// matches the caches. Otherwise rebuild from the cached base EPUB.
+	if !force && generatedByCurrent(targetDir) && a.noteCountsCurrent(targetDir, b) {
 		if info, err := os.Stat(out); err == nil && info.Size() > 0 {
-			b.EPUBPath = out
-			b.CacheDir = targetDir
-			b.Status = "待转换"
-			a.downloadNotes(ctx, b, targetDir)
+			b.EPUBPath, b.CacheDir, b.Status = out, targetDir, "待转换"
 			return b, nil
+		}
+	}
+	if !force && generatedByCurrent(targetDir) {
+		if info, err := os.Stat(base); err == nil && info.Size() > 0 {
+			// Note sync already pulled the caches; do not hit the network
+			// again just to rebuild the annotated package.
+			mine, public = a.noteCounts(b.BookID)
+			anns, err := annotations.Load(a.Paths.StateDir, b.BookID)
+			if err != nil {
+				return b, fmt.Errorf("读取我的笔记缓存失败，保留现有文件: %w", err)
+			}
+			pubs, err := annotations.LoadPublic(a.Paths.StateDir, b.BookID)
+			if err != nil {
+				return b, fmt.Errorf("读取书友缓存失败，保留现有文件: %w", err)
+			}
+			if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, anns, pubs); err != nil {
+				return b, err
+			}
+			// The annotated EPUB was just rebuilt, so the existing staged
+			// AZW3 no longer matches it. Mark the book stale or
+			// ConvertAndCopy/PrepareKindle may reuse the old staged file
+			// instead of converting the fresh EPUB.
+			b.EPUBPath, b.CacheDir, b.Status, b.Stale = out, targetDir, "待转换", true
+			return b, a.saveBookMetadata(targetDir, b, base, mine, public)
 		}
 	}
 	if !force && b.EPUBPath != "" && b.EPUBPath != out && generatedByCurrent(filepath.Dir(b.EPUBPath)) && a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
@@ -430,31 +463,45 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 			if meta, err := os.ReadFile(filepath.Join(filepath.Dir(b.EPUBPath), "metadata.json")); err == nil {
 				_ = os.WriteFile(filepath.Join(targetDir, "metadata.json"), meta, 0o644)
 			}
-			b.EPUBPath = out
-			b.CacheDir = targetDir
-			b.Status = "待转换"
-			a.downloadNotes(ctx, b, targetDir)
+			b.EPUBPath, b.CacheDir, b.Status = out, targetDir, "待转换"
 			return b, nil
 		}
 	}
-	err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, out, epub.Options{
+	// Download the base book once. The annotated EPUB is generated from it
+	// on every note sync, so chapters never need to be fetched again.
+	session := a.session()
+	if session == nil {
+		return b, fmt.Errorf("微信读书登录态不可用，且没有可复用的基础 EPUB，请先扫码登录")
+	}
+	if err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, base, epub.Options{
 		Context:  ctx,
 		Progress: progress,
 		Logf:     func(string, ...any) {},
-	})
-	if err != nil {
+	}); err != nil {
 		return b, err
 	}
-	b.EPUBPath = out
-	b.CacheDir = targetDir
-	b.Status = "待转换"
-	b.Stale = true
 	a.downloadNotes(ctx, b, targetDir)
-	mine, public := a.noteCounts(b.BookID)
-	return b, state.Save(filepath.Join(targetDir, "metadata.json"), map[string]any{
+	mine, public = a.noteCounts(b.BookID)
+	anns, err := annotations.Load(a.Paths.StateDir, b.BookID)
+	if err != nil {
+		return b, fmt.Errorf("读取我的笔记缓存失败: %w", err)
+	}
+	pubs, err := annotations.LoadPublic(a.Paths.StateDir, b.BookID)
+	if err != nil {
+		return b, fmt.Errorf("读取书友缓存失败: %w", err)
+	}
+	if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, anns, pubs); err != nil {
+		return b, err
+	}
+	b.EPUBPath, b.CacheDir, b.Status, b.Stale = out, targetDir, "待转换", true
+	return b, a.saveBookMetadata(targetDir, b, base, mine, public)
+}
+
+func (a *App) saveBookMetadata(dir string, b *model.Book, base string, mine, public int) error {
+	return state.Save(filepath.Join(dir, "metadata.json"), map[string]any{
 		"book_id": b.BookID, "title": b.Title, "author": b.Author,
-		"format": "epub", "cached_full_book": out, "cached_file": out,
-		"cached_chapters": map[string]any{}, "source": "weread-network",
+		"format": "epub", "cached_full_book": b.EPUBPath, "cached_file": b.EPUBPath,
+		"base_epub": base, "cached_chapters": map[string]any{}, "source": "weread-network",
 		"cover": b.CoverURL, "coverUrl": b.CoverURL,
 		"generator_version": epub.GeneratorVersion,
 		"my_notes":          mine,
@@ -537,9 +584,6 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 		return fmt.Errorf("EPUB 已删除，需要重新同步更新: %s", b.Title)
 	}
 	if !generatedByCurrent(filepath.Dir(b.EPUBPath)) || !a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
-		if !a.HasSession() {
-			return fmt.Errorf("EPUB/AZW3 需要更新（旧版本或笔记数量变化），请重新登录并下载: %s", b.Title)
-		}
 		if _, err := a.Download(ctx, b, progress); err != nil {
 			return err
 		}
@@ -549,9 +593,11 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 		return err
 	}
 	dir := filepath.Dir(b.EPUBPath)
-	if b.EPUBPath != "" {
-		a.downloadNotes(ctx, b, dir)
-	}
+	// Do not pull notes here. The main AZW3 now embeds the note cache, so a
+	// pull after ConvertAndCopy would leave the converted book behind while
+	// writeNoteCounts below records the newer cache as the build baseline,
+	// hiding the difference from Catalog. Note syncing belongs to SyncBook,
+	// which pulls before rebuilding.
 	// Deliver the companion notes book alongside the book when notes exist.
 	_, _ = a.BuildNotesBook(ctx, b, nil)
 	a.removeIntermediateEPUB(b)
@@ -571,16 +617,16 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 			return err
 		}
 	} else if !generatedByCurrent(filepath.Dir(b.EPUBPath)) || !a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
-		if !a.HasSession() {
-			return fmt.Errorf("EPUB/AZW3 需要更新（旧版本或笔记数量变化），请重新登录并下载: %s", b.Title)
-		}
+		// Download can rebuild from the cached base EPUB without a session;
+		// it returns the login error only when the network is unavoidable.
 		if _, err := a.Download(ctx, b, nil); err != nil {
 			return err
 		}
 		b.Stale = true
-	} else {
-		a.downloadNotes(ctx, b, filepath.Dir(b.EPUBPath))
 	}
+	// Do not pull notes here: the main AZW3 embeds the note cache, and a pull
+	// after the build would advance the metadata baseline below without the
+	// converted book containing those notes.
 	dir := filepath.Dir(b.EPUBPath)
 	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
 		_, _ = a.BuildNotesBook(ctx, b, nil)
@@ -807,15 +853,17 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 	public, _ := a.PullPublicNotes(ctx, b)
 	res.PublicNotes = len(public)
 
-	needRebuild := b.Stale || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
-	if b.EPUBPath != "" {
-		dir := filepath.Dir(b.EPUBPath)
-		if !generatedByCurrent(dir) || !a.noteCountsCurrent(dir, b) {
-			needRebuild = true
-		}
+	// Inline notes are part of the main AZW3, so a note change must rebuild
+	// the annotated book. The cached base EPUB avoids fetching chapters again.
+	needRebuild := b.Stale || b.NotesOutOfSync ||
+		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes
+	if b.EPUBPath != "" && !generatedByCurrent(filepath.Dir(b.EPUBPath)) {
+		needRebuild = true
 	}
 	if needRebuild {
-		if _, err := a.download(ctx, b, progress, true); err != nil {
+		// Rebuild from the cached base EPUB when possible. A true force
+		// update (red dot/file stale) still bypasses the cache below.
+		if _, err := a.download(ctx, b, progress, false); err != nil {
 			return res, err
 		}
 		b.Stale = true
