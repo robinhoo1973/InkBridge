@@ -353,17 +353,25 @@ func TestCardFitsMinimumWidth(t *testing.T) {
 
 func TestBadgeDotsFollowCountDirection(t *testing.T) {
 	u := newTestUI(t)
+	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
+	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
 	cloudMore := newBookCard(u, &model.Book{
 		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
 	})
 	if !cloudMore.dotOverlay.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
 		t.Fatal("mismatch dots missing")
 	}
+	if cloudMore.mineCount.dot.FillColor != red || cloudMore.friendCount.dot.FillColor != red {
+		t.Fatal("cloud surplus must use red dots")
+	}
 	localMore := newBookCard(u, &model.Book{
 		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
 	})
 	if !localMore.dotOverlay.Visible() || !localMore.mineCount.dot.Visible() {
 		t.Fatal("any mismatch must show cover red dot and own blue dot")
+	}
+	if localMore.mineCount.dot.FillColor != blue {
+		t.Fatal("local surplus must use blue dot")
 	}
 }
 

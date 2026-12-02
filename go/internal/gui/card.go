@@ -243,7 +243,11 @@ func (c *bookCard) refreshCounts() {
 	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
 	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
 	c.friendCount.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
-	c.mineCount.SetDot(blue, c.book.WereadNotes != c.book.LocalNotes)
+	mineDot := blue
+	if c.book.WereadNotes > c.book.LocalNotes {
+		mineDot = red
+	}
+	c.mineCount.SetDot(mineDot, c.book.WereadNotes != c.book.LocalNotes)
 	if needsUpdate(c.book) {
 		c.dotOverlay.Show()
 	} else {
