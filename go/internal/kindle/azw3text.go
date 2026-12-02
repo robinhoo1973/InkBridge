@@ -27,8 +27,13 @@ func AZW3Text(path string) ([]byte, error) {
 		}
 		return int(binary.BigEndian.Uint32(data[78+i*8 : 82+i*8]))
 	}
-	record0End := offset(1)
-	record0 := data[offset(0):record0End]
+	record0Start, record0End := offset(0), offset(1)
+	// The record table is attacker/corruption controlled: validate both
+	// offsets before slicing (a truncated file used to panic here).
+	if record0Start < 0 || record0End < record0Start || record0End > len(data) {
+		return nil, fmt.Errorf("AZW3 记录表越界: %s", path)
+	}
+	record0 := data[record0Start:record0End]
 	if len(record0) < 16 {
 		return nil, fmt.Errorf("AZW3 头记录损坏: %s", path)
 	}
@@ -40,7 +45,13 @@ func AZW3Text(path string) ([]byte, error) {
 	if textRecords <= 0 || 1+textRecords > count {
 		return nil, fmt.Errorf("AZW3 文本记录数无效: %s", path)
 	}
-	text := make([]byte, 0, textLength)
+	// Never trust the 32-bit length for the allocation; a corrupt value must
+	// not trigger a multi-gigabyte make().
+	capacity := textLength
+	if capacity < 0 || capacity > len(data) {
+		capacity = len(data)
+	}
+	text := make([]byte, 0, capacity)
 	for i := 1; i <= textRecords; i++ {
 		start, end := offset(i), offset(i+1)
 		if start < 0 || end < start || end > len(data) {

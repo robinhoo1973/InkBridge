@@ -287,14 +287,23 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 		if public, loadErr := annotations.LoadPublic(a.Paths.StateDir, b.BookID); loadErr == nil {
 			b.PublicNotes = len(public)
 		}
-		if b.CacheDir == "" {
+		// A Kindle/staged AZW3 counts as a built artifact even when its source
+		// cache directory is gone: the file can still carry an older inline
+		// notes appendix, so it must be allowed to become out of sync.
+		localArtifact := b.Shelf != ""
+		if !localArtifact && b.Staged != "" {
+			if info, err := os.Stat(b.Staged); err == nil && !info.IsDir() && info.Size() > 0 {
+				localArtifact = true
+			}
+		}
+		if b.CacheDir == "" && !localArtifact {
 			// Nothing has been built for this book yet, so cached note counts
 			// are not a rebuild signal. Treat them as the baseline to avoid
 			// bogus red dots / queue entries after --public-notes fills caches.
 			b.LocalNotes, b.LocalPublicNotes = b.WereadNotes, b.PublicNotes
 		}
 		b.NotesOutOfSync = b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes
-		if b.NotesOutOfSync && b.CacheDir != "" {
+		if b.NotesOutOfSync && (b.CacheDir != "" || localArtifact) {
 			// Inline notes require rebuilding the annotated main book.
 			b.Stale = true
 			if b.Status == "" || b.Status == "已入书架" || b.Status == "已转换待复制" {
@@ -387,6 +396,17 @@ func (a *App) writeNoteCounts(dir string, b *model.Book) {
 	meta["my_notes"] = mine
 	meta["public_notes"] = public
 	_ = state.Save(filepath.Join(dir, "metadata.json"), meta)
+}
+
+// stagedReady reports whether a staged AZW3 is a real, non-empty file. An
+// interrupted conversion can leave a zero-byte file that os.Stat alone would
+// happily accept and later copy to the Kindle.
+func stagedReady(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 // generatedByCurrent reports whether the download directory was produced by
@@ -574,7 +594,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 		return fmt.Errorf("未检测到 Kindle")
 	}
 	if b.EPUBPath == "" {
-		if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+		if stagedReady(b.Staged) && !b.Stale {
 			if err := convert.CopyBookToShelf(b, root); err != nil {
 				return err
 			}
@@ -609,7 +629,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 // AZW3 in the staging directory.
 func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	if b.EPUBPath == "" {
-		if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+		if stagedReady(b.Staged) && !b.Stale {
 			_, _ = a.BuildNotesBook(ctx, b, nil)
 			return nil
 		}
@@ -628,7 +648,7 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	// after the build would advance the metadata baseline below without the
 	// converted book containing those notes.
 	dir := filepath.Dir(b.EPUBPath)
-	if _, err := os.Stat(b.Staged); err == nil && !b.Stale {
+	if stagedReady(b.Staged) && !b.Stale {
 		_, _ = a.BuildNotesBook(ctx, b, nil)
 		a.removeIntermediateEPUB(b)
 		a.writeNoteCounts(dir, b)
@@ -660,10 +680,33 @@ func (a *App) DeleteKOReader(b *model.Book) error {
 	return nil
 }
 
-// DeleteKindle removes the shelf AZW3 and its .sdr directory.
+// DeleteKindle removes the shelf AZW3, its .sdr directory, and the local
+// offline copies (the staged AZW3 and the companion notes book). Removing the
+// staged file too is what makes the card's AZW3 indicator go gray immediately
+// instead of still reporting an offline copy that the user asked to delete.
 func (a *App) DeleteKindle(b *model.Book) error {
+	// Remove the local offline copy first. It is the most likely removal to
+	// fail (Windows locks/AV), and failing after the device AZW3 and .sdr are
+	// already gone would report a total failure while the reading position
+	// had been irreversibly destroyed.
+	staged := b.Staged
+	if staged == "" && b.BookID != "" {
+		// Not every catalog path fills Staged (eg. an adopted remote entry);
+		// the staging convention is still <stage>/<bookID>.azw3.
+		staged = filepath.Join(a.Paths.StageDir, b.BookID+".azw3")
+	}
+	if staged != "" {
+		if err := os.Remove(staged); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("删除本地 AZW3 失败: %w", err)
+		}
+	}
 	if b.Shelf != "" {
-		_ = os.Remove(b.Shelf)
+		// The main AZW3 must really disappear before the catalog is told it
+		// did: a locked/read-only mount used to report success and then the
+		// next scan restored the green icon.
+		if err := os.Remove(b.Shelf); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("删除 Kindle 文件失败: %w", err)
+		}
 		sidecar := filepath.Join(filepath.Dir(b.Shelf), strings.TrimSuffix(filepath.Base(b.Shelf), filepath.Ext(b.Shelf))+".sdr")
 		_ = os.RemoveAll(sidecar)
 		notesShelf := filepath.Join(filepath.Dir(b.Shelf), convert.FatName(b.Title+" - 读书笔记")+".azw3")
@@ -672,10 +715,16 @@ func (a *App) DeleteKindle(b *model.Book) error {
 	}
 	_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
 	b.Shelf = ""
-	b.Status = "已转换待复制"
+	b.Staged = ""
+	if b.EPUBPath != "" {
+		b.Status = "待转换"
+	} else {
+		b.Status = "未下载"
+	}
 	if books, ok := a.State["books"].(map[string]any); ok {
 		if entry, ok := books[b.BookID].(map[string]any); ok {
 			entry["shelf_size"] = nil
+			entry["azw3_size"] = nil
 		}
 	}
 	return a.SaveState()
@@ -960,16 +1009,32 @@ func (a *App) StartLogin() (*omni.LoginSession, error) {
 
 // Cover returns a cached cover image, downloading it with the authenticated
 // WeRead session on first use. Non-WeRead hosts never receive the cookie jar.
+// An exact URL cache hit avoids the network; per-book fallbacks (legacy Python
+// PNG, an older URL) are only used when the current URL cannot be fetched, so
+// a changed cover URL is not masked by a stale file. They also keep covers
+// working offline or while logged out.
 func (a *App) Cover(ctx context.Context, b *model.Book) ([]byte, error) {
+	if b == nil {
+		return nil, fmt.Errorf("无封面")
+	}
+	if data, ok := a.exactCachedCover(b); ok {
+		return data, nil
+	}
+	if b.CoverURL == "" {
+		if data, ok := a.fallbackCachedCover(b); ok {
+			return data, nil
+		}
+		return nil, fmt.Errorf("无封面")
+	}
 	session := a.session()
-	if b.CoverURL == "" || session == nil {
+	if session == nil {
+		if data, ok := a.fallbackCachedCover(b); ok {
+			return data, nil
+		}
 		return nil, fmt.Errorf("无封面")
 	}
 	sum := sha1.Sum([]byte(b.CoverURL))
 	cache := filepath.Join(a.Paths.StateDir, "covers", b.BookID+"-"+hex.EncodeToString(sum[:6])+".img")
-	if data, err := os.ReadFile(cache); err == nil && len(data) > 0 {
-		return data, nil
-	}
 	type result struct {
 		data []byte
 		err  error
@@ -985,11 +1050,17 @@ func (a *App) Cover(ctx context.Context, b *model.Book) ([]byte, error) {
 		return nil, ctx.Err()
 	case r := <-ch:
 		if r.err != nil {
+			if data, ok := a.fallbackCachedCover(b); ok {
+				return data, nil
+			}
 			return nil, r.err
 		}
 		data = r.data
 	}
-	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
+	if !isImageBytes(data) {
+		if data, ok := a.fallbackCachedCover(b); ok {
+			return data, nil
+		}
 		return nil, fmt.Errorf("封面不是图片")
 	}
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
@@ -999,6 +1070,52 @@ func (a *App) Cover(ctx context.Context, b *model.Book) ([]byte, error) {
 		}
 	}
 	return data, nil
+}
+
+// exactCachedCover is the fast path for the cover URL currently in the
+// catalog. It must not fall back to older URLs: that would hide a changed
+// cover from the network fetch below.
+func (a *App) exactCachedCover(b *model.Book) ([]byte, bool) {
+	if b == nil || b.CoverURL == "" {
+		return nil, false
+	}
+	sum := sha1.Sum([]byte(b.CoverURL))
+	exact := filepath.Join(a.Paths.StateDir, "covers", b.BookID+"-"+hex.EncodeToString(sum[:6])+".img")
+	if data, err := os.ReadFile(exact); err == nil && isImageBytes(data) {
+		return data, true
+	}
+	return nil, false
+}
+
+// fallbackCachedCover finds a usable on-disk cover for b when the current URL
+// is unavailable: the legacy Python PNG (covers/<bookID>.png) or any earlier
+// URL-hashed copy for the same book.
+func (a *App) fallbackCachedCover(b *model.Book) ([]byte, bool) {
+	if b == nil || b.BookID == "" {
+		return nil, false
+	}
+	dir := filepath.Join(a.Paths.StateDir, "covers")
+	if data, err := os.ReadFile(filepath.Join(dir, b.BookID+".png")); err == nil && isImageBytes(data) {
+		return data, true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, false
+	}
+	prefix := b.BookID + "-"
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".img") {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, entry.Name())); err == nil && isImageBytes(data) {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+func isImageBytes(data []byte) bool {
+	return len(data) > 0 && strings.HasPrefix(http.DetectContentType(data), "image/")
 }
 
 // Login returns the streaming login helper; tests can replace it.

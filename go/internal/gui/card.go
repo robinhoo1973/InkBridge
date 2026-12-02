@@ -30,7 +30,6 @@ type bookCard struct {
 	coverText         *canvas.Text
 	coverTitle        *canvas.Text
 	placeholder       fyne.CanvasObject
-	dotOverlay        *fyne.Container
 	dot               *dotButton
 	bg                *canvas.Rectangle
 	title             *widget.Label
@@ -87,18 +86,13 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	dotBtn.a11y = "有更新，强制更新《" + b.Title + "》"
 	dotBtn.tip.bind(tip, updateDotHoverText())
 	c.dot = dotBtn
-	dot := container.NewGridWrap(fyne.NewSize(dotHitSize, dotHitSize), dotBtn)
-	c.dotOverlay = container.NewVBox(
-		container.NewPadded(container.NewHBox(layout.NewSpacer(), dot)),
-		layout.NewSpacer(),
-	)
 	if !needsUpdate(b) {
-		c.dotOverlay.Hide()
+		c.dot.Hide()
 	}
-	// Keep the cover at its intended 2:3 aspect. A bare Stack inside the
-	// full-width card VBox would stretch the placeholder to the cell width.
-	coverBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(112, 150),
-		container.NewStack(c.placeholder, c.cover, c.dotOverlay)))
+	// The update dot's center sits exactly on the cover's top-right corner:
+	// only its lower-left quadrant overlaps the cover, the rest stays outside
+	// the cover (and clear of the title/action rows).
+	coverBox := newCoverDotBox(container.NewStack(c.placeholder, c.cover), c.dot)
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
@@ -146,6 +140,59 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	return c
 }
 
+const (
+	cardCoverWidth  = 112
+	cardCoverHeight = 150
+)
+
+// coverDotBox is the cover plus the red update dot. The dot's center is
+// pinned to the cover's top-right corner, so only its lower-left quadrant
+// overlaps the cover; the other three quadrants render outside the cover.
+// The box carries an extra half-dot of height so the whole hit target stays
+// inside the widget bounds and remains clickable.
+type coverDotBox struct {
+	widget.BaseWidget
+	cover fyne.CanvasObject
+	dot   fyne.CanvasObject
+}
+
+func newCoverDotBox(cover, dot fyne.CanvasObject) *coverDotBox {
+	b := &coverDotBox{cover: cover, dot: dot}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *coverDotBox) CreateRenderer() fyne.WidgetRenderer {
+	return &coverDotRenderer{box: b, objects: []fyne.CanvasObject{b.cover, b.dot}}
+}
+
+type coverDotRenderer struct {
+	box     *coverDotBox
+	objects []fyne.CanvasObject
+}
+
+func (r *coverDotRenderer) Layout(size fyne.Size) {
+	coverW, coverH := float32(cardCoverWidth), float32(cardCoverHeight)
+	half := float32(dotHitSize) / 2
+	x := (size.Width - coverW) / 2
+	r.box.cover.Resize(fyne.NewSize(coverW, coverH))
+	r.box.cover.Move(fyne.NewPos(x, half))
+	r.box.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
+	r.box.dot.Move(fyne.NewPos(x+coverW-half, 0))
+}
+
+func (r *coverDotRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(cardCoverWidth, cardCoverHeight+dotHitSize/2)
+}
+
+func (r *coverDotRenderer) Refresh() {
+	r.box.cover.Refresh()
+	r.box.dot.Refresh()
+}
+
+func (r *coverDotRenderer) Objects() []fyne.CanvasObject { return r.objects }
+func (r *coverDotRenderer) Destroy()                     {}
+
 func cardHoverText(b *model.Book) string {
 	if b == nil || strings.TrimSpace(b.Title) == "" {
 		return "双击查看详情；友/我打开分区"
@@ -157,12 +204,13 @@ func azw3HoverText(b *model.Book) string {
 	switch {
 	case b == nil:
 		return "AZW3：下载、转换并推送到 Kindle"
-	case b.Shelf != "" && !b.Stale:
-		return "AZW3：已推送到 Kindle；点击可删除"
-	case b.Shelf != "":
-		return "AZW3：Kindle 文件有更新；点击重新推送"
+	case b.Shelf != "" && shelfReady(b.Shelf):
+		return "AZW3：Kindle 上有文件；点击确认删除"
 	case hasLocal(b):
 		return "AZW3：已生成；点击推送到 Kindle"
+	case b.Shelf != "":
+		// Truncated or externally removed device file; the click rebuilds it.
+		return "AZW3：Kindle 文件不可用；点击重新推送"
 	default:
 		return "AZW3：下载、转换并推送到 Kindle；队列中点击可取消"
 	}
@@ -202,15 +250,27 @@ func hasLocal(b *model.Book) bool {
 	if b == nil {
 		return false
 	}
-	if b.Shelf != "" {
+	if b.Shelf != "" && shelfReady(b.Shelf) {
 		return true
 	}
+	// A stale Shelf snapshot must not hide a valid staged copy: fall through
+	// to the staging check when the device file is missing or zero-byte.
 	if b.Staged == "" {
 		return false
 	}
 	info, err := os.Stat(b.Staged)
 	// An interrupted conversion or external tool can leave a zero-byte file;
 	// never advertise (or later copy) an empty AZW3 as a real local book.
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// shelfReady reports whether path names a usable, non-empty file. Shelf paths
+// are catalog snapshots, so every click/tooltip decision re-checks the file.
+func shelfReady(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
 	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
@@ -426,9 +486,9 @@ func (c *bookCard) refreshCounts() {
 	}
 	c.mineCount.SetDot(mineDot, c.book.WereadNotes != c.book.LocalNotes)
 	if needsUpdate(c.book) {
-		c.dotOverlay.Show()
+		c.dot.Show()
 	} else {
-		c.dotOverlay.Hide()
+		c.dot.Hide()
 	}
 	// Count widths change after a sync ("我9" -> "我99+"). The badge grows,
 	// so the action HBox must lay out again or the last glyph is clipped.

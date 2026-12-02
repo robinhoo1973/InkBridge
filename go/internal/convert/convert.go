@@ -178,7 +178,9 @@ func ConvertAndCopy(ctx context.Context, b *model.Book, root string, stateData m
 	if b.Status == "已入书架" && !b.Stale {
 		return nil
 	}
-	if _, err := os.Stat(b.Staged); err != nil || b.Stale {
+	// A zero-byte staged file is an interrupted conversion, not a cache hit:
+	// re-convert it instead of copying an empty AZW3 to the Kindle.
+	if info, err := os.Stat(b.Staged); err != nil || b.Stale || info.IsDir() || info.Size() == 0 {
 		if err := ConvertBook(ctx, b); err != nil {
 			return err
 		}
