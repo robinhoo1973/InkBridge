@@ -64,7 +64,7 @@ func (a *App) KindleProgressPlan(ctx context.Context, b *model.Book) (*KindlePro
 	if err != nil {
 		return nil, fmt.Errorf("读取微信读书章节失败: %w", err)
 	}
-	uid, chapterIdx, err := matchCloudChapter(mapped, chapters)
+	uid, chapterIdx, err := matchCloudChapter(mapped, chapters, len(idx.Chapters))
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +110,9 @@ func (a *App) PushKindleProgress(ctx context.Context, b *model.Book, confirm boo
 	if session == nil {
 		return nil, fmt.Errorf("微信读书登录态不可用，请先扫码登录")
 	}
+	// The mapper already extracted the text near the Kindle position; attach
+	// it to the write state or the /web/book/read payload always sends sm:"".
+	plan.WriteState.Summary = plan.Mapped.Summary
 	if err := session.WriteCloudProgress(b.BookID, plan.Target, plan.WriteState, true); err != nil {
 		return plan, err
 	}
@@ -146,23 +149,37 @@ func (a *App) bookIndex(b *model.Book) (*epub.Index, error) {
 	return nil, fmt.Errorf("缺少《%s》的章节索引，请先重新转换该书", b.Title)
 }
 
-func matchCloudChapter(m kindle.MappedProgress, chapters []map[string]any) (int, int, error) {
+func matchCloudChapter(m kindle.MappedProgress, chapters []map[string]any, epubChapters int) (int, int, error) {
 	if len(chapters) == 0 {
 		return 0, 0, fmt.Errorf("微信读书章节为空")
 	}
+	// The EPUB is generated from the same WeRead chapter list, so equal
+	// lengths mean an EPUB index maps 1:1 onto the cloud list. A different
+	// count means the builder skipped failed chapters; using the EPUB index
+	// as a cloud index would then silently write a different chapter, so only
+	// an unambiguous title match is accepted in that case.
+	aligned := epubChapters > 0 && epubChapters == len(chapters)
 	want := util.NormTitle(m.ChapterTitle)
+	var matches []int
 	for i, ch := range chapters {
-		title := firstChapterTitle(ch)
-		if want != "" && util.NormTitle(title) == want {
-			if uid := chapterUID(ch); uid > 0 {
-				return uid, i, nil
-			}
+		if want == "" || util.NormTitle(firstChapterTitle(ch)) != want {
+			continue
+		}
+		if chapterUID(ch) > 0 {
+			matches = append(matches, i)
 		}
 	}
-	if m.ChapterIndex >= 0 && m.ChapterIndex < len(chapters) {
+	if len(matches) == 1 {
+		i := matches[0]
+		return chapterUID(chapters[i]), i, nil
+	}
+	if aligned && m.ChapterIndex >= 0 && m.ChapterIndex < len(chapters) {
 		if uid := chapterUID(chapters[m.ChapterIndex]); uid > 0 {
 			return uid, m.ChapterIndex, nil
 		}
+	}
+	if len(matches) > 1 {
+		return 0, 0, fmt.Errorf("微信读书章节标题不唯一，无法安全定位: %s", m.ChapterTitle)
 	}
 	return 0, 0, fmt.Errorf("无法匹配微信读书章节: %s", m.ChapterTitle)
 }

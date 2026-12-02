@@ -400,7 +400,7 @@ func (p *detailPanel) customTitlebarActive() bool {
 func (p *detailPanel) disableWorkspace() {
 	p.workspaceDisabled = p.workspaceDisabled[:0]
 	p.workspacePrev = p.workspacePrev[:0]
-	for _, w := range []fyne.Disableable{p.u.search, p.u.notesBtn, p.u.refreshBtn, p.u.progressBtn, p.u.detailBtn} {
+	for _, w := range []fyne.Disableable{p.u.search, p.u.notesBtn, p.u.refreshBtn, p.u.progressBtn, p.u.queueBtn, p.u.detailBtn} {
 		if w == nil {
 			continue
 		}
@@ -419,10 +419,10 @@ func (p *detailPanel) disableWorkspace() {
 }
 
 func (p *detailPanel) restoreWorkspace() {
-	var notesBtn, refreshBtn fyne.Disableable
+	var notesBtn, refreshBtn, progressBtn, queueBtn fyne.Disableable
 	queueBusy := false
 	if p.u != nil {
-		notesBtn, refreshBtn = p.u.notesBtn, p.u.refreshBtn
+		notesBtn, refreshBtn, progressBtn, queueBtn = p.u.notesBtn, p.u.refreshBtn, p.u.progressBtn, p.u.queueBtn
 		p.u.jobsMu.Lock()
 		queueBusy = p.u.active != nil || len(p.u.queued) > 0
 		p.u.jobsMu.Unlock()
@@ -431,14 +431,32 @@ func (p *detailPanel) restoreWorkspace() {
 		if w == nil {
 			continue
 		}
-		// 笔记同步/刷新 are owned by setBusy. Re-apply the queue's current
-		// state instead of the snapshot taken when the sheet opened, or a job
-		// that finished behind the sheet can leave the toolbar stuck disabled.
+		// 笔记同步/刷新/同步进度 are owned by setBusy (and progress also
+		// needs a selection). Re-apply their live state instead of the
+		// snapshot taken when the sheet opened, or a job that finished behind
+		// the sheet can leave a button stuck disabled.
 		if w == notesBtn || w == refreshBtn {
 			if queueBusy {
 				w.Disable()
 			} else {
 				w.Enable()
+			}
+			continue
+		}
+		if w == progressBtn {
+			if queueBusy || p.u.selected == nil {
+				w.Disable()
+			} else {
+				w.Enable()
+			}
+			continue
+		}
+		if w == queueBtn {
+			// The queue view is only meaningful while a task exists.
+			if queueBusy {
+				w.Enable()
+			} else {
+				w.Disable()
 			}
 			continue
 		}
@@ -545,9 +563,21 @@ func (p *detailPanel) load(gen int64, b *model.Book) {
 		// baseline (Catalog does the same), so only built books can become
 		// out of sync here.
 		if b.CacheDir != "" {
-			b.WereadNotes = len(anns)
-			b.PublicNotes = len(public)
-			p.u.updateBookDisplay(b)
+			// Do not turn a failed cache read into a count of zero: that would
+			// mark a correctly built book 有更新 and trigger a pointless
+			// rebuild. Only a successfully read cache updates its counter.
+			changed := false
+			if annErr == nil {
+				b.WereadNotes = len(anns)
+				changed = true
+			}
+			if pubErr == nil {
+				b.PublicNotes = len(public)
+				changed = true
+			}
+			if changed {
+				p.u.updateBookDisplay(b)
+			}
 		}
 		p.renderOverview()
 		p.renderMine()
@@ -641,20 +671,19 @@ func (p *detailPanel) updateHeader() {
 	p.author.SetText(author)
 	p.updateChips()
 	p.updateSegments()
-	if b.CoverURL != "" {
-		gen := p.gen.Load()
-		b := b
-		p.u.loadCover(b, func(img image.Image) {
-			if p.gen.Load() != gen || p.book != b {
-				return
-			}
-			p.cover.Image = img
-			p.cover.Show()
-			p.coverBg.Hide()
-			p.coverTxt.Hide()
-			p.cover.Refresh()
-		})
-	}
+	// loadCover also resolves disk-only covers (legacy cache) for books whose
+	// metadata lost the URL, so do not gate the detail cover on CoverURL.
+	gen := p.gen.Load()
+	p.u.loadCover(b, func(img image.Image) {
+		if p.gen.Load() != gen || p.book != b {
+			return
+		}
+		p.cover.Image = img
+		p.cover.Show()
+		p.coverBg.Hide()
+		p.coverTxt.Hide()
+		p.cover.Refresh()
+	})
 }
 
 func (p *detailPanel) updateChips() {
@@ -685,7 +714,9 @@ func (p *detailPanel) updateChips() {
 		statusColor = successAccent(dark)
 	}
 	objs = append(objs, detailPill(status, statusColor, darkTint(statusColor)))
-	if b.ReadingProgress > 0 {
+	// ReadingUpdated > 0 means a real 0% record exists; do not hide it as
+	// "never read" just because the percentage is zero.
+	if b.ReadingProgress > 0 || b.ReadingUpdated > 0 {
 		objs = append(objs, detailPill(fmt.Sprintf("进度 %d%%", b.ReadingProgress), neutralAccent(dark), darkTint(neutralAccent(dark))))
 	}
 	if b.Format != "" {

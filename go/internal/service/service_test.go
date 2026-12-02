@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,7 +96,14 @@ func TestDeleteKindleClearsState(t *testing.T) {
 	if err := os.MkdirAll(sidecar, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	book := &model.Book{BookID: "b1", Title: "测试", Shelf: shelf}
+	staged := filepath.Join(app.Paths.StageDir, "b1.azw3")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	book := &model.Book{BookID: "b1", Title: "测试", Shelf: shelf, Staged: staged}
 	if err := app.DeleteKindle(book); err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +113,35 @@ func TestDeleteKindleClearsState(t *testing.T) {
 	if _, err := os.Stat(sidecar); !os.IsNotExist(err) {
 		t.Fatal("shelf sidecar was not deleted")
 	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Fatal("staged AZW3 was not deleted")
+	}
 	books := app.State["books"].(map[string]any)
 	entry := books["b1"].(map[string]any)
 	if entry["shelf_size"] != nil {
 		t.Fatalf("shelf_size = %#v, want nil", entry["shelf_size"])
+	}
+	if entry["azw3_size"] != nil {
+		t.Fatalf("azw3_size = %#v, want nil", entry["azw3_size"])
+	}
+}
+
+func TestCoverReadsLegacyCacheWithoutSession(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	dir := filepath.Join(app.Paths.StateDir, "covers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("\x89PNG\r\n\x1a\nlegacy-cover")
+	if err := os.WriteFile(filepath.Join(dir, "b1.png"), want, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.Cover(context.Background(), &model.Book{BookID: "b1"})
+	if err != nil {
+		t.Fatalf("legacy cover cache not used: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatal("legacy cover bytes changed")
 	}
 }
 

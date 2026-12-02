@@ -73,6 +73,11 @@ func (u *ui) tooltipManager() *tooltipManager {
 	}
 	m := newTooltipManager(parent, u.catalogScroll, tooltipDelay)
 	m.blocked = func() bool {
+		// Full-window overlays cover the catalog: never float a stale card
+		// tooltip over the login/QR screen.
+		if u.loginOverlay != nil && u.loginOverlay.Visible() {
+			return true
+		}
 		if u.detail == nil {
 			return false
 		}
@@ -376,7 +381,14 @@ func (h *hoverTip) setText(text string) {
 	if h == nil {
 		return
 	}
+	previous := h.text
 	h.text = text
+	// If this hover's text is the one currently displayed, update the visible
+	// bubble too. Otherwise a job finishing under the pointer would leave a
+	// stale "点击确认删除" hint even though the click now re-pushes.
+	if h.manager != nil && previous != text && h.manager.text == previous {
+		h.manager.Set(text)
+	}
 }
 
 func (h *hoverTip) in(ev *desktop.MouseEvent) {

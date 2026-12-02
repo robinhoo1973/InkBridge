@@ -94,6 +94,9 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 		t.Fatal("UI was not built")
 	}
 	root := u.svc.RootPath()
+	if err := os.WriteFile(filepath.Join(root, "documents", "三体.azw3"), []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	books := []*model.Book{
 		{
 			BookID: "b1", Title: "三体", Author: "刘慈欣", Status: "已转换",
@@ -340,6 +343,24 @@ func TestCoverGridFillsWidth(t *testing.T) {
 	}
 }
 
+func TestCoverDotCenterPinnedToCoverCorner(t *testing.T) {
+	cover := canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
+	dot := newDotButton(color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}, nil)
+	box := newCoverDotBox(cover, dot)
+	r := box.CreateRenderer()
+	r.Layout(fyne.NewSize(160, cardCoverHeight+dotHitSize/2))
+	wantX := cover.Position().X + cover.Size().Width
+	wantY := cover.Position().Y
+	gotX := dot.Position().X + dot.Size().Width/2
+	gotY := dot.Position().Y + dot.Size().Height/2
+	if gotX != wantX || gotY != wantY {
+		t.Fatalf("dot center = (%v,%v), cover corner = (%v,%v)", gotX, gotY, wantX, wantY)
+	}
+	if dotVisualDim <= 10 {
+		t.Fatalf("update dot not visibly larger: %v", dotVisualDim)
+	}
+}
+
 func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
 	layout := &coverGridLayout{minWidth: 148, height: 264, gap: 8}
 	objects := make([]fyne.CanvasObject, 8)
@@ -355,11 +376,11 @@ func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
 func TestCardUpdateDotOnlyForStaleBooks(t *testing.T) {
 	u := newTestUI(t)
 	stale := newBookCard(u, &model.Book{BookID: "b1", Title: "旧缓存", Stale: true})
-	if !stale.dotOverlay.Visible() {
+	if !stale.dot.Visible() {
 		t.Fatal("stale book has no update dot")
 	}
 	current := newBookCard(u, &model.Book{BookID: "b2", Title: "当前缓存"})
-	if current.dotOverlay.Visible() {
+	if current.dot.Visible() {
 		t.Fatal("current book shows update dot")
 	}
 	if !needsUpdate(&model.Book{Status: "有更新"}) {
@@ -433,7 +454,7 @@ func TestBadgeDotsFollowCountDirection(t *testing.T) {
 	cloudMore := newBookCard(u, &model.Book{
 		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
 	})
-	if !cloudMore.dotOverlay.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
+	if !cloudMore.dot.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
 		t.Fatal("mismatch dots missing")
 	}
 	if cloudMore.mineCount.dot.FillColor != red || cloudMore.friendCount.dot.FillColor != red {
@@ -442,7 +463,7 @@ func TestBadgeDotsFollowCountDirection(t *testing.T) {
 	localMore := newBookCard(u, &model.Book{
 		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
 	})
-	if !localMore.dotOverlay.Visible() || !localMore.mineCount.dot.Visible() {
+	if !localMore.dot.Visible() || !localMore.mineCount.dot.Visible() {
 		t.Fatal("any mismatch must show cover red dot and own blue dot")
 	}
 	if localMore.mineCount.dot.FillColor != blue {

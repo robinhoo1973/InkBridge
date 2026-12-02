@@ -76,6 +76,11 @@ func (s *Session) SetHTTPClient(c *http.Client) { s.client = c }
 // Asset downloads an image/resource. Third-party hosts never receive the
 // WeRead cookie jar; only weread.qq.com uses the authenticated session.
 func (s *Session) Asset(rawURL, referer string) ([]byte, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if strings.HasPrefix(rawURL, "//") {
+		// Some cover entries are protocol-relative; default to HTTPS.
+		rawURL = "https:" + rawURL
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -94,7 +99,10 @@ func (s *Session) Asset(rawURL, referer string) ([]byte, error) {
 	}
 	req.Header.Set("User-Agent", UA)
 	req.Header.Set("Referer", referer)
-	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+	// Ask for formats the GUI/EPUB writer can actually decode. AVIF is not
+	// supported by either and would otherwise be cached/linked as a broken
+	// image; the explicit list still lets CDNs pick WebP where available.
+	req.Header.Set("Accept", "image/webp,image/png,image/jpeg,image/gif,image/bmp,image/*;q=0.8")
 	resp, err := s.do(req)
 	if err != nil {
 		return nil, err

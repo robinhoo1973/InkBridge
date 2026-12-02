@@ -410,7 +410,7 @@ func tuiBookDetail(item tui.Item) string {
 		}
 		sb.WriteString("转换暂存：" + b.Staged + exists + "\n")
 	}
-	if b.ReadingProgress > 0 {
+	if b.ReadingProgress > 0 || b.ReadingUpdated > 0 {
 		sb.WriteString(fmt.Sprintf("微信读书进度：%d%%\n", b.ReadingProgress))
 	}
 	sb.WriteString(fmt.Sprintf("\nKindle 笔记：%d 条，新增 %d 条\n", b.NotesCount, len(b.NewNotes)))

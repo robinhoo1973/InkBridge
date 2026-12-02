@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Kindle reader-data-store (.azw3f/.azw3r) parser. The format is a small
@@ -230,6 +231,12 @@ func ReadKindlePosition(bookPath string) (int64, error) {
 	if err != nil || len(files) == 0 {
 		return 0, fmt.Errorf("Kindle 尚未记录该书的阅读位置")
 	}
+	// A .sdr can hold both .azw3f and .azw3r. The old code returned the first
+	// lpr it saw and kept the last fpr, so an older sidecar could win. Pick
+	// the lpr from the newest file; fall back to the furthest fpr.
+	var last int64
+	var lastMod time.Time
+	haveLast := false
 	var furthest int64
 	var haveFurthest bool
 	for _, file := range files {
@@ -241,12 +248,21 @@ func ReadKindlePosition(bookPath string) (int64, error) {
 		if err != nil {
 			continue
 		}
-		if pos, ok := krdsPosition(findKRDSObject(root, "lpr")); ok {
-			return pos, nil
+		mod := time.Time{}
+		if info, statErr := os.Stat(file); statErr == nil {
+			mod = info.ModTime()
 		}
-		if pos, ok := krdsPosition(findKRDSObject(root, "fpr")); ok {
+		if pos, ok := krdsPosition(findKRDSObject(root, "lpr")); ok {
+			if !haveLast || mod.After(lastMod) {
+				last, lastMod, haveLast = pos, mod, true
+			}
+		}
+		if pos, ok := krdsPosition(findKRDSObject(root, "fpr")); ok && (!haveFurthest || pos > furthest) {
 			furthest, haveFurthest = pos, true
 		}
+	}
+	if haveLast {
+		return last, nil
 	}
 	if haveFurthest {
 		return furthest, nil

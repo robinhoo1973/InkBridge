@@ -233,6 +233,34 @@ func (t *tapLabel) Cursor() desktop.Cursor {
 	return desktop.DefaultCursor
 }
 
+// doubleTapArea is an invisible surface that forwards double clicks. The
+// status bar uses it so double-clicking the status text opens the detailed
+// download queue without adding another visible control.
+type doubleTapArea struct {
+	widget.BaseWidget
+	onDouble func()
+}
+
+func newDoubleTapArea(onDouble func()) *doubleTapArea {
+	d := &doubleTapArea{onDouble: onDouble}
+	d.ExtendBaseWidget(d)
+	return d
+}
+
+func (d *doubleTapArea) CreateRenderer() fyne.WidgetRenderer {
+	r := canvas.NewRectangle(color.Transparent)
+	r.SetMinSize(fyne.NewSize(1, 18))
+	return widget.NewSimpleRenderer(r)
+}
+
+func (d *doubleTapArea) DoubleTapped(*fyne.PointEvent) {
+	if d.onDouble != nil {
+		d.onDouble()
+	}
+}
+
+func (d *doubleTapArea) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
 // dotButton is a small tappable status dot. It is deliberately not a themed
 // button so the cover badge stays compact.
 type dotButton struct {
@@ -288,8 +316,11 @@ type dotRenderer struct {
 }
 
 const (
-	dotHitSize   = 20
-	dotVisualDim = 10
+	// The cover update dot is visibly larger than a status dot: its center is
+	// pinned to the cover's top-right corner, so half of it sits outside the
+	// cover. dotHitSize is the tappable square, dotVisualDim the circle.
+	dotHitSize   = 28
+	dotVisualDim = 20
 )
 
 func (r *dotRenderer) Layout(size fyne.Size) {
