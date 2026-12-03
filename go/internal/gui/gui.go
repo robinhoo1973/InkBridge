@@ -1227,7 +1227,12 @@ func (u *ui) enqueue(b *model.Book, target, verb string) {
 		cancel()
 		return
 	}
-	u.queued = append(u.queued, j)
+	if target == "delete-kindle" {
+		// Deletion is local and user-initiated; run it before queued syncs.
+		u.queued = append([]*job{j}, u.queued...)
+	} else {
+		u.queued = append(u.queued, j)
+	}
 	start := !u.worker
 	if start {
 		u.worker = true
@@ -1238,6 +1243,8 @@ func (u *ui) enqueue(b *model.Book, target, verb string) {
 	if start {
 		u.setStatus("《%s》%s", b.Title, verb)
 		u.setBusy(true)
+	} else if target == "delete-kindle" {
+		u.setStatus("删除已优先排队，当前任务完成后立即执行：《%s》", b.Title)
 	} else {
 		u.setStatus("已加入队列（%d 项）：《%s》%s", remaining, b.Title, verb)
 	}
@@ -1745,7 +1752,13 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if b == nil {
 		return syncPlan{}, false
 	}
-	// A book pulled from the shelf has never run a public-notes fetch; its
+	// Sync only books that exist locally. Pulling notes/rebuilding an
+	// undownloaded shelf book is surprising and can fail on a missing cache;
+	// it will enter the plan once downloaded.
+	if !b.LocalAZW3 && b.CacheDir == "" && b.EPUBPath == "" && b.Shelf == "" && b.Staged == "" {
+		return syncPlan{}, false
+	}
+	// A locally present book may never have run a public-notes fetch; its
 	// zero counts must not make sync skip it forever.
 	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes ||
 		b.WereadNotes > b.LocalNotes || (b.InWeRead && !b.PublicCached)
@@ -2154,7 +2167,6 @@ func qrImage(lines []string) image.Image {
 func (u *ui) pollUSB() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	notified := false
 	for range ticker.C {
 		u.jobsMu.Lock()
 		closed := u.closed
@@ -2165,7 +2177,6 @@ func (u *ui) pollUSB() {
 		if root := u.svc.RootPath(); root != "" {
 			if _, err := os.Stat(filepath.Join(root, "documents")); err != nil {
 				u.svc.SetRoot("")
-				notified = false
 				u.jobsMu.Lock()
 				u.mountWarn = false
 				u.jobsMu.Unlock()
@@ -2187,12 +2198,10 @@ func (u *ui) pollUSB() {
 			}
 			u.svc.AttachKindle(root, false)
 			fyne.Do(u.updateDeviceChip)
+			// Connection is already visible in the status bar and the Kindle
+			// icon; do not pop a dialog with the mount path.
 			u.setStatus("已连接 Kindle：%s", root)
 			u.refreshCatalog(true)
-			if !notified {
-				notified = true
-				fyne.Do(func() { dialog.ShowInformation("Kindle 已连接", root, u.win) })
-			}
 			continue
 		}
 		u.jobsMu.Lock()

@@ -183,6 +183,37 @@ func EnsureMounted() (string, bool, error) {
 	return target, true, nil
 }
 
+// EnsureWritable repairs an explicitly supplied root that was mounted by a
+// file manager or sudo without uid/gid mapping. Such vfat mounts look present
+// but every delete/sync fails with EACCES. Only the actual Kindle mount is
+// touched; a custom test/cache directory is left alone.
+func EnsureWritable(root string) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	probe := filepath.Join(root, "documents")
+	if writable(probe) {
+		return nil
+	}
+	if info, err := os.Stat(probe); err != nil || !info.IsDir() {
+		return nil
+	}
+	part, ok := FindPartition()
+	if !ok || filepath.Clean(part.Mount) != filepath.Clean(root) || part.Dev == "" {
+		return nil
+	}
+	if err := runSudo("umount", root); err != nil {
+		return fmt.Errorf("Kindle 挂载点不可写，卸载失败: %w", err)
+	}
+	if err := runSudo("mount", "-o", "uid="+fmt.Sprint(uid())+",gid="+fmt.Sprint(gid())+",iocharset=utf8", part.Dev, root); err != nil {
+		return fmt.Errorf("Kindle 挂载点不可写，重挂载失败: %w", err)
+	}
+	if !writable(probe) {
+		return fmt.Errorf("Kindle 挂载点仍不可写: %s", root)
+	}
+	return nil
+}
+
 // Unmount mirrors unmount, best effort.
 func Unmount(root string) {
 	switch runtime.GOOS {

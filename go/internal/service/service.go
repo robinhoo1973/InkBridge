@@ -77,6 +77,9 @@ func Open(opts Options) (*App, error) {
 		if err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("根目录不存在: %s", opts.Root)
 		}
+		if err := kindle.EnsureWritable(opts.Root); err != nil {
+			return nil, err
+		}
 		app.Root = opts.Root
 	} else if opts.Mount {
 		if root, mounted, err := kindle.EnsureMounted(); err == nil {
