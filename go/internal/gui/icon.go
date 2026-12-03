@@ -29,21 +29,22 @@ var (
 // statusIcon draws the small white glyph inside the WeRead/Kindle status
 // chips. The chip fill carries the connected (brand color) or disconnected
 // (gray) state, so the glyph stays white for contrast in both states.
-func statusIcon(kind string) fyne.Resource {
+func statusIcon(kind string, fill color.NRGBA) fyne.Resource {
 	if kind == "" {
 		return nil
 	}
+	fill.A = 0xff
+	key := fmt.Sprintf("%s-%02x%02x%02x", kind, fill.R, fill.G, fill.B)
 	statusIconMu.Lock()
 	defer statusIconMu.Unlock()
-	if res := statusIconCache[kind]; res != nil {
+	if res := statusIconCache[key]; res != nil {
 		return res
 	}
 	const size = 24
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	set := func(x, y int) {
 		if x >= 0 && y >= 0 && x < size && y < size {
-			img.Set(x, y, white)
+			img.Set(x, y, fill)
 		}
 	}
 	clear := func(x, y int) {
@@ -53,30 +54,16 @@ func statusIcon(kind string) fyne.Resource {
 	}
 	switch kind {
 	case "weread":
-		// Large speech bubble and tail.
-		for y := 3; y < 17; y++ {
-			for x := 2; x < 18; x++ {
-				if roundedInside(x, y, 2, 3, 18, 17, 5) || (y >= 16 && y <= 19 && x >= 5 && x <= 9) {
+		// One bold speech bubble with a tail and three dots; the double-bubble
+		// version turned to mush at 20px.
+		for y := 3; y < 20; y++ {
+			for x := 2; x < 22; x++ {
+				if roundedInside(x, y, 2, 3, 22, 20, 5) || (y >= 19 && y <= 23 && x >= 6 && x <= 10) {
 					set(x, y)
 				}
 			}
 		}
-		for _, p := range [][2]int{{7, 10}, {11, 10}, {15, 10}} {
-			for dy := -1; dy <= 1; dy++ {
-				for dx := -1; dx <= 1; dx++ {
-					clear(p[0]+dx, p[1]+dy)
-				}
-			}
-		}
-		// Smaller overlapping bubble.
-		for y := 8; y < 22; y++ {
-			for x := 9; x < 23; x++ {
-				if roundedInside(x, y, 9, 8, 23, 22, 4) || (y >= 21 && y <= 23 && x >= 18 && x <= 21) {
-					set(x, y)
-				}
-			}
-		}
-		for _, p := range [][2]int{{14, 15}, {18, 15}} {
+		for _, p := range [][2]int{{7, 12}, {12, 12}, {17, 12}} {
 			for dy := -1; dy <= 1; dy++ {
 				for dx := -1; dx <= 1; dx++ {
 					clear(p[0]+dx, p[1]+dy)
@@ -84,7 +71,7 @@ func statusIcon(kind string) fyne.Resource {
 			}
 		}
 	case "kindle":
-		// E-reader outline with a screen and a home dot.
+		// E-reader outline with two text lines and a home dot.
 		for y := 2; y < 23; y++ {
 			for x := 3; x < 22; x++ {
 				outer := roundedInside(x, y, 3, 2, 22, 23, 3)
@@ -94,7 +81,7 @@ func statusIcon(kind string) fyne.Resource {
 				}
 			}
 		}
-		for _, yy := range []int{8, 11, 14} {
+		for _, yy := range []int{8, 12} {
 			for x := 8; x <= 17; x++ {
 				set(x, yy)
 			}
@@ -105,8 +92,8 @@ func statusIcon(kind string) fyne.Resource {
 	if err := png.Encode(&buf, img); err != nil {
 		return nil
 	}
-	res := fyne.NewStaticResource("status-"+kind+".png", buf.Bytes())
-	statusIconCache[kind] = res
+	res := fyne.NewStaticResource("status-"+key+".png", buf.Bytes())
+	statusIconCache[key] = res
 	return res
 }
 

@@ -214,13 +214,13 @@ func TestLoginChipShowsLoggingIn(t *testing.T) {
 	u := newTestUI(t)
 	u.loginActive = true
 	u.updateLoginChip()
-	if u.loginChip.text.Text != "微信读书 登录中" {
-		t.Fatalf("login chip = %q", u.loginChip.text.Text)
+	if u.loginChip.AccessibilityLabel() != "微信读书 登录中" {
+		t.Fatalf("login chip = %q", u.loginChip.AccessibilityLabel())
 	}
 	u.loginActive = false
 	u.updateLoginChip()
-	if u.loginChip.text.Text != "微信读书 未登录" {
-		t.Fatalf("login chip = %q", u.loginChip.text.Text)
+	if u.loginChip.AccessibilityLabel() != "微信读书 未登录" {
+		t.Fatalf("login chip = %q", u.loginChip.AccessibilityLabel())
 	}
 }
 
@@ -649,7 +649,7 @@ func TestBookDetailShowsDownloadHintForUnbuiltBook(t *testing.T) {
 
 func TestStatusIconsDecode(t *testing.T) {
 	for _, kind := range []string{"weread", "kindle"} {
-		res := statusIcon(kind)
+		res := statusIcon(kind, color.NRGBA{R: 0x07, G: 0xc1, B: 0x60, A: 0xff})
 		if res == nil {
 			t.Fatalf("nil %s icon", kind)
 		}
@@ -671,5 +671,28 @@ func TestPlanSyncFetchesNewPublicNotesOnce(t *testing.T) {
 	b.PublicCached = true
 	if _, ok := planSync(b); ok {
 		t.Fatal("a completed empty public cache must not queue again")
+	}
+}
+
+func TestChipStateUsesShapeAndTint(t *testing.T) {
+	c := newChip("kindle", "Kindle 已连接", color.NRGBA{R: 0x4a, G: 0xde, B: 0x80, A: 0xff}, nil)
+	for state, want := range map[chipState]string{chipOn: "✓", chipBusy: "…", chipError: "!", chipOff: "–"} {
+		c.SetStatus("状态", color.NRGBA{R: 0x94, G: 0xa3, B: 0xb8, A: 0xff}, state)
+		if c.badge.Text != want {
+			t.Fatalf("state %d badge = %q, want %q", state, c.badge.Text, want)
+		}
+	}
+}
+
+func TestConnectSoundOnlyOnRisingEdge(t *testing.T) {
+	u := newTestUI(t)
+	u.noteConnection("device", true) // baseline at startup
+	if !u.lastConnectChime.IsZero() {
+		t.Fatal("startup connected state must not chime")
+	}
+	u.noteConnection("device", false)
+	u.noteConnection("device", true)
+	if u.lastConnectChime.IsZero() {
+		t.Fatal("disconnect→connect did not schedule a chime")
 	}
 }

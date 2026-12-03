@@ -196,6 +196,13 @@ type ui struct {
 	trayReady    bool
 	quitting     atomic.Bool
 	shutdownOnce sync.Once
+
+	connMu           sync.Mutex
+	loginKnown       bool
+	loginConnected   bool
+	deviceKnown      bool
+	deviceConnected  bool
+	lastConnectChime time.Time
 }
 
 func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
@@ -345,6 +352,8 @@ func (u *ui) toggleTheme() {
 	u.app.Settings().SetTheme(newInkTheme(variant))
 	u.app.Preferences().SetBool("dark", u.dark)
 	u.applyTheme()
+	u.updateLoginChip()
+	u.updateDeviceChip()
 	applyWindowsTitleBar(u.win.Title(), u.dark)
 }
 
@@ -378,21 +387,53 @@ func (u *ui) applyTheme() {
 	}
 }
 
+// statusTone is the shared state language for both services: connected is
+// green, disconnected gray, in-progress amber and failure red. The brand
+// glyph carries identity; color never differs per service.
+func statusTone(state chipState, dark bool) color.Color {
+	switch state {
+	case chipOn:
+		if dark {
+			return hex("#4ade80")
+		}
+		return hex("#166534")
+	case chipBusy:
+		if dark {
+			return hex("#fbbf24")
+		}
+		return hex("#b45309")
+	case chipError:
+		if dark {
+			return hex("#f87171")
+		}
+		return hex("#b91c1c")
+	default:
+		if dark {
+			return hex("#94a3b8")
+		}
+		return hex("#475569")
+	}
+}
+
 func (u *ui) updateDeviceChip() {
 	if u.kindleChip == nil {
 		return
 	}
-	label, fill := "Kindle 已连接", hex("#b45309")
+	state := chipOn
+	label := "Kindle 已连接"
 	if u.svc.RootPath() == "" {
-		label, fill = "Kindle 未连接", hex("#6b7280")
+		state, label = chipOff, "Kindle 未连接"
 	}
-	u.kindleChip.SetStatus(label, fill, false)
+	tone := statusTone(state, u.dark)
+	u.kindleChip.SetStatus(label, tone, state)
 	if u.customKindle != nil {
-		u.customKindle.SetStatus(label, fill, false)
+		u.customKindle.SetStatus(label, tone, state)
 	}
+	u.noteConnection("device", state == chipOn)
 }
 
 func (u *ui) start() {
+	u.bindStatusTips()
 	u.updateLoginChip()
 	u.updateDeviceChip()
 	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
@@ -439,12 +480,27 @@ func (u *ui) shutdown() {
 	u.loginMu.Unlock()
 }
 
-func (u *ui) setLoginChip(label string, fill color.Color, connecting bool) {
+// bindStatusTips attaches hover text to the icon-only status tiles; without
+// the visible label this is the only way to read the exact state with a mouse.
+func (u *ui) bindStatusTips() {
+	m := u.tooltipManager()
+	if m == nil {
+		return
+	}
+	for _, c := range []*chip{u.loginChip, u.kindleChip, u.customLogin, u.customKindle} {
+		if c != nil {
+			c.tip.bind(m, c.label)
+		}
+	}
+}
+
+func (u *ui) setLoginChip(label string, state chipState) {
+	tone := statusTone(state, u.dark)
 	if u.loginChip != nil {
-		u.loginChip.SetStatus(label, fill, connecting)
+		u.loginChip.SetStatus(label, tone, state)
 	}
 	if u.customLogin != nil {
-		u.customLogin.SetStatus(label, fill, connecting)
+		u.customLogin.SetStatus(label, tone, state)
 	}
 }
 
@@ -452,14 +508,14 @@ func (u *ui) updateLoginChip() {
 	u.loginMu.Lock()
 	active := u.loginActive
 	u.loginMu.Unlock()
-	label, fill := "微信读书 已登录", hex("#07a854")
-	connecting := false
+	state, label := chipOn, "微信读书 已登录"
 	if active {
-		label, fill, connecting = "微信读书 登录中", hex("#b45309"), true
+		state, label = chipBusy, "微信读书 登录中"
 	} else if !u.svc.HasSession() {
-		label, fill = "微信读书 未登录", hex("#6b7280")
+		state, label = chipOff, "微信读书 未登录"
 	}
-	u.setLoginChip(label, fill, connecting)
+	u.setLoginChip(label, state)
+	u.noteConnection("login", state == chipOn)
 }
 
 func (u *ui) setStatus(format string, args ...any) {
@@ -1856,7 +1912,7 @@ func (u *ui) showLogin() {
 	if u.detailBtn != nil {
 		u.detailBtn.Disable()
 	}
-	u.setLoginChip("微信读书 登录中", hex("#b45309"), true)
+	u.setLoginChip("微信读书 登录中", chipBusy)
 	if u.win != nil && u.win.Canvas() != nil {
 		u.win.Canvas().Unfocus()
 	}
@@ -2026,7 +2082,7 @@ func (u *ui) loginFailed(detail string) {
 			}
 			return
 		}
-		u.setLoginChip("微信读书 未登录", hex("#6b7280"), false)
+		u.setLoginChip("微信读书 未登录", chipOff)
 		u.loginStatus.SetText("登录失败；可重试")
 		u.loginQR.Hide()
 		u.loginHelp.SetText("登录失败\n\n" + msg + "\n\n点击「重新扫码」")
@@ -2150,12 +2206,13 @@ func (u *ui) pollUSB() {
 		}
 		u.setStatus("检测到 Kindle，正在挂载…")
 		fyne.Do(func() {
-			u.kindleChip.SetStatus("Kindle 连接中…", hex("#b45309"), true)
+			tone := statusTone(chipBusy, u.dark)
+			u.kindleChip.SetStatus("Kindle 连接中…", tone, chipBusy)
 			if u.customKindle != nil {
 				// The X11 custom titlebar replaces the legacy toolbar, so the
 				// connecting state must be mirrored there or Linux users never
 				// see that a mount attempt is in progress.
-				u.customKindle.SetStatus("Kindle 连接中…", hex("#b45309"), true)
+				u.customKindle.SetStatus("Kindle 连接中…", tone, chipBusy)
 			}
 		})
 		go func() {
@@ -2169,9 +2226,10 @@ func (u *ui) pollUSB() {
 				}
 				u.jobsMu.Unlock()
 				if err != nil {
-					u.kindleChip.SetStatus("Kindle 挂载失败", hex("#b91c1c"), false)
+					tone := statusTone(chipError, u.dark)
+					u.kindleChip.SetStatus("Kindle 挂载失败", tone, chipError)
 					if u.customKindle != nil {
-						u.customKindle.SetStatus("Kindle 挂载失败", hex("#b91c1c"), false)
+						u.customKindle.SetStatus("Kindle 挂载失败", tone, chipError)
 					}
 					if warn {
 						dialog.ShowError(fmt.Errorf("挂载 Kindle 失败：%w", err), u.win)

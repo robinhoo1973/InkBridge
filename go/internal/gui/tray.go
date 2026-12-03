@@ -36,6 +36,9 @@ func (u *ui) setupTray() {
 		fyne.NewMenuItem("关于 InkBridge v"+version.String(), u.showAbout),
 		fyne.NewMenuItem("退出", u.requestQuit),
 	)
+	soundItem := u.newConnectSoundItem(menu)
+	menu.Items = append(menu.Items[:len(menu.Items)-1],
+		append([]*fyne.MenuItem{soundItem}, menu.Items[len(menu.Items)-1:]...)...)
 	app.SetSystemTrayMenu(menu)
 	app.SetSystemTrayWindow(u.win)
 	u.trayReady = true
