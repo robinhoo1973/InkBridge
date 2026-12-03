@@ -265,9 +265,9 @@ func (l *coverBadgeLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 
 func cardHoverText(b *model.Book) string {
 	if b == nil || strings.TrimSpace(b.Title) == "" {
-		return "双击查看详情；友/我打开分区"
+		return "单击封面查看详情；友/我打开分区"
 	}
-	return fmt.Sprintf("《%s》：双击查看详情；友/我打开分区", b.Title)
+	return fmt.Sprintf("《%s》：单击封面查看详情；友/我打开分区", b.Title)
 }
 
 func azw3HoverText(b *model.Book) string {
@@ -772,7 +772,7 @@ func (c *bookCard) MouseOut() {
 	c.cancelLongPress()
 	c.tip.out()
 	if c.ui != nil {
-		c.ui.setHint("双击卡片查看详情")
+		c.ui.setHint("单击封面查看详情")
 	}
 	c.applyTheme()
 }

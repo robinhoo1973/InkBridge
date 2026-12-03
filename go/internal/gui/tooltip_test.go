@@ -52,7 +52,7 @@ func TestTooltipShowsSetTextAndHides(t *testing.T) {
 
 func TestTooltipDelayCanBeAppliedWithoutWallClock(t *testing.T) {
 	m := newTestTooltip(t, time.Hour)
-	m.MouseIn("双击查看详情", fyne.NewPos(40, 40))
+	m.MouseIn("单击封面查看详情", fyne.NewPos(40, 40))
 	if m.shown {
 		t.Fatal("tooltip showed before the injected delay elapsed")
 	}
@@ -84,7 +84,7 @@ func TestTooltipDismissHidesOnClickAndScroll(t *testing.T) {
 func TestTooltipSuppressedWhenDetailSheetOpen(t *testing.T) {
 	m := newTestTooltip(t, 0)
 	m.blocked = func() bool { return true }
-	m.MouseIn("《三体》：双击查看详情", fyne.NewPos(30, 30))
+	m.MouseIn("《三体》：单击封面查看详情", fyne.NewPos(30, 30))
 	if m.shown || m.host.Visible() {
 		t.Fatal("tooltip must stay hidden while the detail sheet is open")
 	}
@@ -133,7 +133,7 @@ func TestWrapTooltipTextPreservesContent(t *testing.T) {
 
 func TestTooltipBubbleStaysOutOfHitTesting(t *testing.T) {
 	m := newTestTooltip(t, 0)
-	m.MouseIn("双击查看详情", fyne.NewPos(40, 40))
+	m.MouseIn("单击封面查看详情", fyne.NewPos(40, 40))
 	if _, ok := any(m.bubble).(desktop.Hoverable); ok {
 		t.Fatal("tooltip bubble must not be hoverable or it would mask the card")
 	}
@@ -153,7 +153,7 @@ func TestTooltipThemeFollowsAppVariant(t *testing.T) {
 	t.Cleanup(a.Quit)
 	m := newTooltipManager(nil, nil, 0)
 	t.Cleanup(m.Hide)
-	m.Set("《三体》：双击查看详情")
+	m.Set("《三体》：单击封面查看详情")
 
 	a.Settings().SetTheme(newInkTheme(theme.VariantDark))
 	m.bubble.applyStyle()
@@ -174,7 +174,7 @@ func TestCardHoverTextsAndAccessibilityLabels(t *testing.T) {
 		WereadNotes: 2, PublicNotes: 3, LocalNotes: 2, LocalPublicNotes: 1,
 	}
 	card := newBookCard(u, b)
-	if !strings.Contains(card.tip.text, "双击查看详情") {
+	if !strings.Contains(card.tip.text, "单击封面查看详情") {
 		t.Fatalf("card hover text = %q", card.tip.text)
 	}
 	if !strings.Contains(card.download.tip.text, "下载") {
@@ -238,7 +238,7 @@ func TestCardMouseOutRestoresToolbarHint(t *testing.T) {
 		t.Fatalf("hover hint = %q", u.hint.Text)
 	}
 	card.MouseOut()
-	if u.hint.Text != "双击卡片查看详情" {
+	if u.hint.Text != "单击封面查看详情" {
 		t.Fatalf("restored hint = %q", u.hint.Text)
 	}
 }
