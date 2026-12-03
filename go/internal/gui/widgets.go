@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -13,32 +16,58 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// chip is a compact filled status label, matching the Python status chips.
+// chip is a compact filled status label with an optional status glyph.
 type chip struct {
 	widget.BaseWidget
-	bg      *canvas.Rectangle
-	text    *canvas.Text
-	content fyne.CanvasObject
-	onTap   func()
+	kind      string
+	bg        *canvas.Rectangle
+	text      *canvas.Text
+	icon      *canvas.Image
+	content   fyne.CanvasObject
+	onTap     func()
+	fill      color.Color
+	reservedW float32
+
+	blinkMu   sync.Mutex
+	blinkStop chan struct{}
+	blinking  atomic.Bool
 }
 
-func newChip(label string, fill color.Color, onTap func()) *chip {
-	c := &chip{onTap: onTap}
+func newChip(kind, label string, fill color.Color, onTap func()) *chip {
+	c := &chip{kind: kind, onTap: onTap, fill: fill}
 	c.bg = canvas.NewRectangle(fill)
 	c.bg.CornerRadius = 6
 	c.text = canvas.NewText(label, color.White)
 	c.text.TextSize = 12
 	c.text.TextStyle = fyne.TextStyle{Bold: true}
 	c.text.Alignment = fyne.TextAlignCenter
-	c.content = container.NewStack(c.bg, container.NewCenter(c.text))
+	c.icon = canvas.NewImageFromResource(statusIcon(kind))
+	c.icon.FillMode = canvas.ImageFillContain
+	c.icon.SetMinSize(fyne.NewSize(16, 16))
+	if kind == "" {
+		c.icon.Hide()
+	}
+	row := container.NewHBox(c.icon, c.text)
+	c.content = container.NewStack(c.bg, container.NewCenter(row))
 	c.ExtendBaseWidget(c)
 	c.resizeToText()
 	return c
 }
 
+func (c *chip) glyphWidth() float32 {
+	if c.kind == "" {
+		return 0
+	}
+	return 16 + 4
+}
+
 func (c *chip) resizeToText() {
 	size := c.text.MinSize()
-	c.bg.SetMinSize(fyne.NewSize(size.Width+16, size.Height+4))
+	w := size.Width + c.glyphWidth() + 16
+	if w < c.reservedW {
+		w = c.reservedW
+	}
+	c.bg.SetMinSize(fyne.NewSize(w, size.Height+4))
 }
 
 func (c *chip) Reserve(label string) {
@@ -46,21 +75,107 @@ func (c *chip) Reserve(label string) {
 	probe.TextSize = c.text.TextSize
 	probe.TextStyle = c.text.TextStyle
 	size := probe.MinSize()
-	min := fyne.NewSize(size.Width+16, size.Height+4)
-	if min.Width > c.bg.MinSize().Width {
-		c.bg.SetMinSize(min)
-		c.Resize(min)
+	minW := size.Width + c.glyphWidth() + 16
+	if minW > c.reservedW {
+		c.reservedW = minW
+		c.Resize(fyne.NewSize(minW, size.Height+4))
 		c.Refresh()
 	}
+	c.resizeToText()
 }
 
+// Set changes the label and state color. It always stops a running pulse;
+// SetStatus restarts it for the connecting state.
 func (c *chip) Set(label string, fill color.Color) {
+	c.stopBlink()
 	c.text.Text = label
+	c.fill = fill
 	c.bg.FillColor = fill
+	c.text.Color = color.White
+	if c.icon != nil {
+		c.icon.Translucency = 0
+	}
 	c.resizeToText()
 	c.text.Refresh()
 	c.bg.Refresh()
 	c.Refresh()
+}
+
+// SetStatus sets a status and starts a short pulse while a connection is
+// being established. The pulse alternates the chip between full and dim.
+func (c *chip) SetStatus(label string, fill color.Color, connecting bool) {
+	c.Set(label, fill)
+	if connecting {
+		c.startBlink()
+	}
+}
+
+func (c *chip) startBlink() {
+	c.blinkMu.Lock()
+	defer c.blinkMu.Unlock()
+	if c.blinkStop != nil {
+		return
+	}
+	stop := make(chan struct{})
+	c.blinkStop = stop
+	c.blinking.Store(true)
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		on := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				on = !on
+				fyne.Do(func() {
+					if !c.blinking.Load() {
+						return
+					}
+					c.applyBlink(on)
+				})
+			}
+		}
+	}()
+}
+
+func (c *chip) stopBlink() {
+	c.blinking.Store(false)
+	c.blinkMu.Lock()
+	if c.blinkStop != nil {
+		close(c.blinkStop)
+		c.blinkStop = nil
+	}
+	c.blinkMu.Unlock()
+	c.applyBlink(true)
+}
+
+func (c *chip) applyBlink(dim bool) {
+	base := c.fill
+	if base == nil {
+		base = color.White
+	}
+	if dim {
+		n := nrgba(base)
+		n.A = 0x66
+		c.bg.FillColor = n
+		c.text.Color = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x88}
+		if c.icon != nil {
+			c.icon.Translucency = 0.55
+		}
+	} else {
+		c.bg.FillColor = base
+		c.text.Color = color.White
+		if c.icon != nil {
+			c.icon.Translucency = 0
+		}
+	}
+	c.bg.Refresh()
+	c.text.Refresh()
+	if c.icon != nil {
+		c.icon.Refresh()
+	}
 }
 
 func (c *chip) CreateRenderer() fyne.WidgetRenderer {

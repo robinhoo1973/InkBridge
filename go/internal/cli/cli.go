@@ -57,6 +57,13 @@ func (o Options) interactive() bool {
 
 // needsKindleRoot reports whether any selected command writes/reads the
 // Kindle mount. --public-notes and --book-info alone are network-only.
+// tuiNeedsLogin is the single login gate for the TUI: an explicit opt-out
+// wins, otherwise the actual session decides. The probe App is only a
+// shortcut; a mismatch falls back to the QR page via this same function.
+func tuiNeedsLogin(hasSession bool) bool {
+	return os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" && !hasSession
+}
+
 func needsKindleRoot(opts Options) bool {
 	return opts.List || opts.Download != nil || opts.Convert != nil ||
 		opts.Notes != nil || opts.Progress != nil
@@ -310,7 +317,7 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 			// Judge by the session the TUI will actually use, not by the probe
 			// App or a pre-login flag. A probe false positive must still fall
 			// back to the QR page instead of entering an unauthenticated shelf.
-			return os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" && !svc.HasSession()
+			return tuiNeedsLogin(svc.HasSession())
 		},
 		Login: func() (*omni.LoginSession, error) {
 			return svc.StartLogin()

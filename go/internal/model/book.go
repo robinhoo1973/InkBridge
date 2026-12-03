@@ -22,12 +22,15 @@ type Book struct {
 	PublicNotes      int
 	LocalNotes       int
 	LocalPublicNotes int
-	NewNotes         []*Clipping
-	InWeRead         bool
-	OnKOReader       bool
-	Stale            bool
-	NotesOutOfSync   bool
-	Format           string
+	// PublicCached means a public-notes pull completed at least once, even if
+	// the result was empty. planSync uses it to fetch new books exactly once.
+	PublicCached   bool
+	NewNotes       []*Clipping
+	InWeRead       bool
+	OnKOReader     bool
+	Stale          bool
+	NotesOutOfSync bool
+	Format         string
 
 	ReadingProgress int
 	ReadingUpdated  int64

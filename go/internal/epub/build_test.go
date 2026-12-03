@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -74,11 +75,16 @@ func TestExpandFootnoteImages(t *testing.T) {
 
 func TestBuildFromWeRead(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "book.epub")
+	covered := false
 	err := BuildFromWeRead(fakeSource{}, "b1", "书名", "作者", out, Options{
 		Context:  context.Background(),
 		CoverURL: "https://res.weread.qq.com/cover.png",
 		Logf:     func(string, ...any) {},
+		OnCover:  func(ok bool) { covered = ok },
 	})
+	if !covered {
+		t.Fatal("OnCover did not report the embedded cover")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,5 +162,28 @@ func TestRewriteAssets(t *testing.T) {
 	}
 	if len(b.files) != 1 {
 		t.Fatalf("files = %d", len(b.files))
+	}
+}
+
+type failingAssetSource struct{ fakeSource }
+
+func (failingAssetSource) Asset(string, string) ([]byte, error) {
+	return nil, errors.New("cover fetch failed")
+}
+
+func TestBuildFromWeReadReportsMissingCover(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "book.epub")
+	covered := true
+	err := BuildFromWeRead(failingAssetSource{}, "b1", "书名", "作者", out, Options{
+		Context:  context.Background(),
+		CoverURL: "https://res.weread.qq.com/cover.png",
+		Logf:     func(string, ...any) {},
+		OnCover:  func(ok bool) { covered = ok },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if covered {
+		t.Fatal("OnCover reported a cover that failed to fetch")
 	}
 }

@@ -176,6 +176,8 @@ type coverBadgeBox struct {
 	download fyne.CanvasObject
 	remove   fyne.CanvasObject
 	jiggle   float32
+	imageW   float32
+	imageH   float32
 }
 
 func newCoverBadgeBox(cover, dot, download, remove fyne.CanvasObject) *coverBadgeBox {
@@ -195,6 +197,28 @@ func (b *coverBadgeBox) setJiggle(dx float32) {
 		return
 	}
 	b.jiggle = dx
+	b.relayout()
+}
+
+// setCoverSize records the intrinsic bitmap size. FillContain letterboxes the
+// image inside the fixed card cover box, so badge geometry must use the
+// displayed image rectangle, not the box rectangle.
+func (b *coverBadgeBox) setCoverSize(w, h int) {
+	iw, ih := float32(w), float32(h)
+	if iw <= 0 || ih <= 0 {
+		iw, ih = cardCoverWidth, cardCoverHeight
+	}
+	if b.imageW == iw && b.imageH == ih {
+		return
+	}
+	b.imageW, b.imageH = iw, ih
+	b.relayout()
+}
+
+func (b *coverBadgeBox) relayout() {
+	if b.content == nil {
+		return
+	}
 	b.content.Layout.Layout(b.content.Objects, b.content.Size())
 	b.content.Refresh()
 }
@@ -212,13 +236,29 @@ func (l *coverBadgeLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 	x := (size.Width-coverW)/2 + b.jiggle
 	b.cover.Resize(fyne.NewSize(coverW, coverH))
 	b.cover.Move(fyne.NewPos(x, half))
+
+	// FillContain keeps the bitmap aspect ratio and centers it inside the
+	// cover box. Pin the dot to the visible bitmap's top-right vertex and put
+	// the action badge just inside that vertex.
+	iw, ih := b.imageW, b.imageH
+	if iw <= 0 || ih <= 0 {
+		iw, ih = coverW, coverH
+	}
+	scale := coverW / iw
+	if hs := coverH / ih; hs < scale {
+		scale = hs
+	}
+	drawW, drawH := iw*scale, ih*scale
+	cornerX := x + (coverW-drawW)/2 + drawW
+	cornerY := half + (coverH-drawH)/2
 	b.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
-	b.dot.Move(fyne.NewPos(x+coverW-half, 0))
-	badgeX := x + coverW - coverBadgeSize - 4
+	b.dot.Move(fyne.NewPos(cornerX-half, cornerY-half))
+	badgeX := cornerX - coverBadgeSize - 4
+	badgeY := cornerY + 4
 	b.download.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
-	b.download.Move(fyne.NewPos(badgeX, half+4))
+	b.download.Move(fyne.NewPos(badgeX, badgeY))
 	b.remove.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
-	b.remove.Move(fyne.NewPos(badgeX, half+4))
+	b.remove.Move(fyne.NewPos(badgeX, badgeY))
 }
 
 func (l *coverBadgeLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
@@ -460,6 +500,10 @@ func (c *bookCard) showCover(img image.Image) {
 	c.cover.Show()
 	c.cover.Refresh()
 	c.placeholder.Hide()
+	if c.coverBox != nil && img != nil {
+		b := img.Bounds()
+		c.coverBox.setCoverSize(b.Dx(), b.Dy())
+	}
 }
 
 func (c *bookCard) applyTheme() {
@@ -672,8 +716,11 @@ func (c *bookCard) MouseDown(ev *desktop.MouseEvent) {
 	if ev == nil || c.disabled || c.editMode || (c.ui.detail != nil && c.ui.detail.visible) {
 		return
 	}
-	// Long press is a cover gesture, not a title/count-row gesture.
-	if ev.Position.Y > 190 {
+	// Long press is a cover gesture, not a title/count-row gesture. The cover
+	// box ends at card y = 4 (padding) + 6 (spacer) + cardCoverHeight + dot
+	// band (14) = 174; the old 190 threshold let presses on the title's top
+	// 8px start edit mode.
+	if ev.Position.Y > 4+6+cardCoverHeight+dotHitSize/2 {
 		return
 	}
 	c.cancelLongPress()

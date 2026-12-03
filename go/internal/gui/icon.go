@@ -2,15 +2,18 @@ package gui
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/png"
 	"sync"
 
 	"fyne.io/fyne/v2"
 )
+
+//go:embed assets/inkbridge.png
+var appIconPNG []byte
 
 var (
 	cardIconMu    sync.Mutex
@@ -18,7 +21,94 @@ var (
 
 	countIconMu    sync.Mutex
 	countIconCache = map[string]fyne.Resource{}
+
+	statusIconMu    sync.Mutex
+	statusIconCache = map[string]fyne.Resource{}
 )
+
+// statusIcon draws the small white glyph inside the WeRead/Kindle status
+// chips. The chip fill carries the connected (brand color) or disconnected
+// (gray) state, so the glyph stays white for contrast in both states.
+func statusIcon(kind string) fyne.Resource {
+	if kind == "" {
+		return nil
+	}
+	statusIconMu.Lock()
+	defer statusIconMu.Unlock()
+	if res := statusIconCache[kind]; res != nil {
+		return res
+	}
+	const size = 24
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	set := func(x, y int) {
+		if x >= 0 && y >= 0 && x < size && y < size {
+			img.Set(x, y, white)
+		}
+	}
+	clear := func(x, y int) {
+		if x >= 0 && y >= 0 && x < size && y < size {
+			img.Set(x, y, color.NRGBA{})
+		}
+	}
+	switch kind {
+	case "weread":
+		// Large speech bubble and tail.
+		for y := 3; y < 17; y++ {
+			for x := 2; x < 18; x++ {
+				if roundedInside(x, y, 2, 3, 18, 17, 5) || (y >= 16 && y <= 19 && x >= 5 && x <= 9) {
+					set(x, y)
+				}
+			}
+		}
+		for _, p := range [][2]int{{7, 10}, {11, 10}, {15, 10}} {
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					clear(p[0]+dx, p[1]+dy)
+				}
+			}
+		}
+		// Smaller overlapping bubble.
+		for y := 8; y < 22; y++ {
+			for x := 9; x < 23; x++ {
+				if roundedInside(x, y, 9, 8, 23, 22, 4) || (y >= 21 && y <= 23 && x >= 18 && x <= 21) {
+					set(x, y)
+				}
+			}
+		}
+		for _, p := range [][2]int{{14, 15}, {18, 15}} {
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					clear(p[0]+dx, p[1]+dy)
+				}
+			}
+		}
+	case "kindle":
+		// E-reader outline with a screen and a home dot.
+		for y := 2; y < 23; y++ {
+			for x := 3; x < 22; x++ {
+				outer := roundedInside(x, y, 3, 2, 22, 23, 3)
+				inner := roundedInside(x, y, 5, 4, 20, 19, 2)
+				if outer && !inner {
+					set(x, y)
+				}
+			}
+		}
+		for _, yy := range []int{8, 11, 14} {
+			for x := 8; x <= 17; x++ {
+				set(x, yy)
+			}
+		}
+		set(12, 21)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	res := fyne.NewStaticResource("status-"+kind+".png", buf.Bytes())
+	statusIconCache[kind] = res
+	return res
+}
 
 // countIcon draws the cloud (remote WeRead) or storage (local download)
 // glyph used by the four card count badges.
@@ -166,36 +256,10 @@ func cardIcon(kind string, active bool) fyne.Resource {
 
 // appIcon draws the InkBridge open-book mark without shipping a binary asset.
 func appIcon() fyne.Resource {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	blue := color.NRGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff}
-	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	// Rounded square background.
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			if roundedInside(x, y, 8, 8, size-8, size-8, 54) {
-				img.Set(x, y, blue)
-			}
-		}
-	}
-	// Two open pages plus a spine, matching the Python-generated icon.
-	fillPoly(img, white, [][2]int{{48, 78}, {116, 100}, {116, 198}, {48, 178}})
-	fillPoly(img, white, [][2]int{{208, 78}, {140, 100}, {140, 198}, {208, 178}})
-	draw.Draw(img, image.Rect(120, 40, 136, 170), &image.Uniform{C: blue}, image.Point{}, draw.Src)
-	// Bookmark dot.
-	for y := 30; y < 62; y++ {
-		for x := 104; x < 152; x++ {
-			dx, dy := float64(x-128), float64(y-46)/1.6
-			if dx*dx+dy*dy <= 24*24 {
-				img.Set(x, y, white)
-			}
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if len(appIconPNG) == 0 {
 		return nil
 	}
-	return fyne.NewStaticResource("inkbridge.png", buf.Bytes())
+	return fyne.NewStaticResource("inkbridge.png", appIconPNG)
 }
 
 func roundedInside(x, y, x0, y0, x1, y1, r int) bool {

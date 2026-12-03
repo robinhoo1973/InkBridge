@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -56,14 +57,15 @@ type detailPanel struct {
 	bodyStack   *fyne.Container
 	scroll      *container.Scroll
 
-	rating     *widget.Label
-	meta       *widget.Label
-	intro      *widget.Label
-	introBtn   *detailFocusButton
-	infoStatus *widget.Label
-	social     *widget.Label
-	sheetBg    *fyne.Container
-	bg         *canvas.Rectangle
+	rating       *widget.Label
+	meta         *widget.Label
+	intro        *widget.Label
+	introBtn     *detailFocusButton
+	infoStatus   *widget.Label
+	downloadHint *widget.Label
+	social       *widget.Label
+	sheetBg      *fyne.Container
+	bg           *canvas.Rectangle
 
 	book              *model.Book
 	section           detailSection
@@ -80,6 +82,7 @@ type detailPanel struct {
 	anim              *fyne.Animation
 	gen               atomic.Int64
 	infoGen           atomic.Int64
+	wg                sync.WaitGroup // cache/book-info goroutines; tests drain it
 	inputBlockUntil   time.Time
 	workspaceDisabled []fyne.Disableable
 	workspacePrev     []bool
@@ -256,10 +259,15 @@ func (u *ui) buildDetailPanel() {
 	p.infoStatus = widget.NewLabel("")
 	p.infoStatus.Wrapping = fyne.TextWrapWord
 	p.infoStatus.SizeName = theme.SizeNameCaptionText
+	p.downloadHint = widget.NewLabel("本书尚未下载到本地；简介与书友内容来自微信读书云端，可能仍在同步。")
+	p.downloadHint.Wrapping = fyne.TextWrapWord
+	p.downloadHint.SizeName = theme.SizeNameCaptionText
+	p.downloadHint.Hide()
 	p.social = widget.NewLabel("")
 	p.social.Wrapping = fyne.TextWrapWord
 
 	p.overviewBox = container.New(layout.NewCustomPaddedVBoxLayout(8),
+		p.downloadHint,
 		p.rating,
 		p.meta,
 		widget.NewSeparator(),
@@ -363,7 +371,11 @@ func (p *detailPanel) showBook(b *model.Book, section detailSection) {
 			}
 		})
 	}
-	go p.load(gen, b)
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		p.load(gen, b)
+	}()
 }
 
 func (p *detailPanel) hide() {
@@ -613,9 +625,9 @@ func (p *detailPanel) load(gen int64, b *model.Book) {
 		p.renderPublic()
 		p.updateSegments()
 		p.updateChips()
-		if p.section == detailOverview {
-			p.ensureInfo()
-		}
+		// setSection already called ensureInfo synchronously when the overview
+		// was opened. Calling it again here can retry a request that just
+		// failed and replace its error hint with a fresh "正在加载" state.
 	})
 }
 
@@ -645,7 +657,9 @@ func (p *detailPanel) ensureInfo() {
 	p.setInfoStatus("正在加载微信读书简介…")
 	p.renderOverview()
 	book := p.book
+	p.wg.Add(1)
 	go func() {
+		defer p.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		info, err := p.u.svc.RefreshBookInfo(ctx, book)
@@ -771,6 +785,11 @@ func (p *detailPanel) renderOverview() {
 	if p.book == nil {
 		return
 	}
+	if p.book.CacheDir == "" && p.book.EPUBPath == "" {
+		p.downloadHint.Show()
+	} else {
+		p.downloadHint.Hide()
+	}
 	info := p.info
 	if info == nil {
 		p.rating.SetText("")
@@ -779,10 +798,12 @@ func (p *detailPanel) renderOverview() {
 		p.meta.Hide()
 		// Only an actual completion may show "暂无简介"; while the request
 		// is in flight the same line must not contradict the status label.
+		// A failed/no-session load has no data, so say "尚未获取" rather than
+		// claiming the book has no intro.
 		if p.infoLoading || p.infoStatus.Text == "" {
 			p.intro.SetText("正在加载微信读书简介…")
 		} else {
-			p.intro.SetText("暂无简介")
+			p.intro.SetText("简介尚未获取")
 		}
 		p.introBtn.Hide()
 	} else {
@@ -818,7 +839,9 @@ func (p *detailPanel) renderOverview() {
 		}
 		text := strings.TrimSpace(info.Intro)
 		if text == "" {
-			p.intro.SetText("暂无简介")
+			// A fetched-but-empty intro is indistinguishable from a partial
+			// sync; say so instead of a bare "暂无简介" the user cannot explain.
+			p.intro.SetText("暂无简介（内容可能仍在同步或尚未下载完成）")
 			p.introBtn.Hide()
 		} else if !p.introExpanded && len([]rune(text)) > 160 {
 			p.intro.SetText(truncateRunes(text, 160) + "…")
@@ -834,7 +857,19 @@ func (p *detailPanel) renderOverview() {
 		}
 	}
 	pubHi, pubThought, pubReview := publicCounts(p.public)
-	p.social.SetText(fmt.Sprintf("热门划线 %d · 想法 %d · 书评 %d", pubHi, pubThought, pubReview))
+	social := fmt.Sprintf("热门划线 %d · 想法 %d · 书评 %d", pubHi, pubThought, pubReview)
+	switch {
+	case !p.cacheLoaded:
+		// Do not present a pre-load zero as if the book had no public content.
+		social = "正在读取书友公开内容…"
+	case p.publicErr != "":
+		social += "（部分书友内容读取失败，详见“书友”页）"
+	case pubHi == 0 && pubThought == 0 && pubReview == 0:
+		// The toolbar's 笔记同步 plan skips books whose counts are all zero,
+		// so do not promise it will fetch this book.
+		social += "（书友内容可能尚未同步完整）"
+	}
+	p.social.SetText(social)
 	p.overviewBox.Refresh()
 	p.refreshScroll()
 }
