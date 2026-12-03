@@ -124,6 +124,10 @@ func Run(opts Options) int {
 			fmt.Fprintf(os.Stderr, "根目录不存在: %s\n", root)
 			return 1
 		}
+		if err := kindle.EnsureWritable(root); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	if !opts.KeepMount && mountedHere {
 		defer kindle.Unmount(root)
