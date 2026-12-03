@@ -1941,10 +1941,11 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if b == nil {
 		return syncPlan{}, false
 	}
-	// "Downloaded" means the card has a local AZW3 (Shelf or staged file).
-	// A leftover EPUB cache is not enough: syncing it would rebuild/convert
-	// and look like a download for a book the user has not downloaded.
-	if !b.LocalAZW3 {
+	// Sync exactly the books the user can see as needing refresh: a local
+	// AZW3 plus the cover sync badge (`needsUpdate`). A leftover EPUB cache,
+	// a pure upload backlog without a badge, or an unchanged book must not
+	// enter the queue.
+	if !b.LocalAZW3 || !needsUpdate(b) {
 		return syncPlan{}, false
 	}
 	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes ||
