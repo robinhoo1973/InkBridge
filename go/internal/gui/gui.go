@@ -1402,6 +1402,9 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 		}
 		if card := u.cards[b.BookID]; card != nil {
 			card.refreshCounts()
+			// A deleted book is no longer a valid edit-mode target: stop its
+			// jiggle and hide the red delete badge immediately.
+			card.setEditMode(false)
 		}
 		if u.selected != nil && u.selected.BookID == b.BookID {
 			u.selectBook(b)

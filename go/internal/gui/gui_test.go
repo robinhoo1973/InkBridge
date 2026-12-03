@@ -700,3 +700,27 @@ func TestConnectSoundOnlyOnRisingEdge(t *testing.T) {
 		t.Fatal("disconnect→connect did not schedule a chime")
 	}
 }
+
+func TestDeletedCardStopsJiggleAndTurnsGray(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Shelf: "/media/pi/Kindle/documents/三体.azw3", LocalAZW3: true}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.editMode = true
+	card := u.cards[b.BookID]
+	if card == nil {
+		t.Fatal("card missing")
+	}
+	card.setEditMode(true)
+	card.setJiggle(1.2)
+	u.applyKindleDeleted(b)
+	if card.editMode {
+		t.Fatal("deleted card still in edit mode")
+	}
+	if card.coverBox.jiggle != 0 {
+		t.Fatalf("deleted card still jiggles: %v", card.coverBox.jiggle)
+	}
+	if b.LocalAZW3 || b.Shelf != "" {
+		t.Fatalf("deleted book state = %#v", b)
+	}
+}
