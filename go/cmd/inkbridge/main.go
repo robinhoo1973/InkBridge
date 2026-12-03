@@ -21,7 +21,7 @@ func main() {
 	versioninfo.Load()
 	var opts cli.Options
 	var showVersion, checkDeps, install bool
-	var doctor, login, gui, tui, plain, foreground, yes bool
+	var doctor, login, gui, plain, foreground, yes bool
 	var download, convert, notes, publicNotes, progress listFlag
 	var bookInfo string
 	flag.BoolVar(&showVersion, "version", false, "print version")
@@ -43,7 +43,6 @@ func main() {
 	flag.BoolVar(&checkDeps, "check-deps", false, "check dependencies")
 	flag.BoolVar(&install, "install", false, "compatibility no-op; pure-Go runtime needs no external components")
 	flag.BoolVar(&gui, "gui", false, "force GUI")
-	flag.BoolVar(&tui, "tui", false, "force TUI")
 	flag.BoolVar(&plain, "plain", false, "plain text UI")
 	flag.BoolVar(&foreground, "foreground", false, "keep the GUI attached to this terminal")
 	flag.BoolVar(&yes, "yes", false, "assume yes")
@@ -58,7 +57,6 @@ func main() {
 	opts.Doctor = doctor
 	opts.Login = login
 	opts.Install = install
-	opts.TUI = tui
 	opts.Plain = plain
 	opts.Foreground = foreground
 	opts.GUI = gui

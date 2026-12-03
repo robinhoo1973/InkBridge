@@ -19,13 +19,11 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	"github.com/robinhoo1973/InkBridge/go/internal/state"
-	"github.com/robinhoo1973/InkBridge/go/internal/tui"
-	"github.com/robinhoo1973/InkBridge/go/internal/version"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
 )
 
 // Options is the CLI surface. It intentionally mirrors the Python flags that
-// are already implemented in Go; notes/GUI/TUI are added phase by phase.
+// are already implemented in Go; the GUI and CLI share the service layer.
 type Options struct {
 	List        bool
 	Download    []string
@@ -34,7 +32,6 @@ type Options struct {
 	PublicNotes []string
 	Progress    []string
 	BookInfo    string
-	TUI         bool
 	Plain       bool
 	Foreground  bool
 	Upload      bool
@@ -57,13 +54,6 @@ func (o Options) interactive() bool {
 
 // needsKindleRoot reports whether any selected command writes/reads the
 // Kindle mount. --public-notes and --book-info alone are network-only.
-// tuiNeedsLogin is the single login gate for the TUI: an explicit opt-out
-// wins, otherwise the actual session decides. The probe App is only a
-// shortcut; a mismatch falls back to the QR page via this same function.
-func tuiNeedsLogin(hasSession bool) bool {
-	return os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" && !hasSession
-}
-
 func needsKindleRoot(opts Options) bool {
 	return opts.List || opts.Download != nil || opts.Convert != nil ||
 		opts.Notes != nil || opts.Progress != nil
@@ -110,49 +100,7 @@ func Run(opts Options) int {
 	if opts.Doctor {
 		return runDoctor(paths)
 	}
-	tuiMode := opts.interactive() && (opts.TUI || (!opts.GUI && !opts.Plain && !guiAvailable()))
-	loginDone := false
-	if tuiMode {
-		if !isTerminal() {
-			fmt.Fprintln(os.Stderr, "当前没有终端，无法启动 TUI；请使用 --plain 或 --list")
-			return 2
-		}
-		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
-			// Respect an explicit --settings or --root; otherwise fall back to
-			// the native credential store, like the GUI startup path.
-			probeSettings := opts.Settings
-			if probeSettings == "" && opts.Root != "" {
-				probeSettings = filepath.Join(opts.Root, "koreader", "settings", "weread.lua")
-			}
-			preSvc := service.Adopt("", paths,
-				state.Load(paths.StateFile, map[string]any{"books": map[string]any{}}),
-				state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}}), probeSettings, nil)
-			// A valid stored session must skip the QR page, matching the GUI.
-			if !preSvc.LoadStoredSession() {
-				pre := &tui.App{
-					Title: "Kindle × 微信读书 同步工具   v" + version.String(),
-					Login: func() (*omni.LoginSession, error) { return preSvc.StartLogin() },
-					OnLogin: func() error {
-						preSvc.ReloadSession()
-						if !preSvc.HasSession() {
-							return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
-						}
-						return nil
-					},
-				}
-				if !tui.Login(pre) {
-					return 1
-				}
-			}
-		}
-		loginDone = true
-		if opts.Root == "" {
-			if !tui.WaitKindle() {
-				return 0
-			}
-		}
-	}
-	if opts.GUI || (opts.interactive() && !opts.TUI && !opts.Plain && guiAvailable()) {
+	if opts.GUI || (opts.interactive() && !opts.Plain && guiAvailable()) {
 		return launchGUI(opts, paths)
 	}
 	root := opts.Root
@@ -224,10 +172,11 @@ func Run(opts Options) int {
 		}
 		return runPlainMenu(root, paths, stateData, ledger, session, settings, cfg)
 	}
-	if opts.TUI || (opts.interactive() && !opts.Plain) {
-		return runTUI(root, paths, stateData, ledger, session, settings, opts, loginDone)
+	if opts.interactive() && !opts.Plain && !guiAvailable() {
+		fmt.Fprintln(os.Stderr, "当前没有图形环境；请使用 --plain 或 --list")
+		return 2
 	}
-	fmt.Println("没有可执行的界面；请使用 --tui、--plain 或 --list")
+	fmt.Println("没有可执行的界面；请使用 --gui、--plain 或 --list")
 	return 2
 }
 
@@ -258,215 +207,8 @@ func runPlainMenu(root string, paths config.Paths, stateData, ledger map[string]
 	}
 }
 
-func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, settings string, opts Options, loginDone bool) int {
-	svc := service.Adopt(root, paths, stateData, ledger, settings, session)
-	var app *tui.App
-	build := func() ([]tui.Item, error) {
-		catalog, err := svc.Catalog(true)
-		if err != nil {
-			return nil, err
-		}
-		items := make([]tui.Item, 0, len(catalog))
-		for _, b := range catalog {
-			items = append(items, tui.Item{
-				ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
-				Notes: b.NotesCount, NewNotes: len(b.NewNotes),
-				OnShelf: b.Shelf != "", Data: b,
-			})
-		}
-		if app != nil {
-			app.Account = accountLabel(svc)
-		}
-		return items, nil
-	}
-	items := []tui.Item{}
-	if loginDone || os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
-		built, err := build()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			built, _ = func() ([]tui.Item, error) {
-				catalog, _ := svc.Catalog(false)
-				out := make([]tui.Item, 0, len(catalog))
-				for _, b := range catalog {
-					out = append(out, tui.Item{
-						ID: b.BookID, Title: b.Title, Author: b.Author, Status: b.Status,
-						Notes: b.NotesCount, NewNotes: len(b.NewNotes),
-						OnShelf: b.Shelf != "", Data: b,
-					})
-				}
-				return out, nil
-			}()
-		}
-		items = built
-	}
-	book := func(item tui.Item) *model.Book {
-		b, _ := item.Data.(*model.Book)
-		if b == nil {
-			return nil
-		}
-		copied := *b
-		return &copied
-	}
-	app = &tui.App{
-		Title:   "Kindle × 微信读书 同步工具   v" + version.String(),
-		Account: accountLabel(svc),
-		Device:  deviceLabel(svc),
-		Items:   items,
-		Refresh: build,
-		NeedsLogin: func() bool {
-			// Judge by the session the TUI will actually use, not by the probe
-			// App or a pre-login flag. A probe false positive must still fall
-			// back to the QR page instead of entering an unauthenticated shelf.
-			return tuiNeedsLogin(svc.HasSession())
-		},
-		Login: func() (*omni.LoginSession, error) {
-			return svc.StartLogin()
-		},
-		OnLogin: func() error {
-			svc.ReloadSession()
-			if !svc.HasSession() {
-				return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
-			}
-			app.Account = accountLabel(svc)
-			return nil
-		},
-		Download: func(item tui.Item) error {
-			b := book(item)
-			if b == nil {
-				return fmt.Errorf("无效书目")
-			}
-			_, err := svc.Download(context.Background(), b, nil)
-			return err
-		},
-		Convert: func(item tui.Item) error {
-			b := book(item)
-			if b == nil {
-				return fmt.Errorf("无效书目")
-			}
-			if svc.RootPath() == "" {
-				return svc.PrepareKindle(context.Background(), b)
-			}
-			if b.EPUBPath == "" {
-				if _, err := svc.Download(context.Background(), b, nil); err != nil {
-					return err
-				}
-			}
-			return svc.Convert(context.Background(), b, nil)
-		},
-		Notes: func(item tui.Item) error {
-			b := book(item)
-			if b == nil {
-				return fmt.Errorf("无效书目")
-			}
-			if b.Shelf == "" {
-				return fmt.Errorf("Kindle 原生书架没有该书；先推送到 Kindle")
-			}
-			if b.EPUBPath == "" {
-				return fmt.Errorf("缺少 EPUB，无法定位笔记章节")
-			}
-			if len(b.NewNotes) == 0 {
-				return fmt.Errorf("没有新笔记")
-			}
-			_, records, err := svc.Notes(b)
-			if err != nil {
-				return err
-			}
-			if !omni.LoggedIn(paths.StateDir) {
-				return nil
-			}
-			_, _, failed, err := svc.Upload(b, records)
-			if err != nil {
-				return err
-			}
-			if failed > 0 {
-				return fmt.Errorf("%d 条笔记上传失败", failed)
-			}
-			return nil
-		},
-		Detail: func(item tui.Item) string {
-			return tuiBookDetail(item) + tuiPublicNotices(svc, book(item))
-		},
-	}
-	if err := tui.Run(app); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 2
-	}
-	return 0
-}
-
-func accountLabel(svc *service.App) string {
-	if svc.HasSession() {
-		return "微信读书已登录"
-	}
-	return "微信读书未登录"
-}
-
-func deviceLabel(svc *service.App) string {
-	if svc.RootPath() != "" {
-		return "USB已连接"
-	}
-	return "USB未连接"
-}
-
-func tuiBookDetail(item tui.Item) string {
-	b, _ := item.Data.(*model.Book)
-	if b == nil {
-		return item.Title + "\n\n" + item.Status
-	}
-	var sb strings.Builder
-	sb.WriteString("书名：" + b.Title + "\n")
-	author := b.Author
-	if author == "" {
-		author = "—"
-	}
-	sb.WriteString("作者：" + author + "\n")
-	sb.WriteString("bookId：" + b.BookID + "\n")
-	sb.WriteString(fmt.Sprintf("格式：%s    来源：%s\n\n", firstNonEmpty(b.Format, "?"), firstNonEmpty(b.Source, "?")))
-	sb.WriteString(fmt.Sprintf("W 微信读书 ：%s\n", boolTextDetail(b.InWeRead, "✓ 在书架", "· 不在网络书架")))
-	if b.EPUBPath != "" {
-		sb.WriteString("EPUB：" + b.EPUBPath + "\n")
-	}
-	sb.WriteString(fmt.Sprintf("K Kindle   ：%s\n", b.Status))
-	if b.Shelf != "" {
-		sb.WriteString("Kindle 文件：" + b.Shelf + "\n")
-	}
-	if b.Staged != "" {
-		exists := "（无）"
-		if _, err := os.Stat(b.Staged); err == nil {
-			exists = "（存在）"
-		}
-		sb.WriteString("转换暂存：" + b.Staged + exists + "\n")
-	}
-	if b.ReadingProgress > 0 || b.ReadingUpdated > 0 {
-		sb.WriteString(fmt.Sprintf("微信读书进度：%d%%\n", b.ReadingProgress))
-	}
-	sb.WriteString(fmt.Sprintf("\nKindle 笔记：%d 条，新增 %d 条\n", b.NotesCount, len(b.NewNotes)))
-	if b.NotesCount > 0 {
-		if len(b.NewNotes) == 0 {
-			sb.WriteString("同步状态：已同步\n")
-		} else {
-			sb.WriteString(fmt.Sprintf("同步状态：未同步 %d 条\n", len(b.NewNotes)))
-		}
-	}
-	if len(b.NewNotes) > 0 {
-		sb.WriteString("\n待同步条目：\n")
-		for i, c := range b.NewNotes {
-			if i >= 6 {
-				sb.WriteString(fmt.Sprintf("  … 另有 %d 条\n", len(b.NewNotes)-6))
-				break
-			}
-			text := []rune(c.Text)
-			if len(text) > 36 {
-				text = text[:36]
-			}
-			sb.WriteString("  - " + string(text) + "\n")
-		}
-	}
-	return sb.String()
-}
-
 // publicNoteText combines a public highlight with the reader's thought. The
-// thought lives in Note; showing only Text hid every comment from CLI/TUI.
+// thought lives in Note; showing only Text hid every comment from the CLI.
 func publicNoteText(a model.Annotation) string {
 	text := strings.TrimSpace(a.Text)
 	note := strings.TrimSpace(a.Note)
@@ -478,40 +220,6 @@ func publicNoteText(a model.Annotation) string {
 	default:
 		return text
 	}
-}
-
-func tuiPublicNotices(svc *service.App, b *model.Book) string {
-	if svc == nil || b == nil {
-		return ""
-	}
-	public, err := svc.CachedPublicNotes(b)
-	if err != nil || len(public) == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("\n书友公开内容：%d 条（只读，来自本地缓存）\n", len(public)))
-	for i, a := range public {
-		if i >= 8 {
-			sb.WriteString(fmt.Sprintf("  … 另有 %d 条，运行 --public-notes 查看/导出\n", len(public)-8))
-			break
-		}
-		text := publicNoteText(a)
-		if text == "" {
-			text = "（无正文）"
-		}
-		r := []rune(text)
-		if len(r) > 52 {
-			text = string(r[:52]) + "…"
-		}
-		like := ""
-		if a.Users > 0 {
-			like = fmt.Sprintf(" · %d 人划线", a.Users)
-		} else if a.Likes > 0 {
-			like = fmt.Sprintf(" · %d 赞", a.Likes)
-		}
-		sb.WriteString(fmt.Sprintf("  - %s%s\n", text, like))
-	}
-	return sb.String()
 }
 
 func runBookInfo(root string, paths config.Paths, stateData, ledger map[string]any, session *weread.Session, bookID string) int {

@@ -1,5 +1,5 @@
 // Command inkbridge-gui is the Fyne desktop window. The CLI binary starts it
-// (detached by default) so headless CLI/TUI users do not need GL/X11 libraries.
+// (detached by default) so headless CLI users do not need GL/X11 libraries.
 package main
 
 import (

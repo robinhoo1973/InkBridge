@@ -34,7 +34,7 @@ func guiHelper() (string, error) {
 }
 
 // launchGUI starts the separate GUI helper. Keeping Fyne out of the CLI binary
-// lets --list/--tui and the release CLI run on systems without GL/X11.
+// lets --list and the release CLI run on systems without GL/X11.
 func launchGUI(opts Options, paths config.Paths) int {
 	helper, err := guiHelper()
 	if err != nil {

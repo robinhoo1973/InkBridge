@@ -21,16 +21,14 @@ Ported with tests:
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.
 - `internal/notes` + `internal/omni`: local notes export and native `go-weread` upload.
 - `internal/annotations`: read-only WeRead bookmark/review cache, dedupe, Markdown/JSON export.
-- `internal/epub` notes book: standalone “读书笔记” EPUB, converted to AZW3 separately.
+- `internal/epub` notes appendix: read-only notes are injected into the main book only.
 - `internal/kindle`: Linux/macOS/Windows partition and mount handling.
 - `internal/service`: UI-independent mount/session/catalog/job workflows.
-- `internal/tui`: termbox catalog, double-line frame, detail view, QR login,
-  spinner, status colors and CJK-aware columns.
 - `internal/gui`: Fyne cover grid, search, detail actions, QR login, USB
   polling, serial job queue, cancellation, dark/light themes, notes panel and
   sync-center overview.
 - `cmd/inkbridge`: CLI for list/download/convert/notes/doctor/login,
-  plus `--tui` and `--gui`.
+  plus `--gui` and `--plain`.
 
 Release status:
 
@@ -51,7 +49,6 @@ Prefer maintained libraries over hand-written infrastructure:
 - `net/http`: WeRead HTTP, assets, redirects, content sniffing.
 - `golang.org/x/net/html`: EPUB text extraction.
 - `golang.org/x/text/unicode/norm`: exact NFKC matching Python's oracle.
-- TUI: vendored `termbox-go` v1.0.0 + `go-runewidth` for cell-accurate CJK.
 - GUI: `Fyne` v2.8 for a single Go binary with native windows and themes.
 - Conversion: `github.com/robinhoo1973/go-azw3` (pure Go KF8 writer).
 - WeRead: `github.com/robinhoo1973/go-weread` (native QR login, notes).
@@ -64,7 +61,7 @@ go test ./...
 go build -o inkbridge ./cmd/inkbridge
 go build -o inkbridge-gui ./cmd/inkbridge-gui
 ./inkbridge --version          # 2.0.0 locally; 2.0.0-rN from a release build
-./inkbridge --tui --root /media/$USER/Kindle
+./inkbridge --plain --root /media/$USER/Kindle
 ./inkbridge --gui --root /media/$USER/Kindle
 ```
 
@@ -72,10 +69,10 @@ go build -o inkbridge-gui ./cmd/inkbridge-gui
 DWM titlebar lookup.
 
 `inkbridge` with no arguments launches the GUI when a display is available and
-detaches from the terminal; `--foreground` keeps it attached. `--tui` forces the
-terminal UI, `--plain` prints the catalog instead.
+detaches from the terminal; `--foreground` keeps it attached. `--plain` prints
+the catalog and a small numbered menu when a terminal is available.
 
-`inkbridge` (CLI/TUI) does not link Fyne, so headless users need no GL/X11
+`inkbridge` (CLI) does not link Fyne, so headless users need no GL/X11
 libraries. `inkbridge-gui` is the separate Fyne window; the CLI launches it
 automatically. Building the GUI needs `libgl1-mesa-dev xorg-dev
 libwayland-dev libxkbcommon-dev` on Linux, MinGW on Windows, and Xcode
