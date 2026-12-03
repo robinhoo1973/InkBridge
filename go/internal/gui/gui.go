@@ -235,7 +235,7 @@ func (u *ui) build() {
 	u.editDoneBtn.Importance = widget.HighImportance
 	u.editDoneBtn.Hide()
 	u.avatar = newAvatarButton(u.showAccountMenu)
-	u.hint = widget.NewLabel("双击卡片查看详情")
+	u.hint = widget.NewLabel("单击封面查看详情")
 	u.hint.SizeName = theme.SizeNameCaptionText
 	u.hint.Importance = widget.MediumImportance
 	// A fixed cell keeps a long hover hint from driving the window's minimum
@@ -276,7 +276,7 @@ func (u *ui) build() {
 		nil, nil, sidePad(4), sidePad(4), u.catalogScroll,
 	)), u.empty)
 
-	u.detailBar = widget.NewLabel("单击选择 · 双击查看详情")
+	u.detailBar = widget.NewLabel("单击封面查看详情 · 双击标题也可")
 	u.detailBar.Truncation = fyne.TextTruncateEllipsis
 	u.detailBtn = widget.NewButtonWithIcon("查看详情", theme.NavigateNextIcon(), u.showSelectedDetail)
 	u.detailBtn.Importance = widget.LowImportance
@@ -898,7 +898,7 @@ func (u *ui) catalogStatus() string {
 
 func (u *ui) showEmptyDetail() {
 	if u.detailBar != nil {
-		u.detailBar.SetText("单击选择 · 双击查看详情")
+		u.detailBar.SetText("单击封面查看详情 · 双击标题也可")
 	}
 	if u.detailBtn != nil {
 		u.detailBtn.Disable()
@@ -1305,7 +1305,12 @@ func (u *ui) enqueue(b *model.Book, target, verb string) {
 		return
 	}
 	if target == "delete-kindle" {
-		// Deletion is local and user-initiated; run it before queued syncs.
+		// Deletion is local and user-initiated: run it before queued syncs
+		// and ask the active download/sync to stop so it starts promptly.
+		if u.active != nil {
+			u.active.cancelRequested = true
+			u.active.cancel()
+		}
 		u.queued = append([]*job{j}, u.queued...)
 	} else {
 		u.queued = append(u.queued, j)
@@ -1561,13 +1566,15 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		func(ok bool) {
 			if ok {
 				u.deleteExcluded[b.BookID] = true
+				u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
+				// Paint the target immediately as not downloaded. The job
+				// copy already captured the real paths; a failure restores
+				// the card on the next catalog refresh.
+				b.LocalAZW3 = false
 				if card := u.cards[b.BookID]; card != nil {
-					// Acknowledge the confirmed delete immediately: stop this
-					// card's jiggle while the worker removes the files. The
-					// gray state lands when the job succeeds.
+					card.refreshCounts()
 					card.setEditMode(false)
 				}
-				u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
 			}
 		}, u.win)
 }
@@ -1728,7 +1735,7 @@ func (u *ui) exitEditMode() {
 	} else {
 		u.showEmptyDetail()
 	}
-	u.setHint("双击卡片查看详情")
+	u.setHint("单击封面查看详情")
 }
 
 func (u *ui) pushSelectedProgress() {
