@@ -29,7 +29,7 @@ func newTestApp(t *testing.T) (*App, string, string) {
 	if err := os.WriteFile(epub, []byte("epub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者","generator_version":4,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"测试","author":"作者","generator_version":5,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := filepath.Join(dir, "state")
@@ -147,7 +147,7 @@ func TestCoverReadsLegacyCacheWithoutSession(t *testing.T) {
 
 func TestGeneratedByCurrent(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":4,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"generator_version":5,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !generatedByCurrent(dir) {

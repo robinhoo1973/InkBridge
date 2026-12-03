@@ -34,7 +34,7 @@ type Source interface {
 // GeneratorVersion changes whenever the generated EPUB content must be
 // rebuilt (for example when note markers become footnotes). Cached EPUBs and
 // AZW3 files carrying an older value are treated as stale.
-const GeneratorVersion = 4
+const GeneratorVersion = 5
 
 // Options controls progress, cancellation, and diagnostics.
 type Options struct {
@@ -155,6 +155,20 @@ func rewriteAssets(ctx context.Context, src Source, text, rawURL, referer string
 		}
 		if strings.HasPrefix(srcURL, "data:") {
 			return match
+		}
+		// Repair the malformed forms seen in WeRead chapter HTML before the
+		// remote check; otherwise they fall through as relative paths and never
+		// reach Asset.
+		if strings.HasPrefix(srcURL, "https:/") && !strings.HasPrefix(srcURL, "https://") {
+			srcURL = "https://" + strings.TrimPrefix(srcURL, "https:/")
+		} else if strings.HasPrefix(srcURL, "http:/") && !strings.HasPrefix(srcURL, "http://") {
+			srcURL = "http://" + strings.TrimPrefix(srcURL, "http:/")
+		}
+		if strings.HasPrefix(srcURL, "//") {
+			srcURL = "https:" + srcURL
+		}
+		if strings.Contains(srcURL, "res.wereawvqq.com") {
+			srcURL = strings.ReplaceAll(srcURL, "res.wereawvqq.com", "res.weread.qq.com")
 		}
 		if strings.HasPrefix(srcURL, "http://") || strings.HasPrefix(srcURL, "https://") {
 			data, err := src.Asset(srcURL, referer)
@@ -337,6 +351,9 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 			if ext, mediaType := imageKind(data); ext != "" {
 				name := "cover" + ext
 				if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "images", name), data, 0o644); err == nil {
+					// Reserve the name so a chapter image called cover.<ext>
+					// cannot overwrite the package cover later.
+					builder.used[name] = true
 					coverManifest = fmt.Sprintf(`<item id="cover-image" href="images/%s" media-type="%s" properties="cover-image"/>`, name, mediaType)
 					coverMeta = `<meta name="cover" content="cover-image"/>`
 				}
