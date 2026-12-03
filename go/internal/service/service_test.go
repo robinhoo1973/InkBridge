@@ -104,9 +104,16 @@ func TestDeleteKindleClearsState(t *testing.T) {
 	if err := os.WriteFile(staged, []byte("azw3"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	alias := filepath.Join(root, "documents", "测试_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456.azw3")
+	if err := os.WriteFile(alias, []byte("store-copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	book := &model.Book{BookID: "b1", Title: "测试", Shelf: shelf, Staged: staged}
 	if err := app.DeleteKindle(book); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(alias); err != nil {
+		t.Fatalf("ASIN alias was touched by DeleteKindle: %v", err)
 	}
 	if _, err := os.Stat(shelf); !os.IsNotExist(err) {
 		t.Fatal("shelf file was not deleted")

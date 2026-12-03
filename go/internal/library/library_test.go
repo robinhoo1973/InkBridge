@@ -59,6 +59,35 @@ func TestScanAndAttach(t *testing.T) {
 	}
 }
 
+func TestBuildCatalogWarnsOnASINAliases(t *testing.T) {
+	root := t.TempDir()
+	docs := filepath.Join(root, "documents")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(docs, "书名_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456.azw3")
+	if err := os.WriteFile(alias, []byte("store"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig(t.TempDir())
+	out := BuildCatalog(root, []*model.Book{{BookID: "1", Title: "书名"}}, nil, cfg)
+	if len(out) != 1 || len(out[0].AliasPaths) != 1 || out[0].AliasPaths[0] != alias {
+		t.Fatalf("aliases = %#v", out)
+	}
+}
+
+func TestSplitASINSuffix(t *testing.T) {
+	if base, ok := splitASINSuffix("书名_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"); !ok || base != "书名" {
+		t.Fatalf("base=%q ok=%v", base, ok)
+	}
+	if base, ok := splitASINSuffix("书名_B012345678"); !ok || base != "书名" {
+		t.Fatalf("10-char ASIN base=%q ok=%v", base, ok)
+	}
+	if _, ok := splitASINSuffix("普通_书名"); ok {
+		t.Fatal("short underscore suffix must not be treated as an ASIN")
+	}
+}
+
 func TestBuildCatalogSortsByTitle(t *testing.T) {
 	root := t.TempDir()
 	cfg := DefaultConfig(t.TempDir())

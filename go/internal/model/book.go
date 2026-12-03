@@ -9,6 +9,10 @@ type Book struct {
 	EPUBPath string
 	Staged   string
 	Shelf    string
+	// AliasPaths lists files with the same base title plus a long ASIN-like
+	// suffix (Title_<ASIN>.azw3). They are displayed as a warning only; the
+	// delete action must never remove them automatically.
+	AliasPaths []string
 	// LocalAZW3 is computed by the catalog scan (Shelf or staged file exists).
 	// GUI cards use it instead of stat-ing every file on every search/redraw.
 	LocalAZW3 bool

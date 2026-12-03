@@ -159,7 +159,83 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 			books = append(books, b)
 		}
 	}
+	attachKindleAliases(root, books)
 	return books
+}
+
+// attachKindleAliases records files whose base title matches a catalog book
+// but whose filename carries a long ASIN-like suffix. They are read-only
+// warnings; the app must not treat or delete them as its own AZW3.
+func attachKindleAliases(root string, books []*model.Book) {
+	index := kindleAliasIndex(root)
+	if len(index) == 0 {
+		return
+	}
+	for _, b := range books {
+		if paths := index[aliasTitleKey(b.Title)]; len(paths) > 0 {
+			b.AliasPaths = append([]string(nil), paths...)
+		}
+	}
+}
+
+func kindleAliasIndex(root string) map[string][]string {
+	docs := filepath.Join(root, "documents")
+	entries, err := os.ReadDir(docs)
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		stem, ext := splitExt(entry.Name())
+		switch strings.ToLower(ext) {
+		case ".azw3", ".azw", ".kfx", ".mobi", ".epub":
+		default:
+			continue
+		}
+		base, ok := splitASINSuffix(stem)
+		if !ok {
+			continue
+		}
+		out[aliasTitleKey(base)] = append(out[aliasTitleKey(base)], filepath.Join(docs, entry.Name()))
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
+func aliasTitleKey(title string) string {
+	return strings.ToLower(strings.TrimSpace(convert.FatName(title)))
+}
+
+func splitExt(name string) (string, string) {
+	ext := filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext
+}
+
+// splitASINSuffix recognizes the "_<ASIN>" suffix Amazon uses for
+// store/downloaded files. It requires 10 chars (ASIN) or a long 20+ hash so a
+// normal title with an underscore is not misclassified.
+func splitASINSuffix(stem string) (string, bool) {
+	i := strings.LastIndexByte(stem, '_')
+	if i <= 0 {
+		return "", false
+	}
+	n := len(stem) - i - 1
+	// Amazon ASINs are 10 chars; Kindle content hashes are 20–32. Accept both,
+	// but not arbitrary short underscore words.
+	if n != 10 && n < 20 {
+		return "", false
+	}
+	for _, r := range stem[i+1:] {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return "", false
+		}
+	}
+	return stem[:i], true
 }
 
 // applyNoteMismatch marks the book when its generated files were built with
@@ -397,6 +473,7 @@ func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model
 			out = append(out, b)
 		}
 	}
+	attachKindleAliases(root, out)
 	// Keep a stable title order across refreshes. Without this, removing a
 	// device copy changes merge order and the grid appears to reshuffle.
 	sort.SliceStable(out, func(i, j int) bool {
