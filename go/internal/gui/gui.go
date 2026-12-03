@@ -169,13 +169,17 @@ type ui struct {
 	loginHelp    *widget.Label
 	loginActive  bool
 
-	editMode  bool
-	editStop  chan struct{}
-	editPhase float64
+	editMode       bool
+	editStop       chan struct{}
+	editPhase      float64
+	deleteExcluded map[string]bool
 
 	coverSem   chan struct{}
 	coverMu    sync.Mutex
 	coverCache map[string]image.Image
+
+	progressMu sync.Mutex
+	progressAt time.Time
 
 	jobsMu           sync.Mutex
 	queued           []*job
@@ -210,6 +214,7 @@ func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
 		app: a, win: win, svc: svc,
 		cards: map[string]*bookCard{}, coverSem: make(chan struct{}, 4),
 		coverCache: map[string]image.Image{}, dark: true,
+		deleteExcluded: map[string]bool{},
 	}
 	u.build()
 	return u
@@ -541,6 +546,18 @@ func (u *ui) indeterminate(label string) {
 }
 
 func (u *ui) setProgress(done, total int, label string) {
+	// Four chapter workers would otherwise queue a redraw per shard. Keep
+	// the bar responsive at ~10 Hz, but always let the final value through.
+	if total > 0 && done < total {
+		u.progressMu.Lock()
+		now := time.Now()
+		if now.Sub(u.progressAt) < 100*time.Millisecond {
+			u.progressMu.Unlock()
+			return
+		}
+		u.progressAt = now
+		u.progressMu.Unlock()
+	}
 	fyne.Do(func() {
 		if total <= 0 {
 			u.hideProgress()
@@ -718,6 +735,14 @@ func (u *ui) refreshCatalogLocal() {
 					}
 				}
 			}
+			// Recompute the cached local flag; carrying the old true value
+			// after a delete leaves the cover in "downloaded" mode.
+			carried.LocalAZW3 = carried.Shelf != ""
+			if carried.Staged != "" {
+				if info, err := os.Stat(carried.Staged); err == nil && !info.IsDir() && info.Size() > 0 {
+					carried.LocalAZW3 = true
+				}
+			}
 			books = append(books, &carried)
 		}
 		sort.SliceStable(books, func(i, j int) bool {
@@ -780,6 +805,9 @@ func (u *ui) renderCatalog() {
 	u.grid.Objects = u.grid.Objects[:0]
 	for _, b := range filtered {
 		card := newBookCard(u, b)
+		if u.editMode && u.deleteExcluded[b.BookID] {
+			card.setEditMode(false)
+		}
 		u.cards[b.BookID] = card
 		u.grid.Add(card)
 		u.loadCover(b, func(img image.Image) {
@@ -1344,7 +1372,12 @@ func (u *ui) workerLoop() {
 		// shelf fetch: deleting a Kindle AZW3 (or finishing any job) must be
 		// visible immediately. The local snapshot is queued first, so the
 		// remote refresh below starts only after it has been applied.
-		u.refreshCatalogLocal()
+		// A full grid rebuild per queued book is expensive and makes the UI
+		// sluggish during long syncs. Deletes still repaint immediately via
+		// applyKindleDeleted; otherwise refresh once when the queue drains.
+		if j.target == "delete-kindle" || !more {
+			u.refreshCatalogLocal()
+		}
 		if !more {
 			fyne.Do(func() { u.refreshCatalog(true) })
 		}
@@ -1441,6 +1474,7 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 		if b == nil {
 			return
 		}
+		u.deleteExcluded[b.BookID] = true
 		b.Shelf = ""
 		b.Staged = ""
 		b.LocalAZW3 = false
@@ -1526,6 +1560,7 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
 		func(ok bool) {
 			if ok {
+				u.deleteExcluded[b.BookID] = true
 				if card := u.cards[b.BookID]; card != nil {
 					// Acknowledge the confirmed delete immediately: stop this
 					// card's jiggle while the worker removes the files. The
@@ -1677,6 +1712,7 @@ func (u *ui) exitEditMode() {
 		return
 	}
 	u.editMode = false
+	u.deleteExcluded = map[string]bool{}
 	if u.editStop != nil {
 		close(u.editStop)
 		u.editStop = nil

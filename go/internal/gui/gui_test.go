@@ -522,4 +522,10 @@ func TestDeletedCardStopsJiggleAndTurnsGray(t *testing.T) {
 	if b.LocalAZW3 || b.Shelf != "" {
 		t.Fatalf("deleted book state = %#v", b)
 	}
+	if card.cover.Translucency == 0 {
+		t.Fatal("deleted card cover was not dimmed")
+	}
+	if !card.download.Visible() {
+		t.Fatal("deleted card did not show the download badge")
+	}
 }
