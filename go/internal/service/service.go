@@ -368,6 +368,7 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 		if public, loadErr := annotations.LoadPublic(a.Paths.StateDir, b.BookID); loadErr == nil {
 			b.PublicNotes = len(public)
 		}
+		b.PublicCached = annotations.PublicCached(a.Paths.StateDir, b.BookID)
 		// A Kindle/staged AZW3 counts as a built artifact even when its source
 		// cache directory is gone: the file can still carry an older inline
 		// notes appendix, so it must be allowed to become out of sync.
@@ -475,7 +476,11 @@ func (a *App) writeNoteCounts(dir string, b *model.Book) {
 	meta["book_id"] = b.BookID
 	meta["title"] = b.Title
 	meta["author"] = b.Author
-	meta["generator_version"] = epub.GeneratorVersion
+	// Preserve a cover-less build's stale marker; only a build that carried
+	// its cover may claim to be the current generator version.
+	if fmt.Sprint(meta["cover_embedded"]) != "false" {
+		meta["generator_version"] = epub.GeneratorVersion
+	}
 	meta["my_notes"] = mine
 	meta["public_notes"] = public
 	_ = state.Save(filepath.Join(dir, "metadata.json"), meta)
@@ -554,8 +559,12 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 			// AZW3 no longer matches it. Mark the book stale or
 			// ConvertAndCopy/PrepareKindle may reuse the old staged file
 			// instead of converting the fresh EPUB.
+			coverEmbedded := true
+			if meta := state.Load(filepath.Join(targetDir, "metadata.json"), map[string]any{}); meta != nil {
+				coverEmbedded = fmt.Sprint(meta["cover_embedded"]) != "false"
+			}
 			b.EPUBPath, b.CacheDir, b.Status, b.Stale = out, targetDir, "待转换", true
-			return b, a.saveBookMetadata(targetDir, b, base, mine, public)
+			return b, a.saveBookMetadata(targetDir, b, base, mine, public, coverEmbedded)
 		}
 	}
 	if !force && b.EPUBPath != "" && b.EPUBPath != out && generatedByCurrent(filepath.Dir(b.EPUBPath)) && a.noteCountsCurrent(filepath.Dir(b.EPUBPath), b) {
@@ -576,11 +585,13 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 	if session == nil {
 		return b, fmt.Errorf("微信读书登录态不可用，且没有可复用的基础 EPUB，请先扫码登录")
 	}
+	coverEmbedded := b.CoverURL == ""
 	if err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, base, epub.Options{
 		Context:  ctx,
 		CoverURL: b.CoverURL,
 		Progress: progress,
 		Logf:     func(string, ...any) {},
+		OnCover:  func(ok bool) { coverEmbedded = ok },
 	}); err != nil {
 		return b, err
 	}
@@ -598,20 +609,26 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, err
 	}
 	b.EPUBPath, b.CacheDir, b.Status, b.Stale = out, targetDir, "待转换", true
-	return b, a.saveBookMetadata(targetDir, b, base, mine, public)
+	return b, a.saveBookMetadata(targetDir, b, base, mine, public, coverEmbedded)
 }
 
-func (a *App) saveBookMetadata(dir string, b *model.Book, base string, mine, public int) error {
-	return state.Save(filepath.Join(dir, "metadata.json"), map[string]any{
+func (a *App) saveBookMetadata(dir string, b *model.Book, base string, mine, public int, coverEmbedded bool) error {
+	meta := map[string]any{
 		"book_id": b.BookID, "title": b.Title, "author": b.Author,
 		"format": "epub", "cached_full_book": b.EPUBPath, "cached_file": b.EPUBPath,
 		"base_epub": base, "cached_chapters": map[string]any{}, "source": "weread-network",
 		"cover": b.CoverURL, "coverUrl": b.CoverURL,
-		"generator_version": epub.GeneratorVersion,
-		"my_notes":          mine,
-		"public_notes":      public,
-		"downloaded_at":     time.Now().Unix(),
-	})
+		"cover_embedded": coverEmbedded,
+		"my_notes":       mine,
+		"public_notes":   public,
+		"downloaded_at":  time.Now().Unix(),
+	}
+	// A build without its cover is not current: keeping generator_version out
+	// makes the next catalog scan mark it stale so the cover is retried.
+	if coverEmbedded {
+		meta["generator_version"] = epub.GeneratorVersion
+	}
+	return state.Save(filepath.Join(dir, "metadata.json"), meta)
 }
 
 // removeIntermediateEPUB deletes the EPUB after AZW3 conversion while keeping
@@ -968,6 +985,7 @@ func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
 // SyncBookResult summarizes one queued full sync.
 type SyncBookResult struct {
 	MyNotes, PublicNotes      int
+	PublicErr                 string
 	Rebuilt                   bool
 	Uploaded, Skipped, Failed int
 }
@@ -985,8 +1003,11 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 		return res, err
 	}
 	res.MyNotes = len(anns)
-	public, _ := a.PullPublicNotes(ctx, b)
+	public, publicErr := a.PullPublicNotes(ctx, b)
 	res.PublicNotes = len(public)
+	if publicErr != nil {
+		res.PublicErr = publicErr.Error()
+	}
 
 	// Inline notes are part of the main AZW3, so a note change must rebuild
 	// the annotated book. The cached base EPUB avoids fetching chapters again.

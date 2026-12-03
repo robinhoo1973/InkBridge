@@ -42,6 +42,9 @@ type Options struct {
 	CoverURL string
 	Progress func(done, total int, label string)
 	Logf     func(format string, args ...any)
+	// OnCover reports whether a usable cover image was embedded. It lets the
+	// caller avoid marking a cover-less build as current.
+	OnCover func(embedded bool)
 }
 
 type chapterBuilder struct {
@@ -359,6 +362,9 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 				}
 			}
 		}
+	}
+	if opts.OnCover != nil {
+		opts.OnCover(coverManifest != "")
 	}
 	var manifest, spine, navpoints []string
 	if coverManifest != "" {

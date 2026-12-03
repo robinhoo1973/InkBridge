@@ -84,3 +84,17 @@ func TestNeedsKindleRootForMixedCommands(t *testing.T) {
 		t.Fatal("progress sync must require a Kindle root")
 	}
 }
+
+func TestTUILoginGateUsesActualSession(t *testing.T) {
+	t.Setenv("INKBRIDGE_NO_AUTO_LOGIN", "")
+	if tuiNeedsLogin(true) {
+		t.Fatal("a valid session must skip QR")
+	}
+	if !tuiNeedsLogin(false) {
+		t.Fatal("a missing session must show QR")
+	}
+	t.Setenv("INKBRIDGE_NO_AUTO_LOGIN", "1")
+	if tuiNeedsLogin(false) || tuiNeedsLogin(true) {
+		t.Fatal("explicit no-auto-login must suppress the gate")
+	}
+}

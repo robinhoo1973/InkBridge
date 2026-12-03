@@ -139,6 +139,14 @@ func PublicPath(stateDir, bookID string) string {
 	return filepath.Join(stateDir, "annotations", bookID+"-public.json")
 }
 
+// PublicCached reports whether a public-notes pull has completed at least once.
+// An empty cache file still counts: a book may genuinely have zero public
+// highlights, and that must not put it back into every sync plan.
+func PublicCached(stateDir, bookID string) bool {
+	info, err := os.Stat(PublicPath(stateDir, bookID))
+	return err == nil && !info.IsDir()
+}
+
 // SavePublic writes the public cache atomically.
 func SavePublic(stateDir, bookID string, anns []model.Annotation) error {
 	payload := map[string]any{

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -226,5 +227,37 @@ func TestRemoveIntermediateEPUBKeepsIndex(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "epub-index.json")); err != nil {
 		t.Fatal("chapter index missing")
+	}
+}
+
+func TestCoverlessBuildIsNotMarkedCurrent(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{Paths: config.Paths{StateDir: dir}}
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+
+	if err := a.saveBookMetadata(dir, b, filepath.Join(dir, "base.epub"), 0, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	meta := state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	if _, ok := meta["generator_version"]; ok {
+		t.Fatalf("coverless build marked current: %#v", meta)
+	}
+	if meta["cover_embedded"] != false {
+		t.Fatalf("cover_embedded = %#v", meta["cover_embedded"])
+	}
+
+	// A later note-count write must not promote the coverless build either.
+	a.writeNoteCounts(dir, b)
+	meta = state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	if _, ok := meta["generator_version"]; ok {
+		t.Fatalf("writeNoteCounts promoted a coverless build: %#v", meta)
+	}
+
+	if err := a.saveBookMetadata(dir, b, filepath.Join(dir, "base.epub"), 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	meta = state.Load(filepath.Join(dir, "metadata.json"), map[string]any{})
+	if got := fmt.Sprint(meta["generator_version"]); got != fmt.Sprint(epub.GeneratorVersion) {
+		t.Fatalf("generator_version = %s, want %d", got, epub.GeneratorVersion)
 	}
 }

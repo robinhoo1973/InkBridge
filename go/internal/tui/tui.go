@@ -2,9 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattn/go-runewidth"
@@ -73,7 +73,7 @@ type screen struct {
 	detailScroll int
 
 	busy     bool
-	spin     int
+	spin     atomic.Int64
 	results  chan result
 	stopSpin chan struct{}
 	spinning bool
@@ -148,10 +148,9 @@ func WaitKindle() bool {
 			}
 		}
 		put(1, h-3, "等待 Kindle USB 连接", termbox.ColorDefault, termbox.ColorDefault, 0)
-		right := "微信读书已登录  ·  USB未连接"
-		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
-			right = "微信读书未登录  ·  USB未连接"
-		}
+		// Login state is not known here (it is resolved after the Kindle root);
+		// do not assert a login status that may contradict the shelf page.
+		right := "USB 未连接"
 		put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, w-2), termbox.ColorDefault, termbox.ColorDefault, 0)
 		frame(w, h)
 		hsep(2, w)
@@ -493,7 +492,7 @@ func (s *screen) startSpinner() {
 			case <-stop:
 				return
 			case <-ticker.C:
-				s.spin++
+				s.spin.Add(1)
 				termbox.Interrupt()
 			}
 		}
@@ -709,10 +708,14 @@ func (s *screen) drawCatalog(w, h int) {
 	if device == "" {
 		device = "USB未连接"
 	}
+	if s.spinning {
+		left = spinner(int(s.spin.Load())) + " " + left
+	}
 	right := account + "  ·  " + device
 	leftW := max(10, inner-runewidth.StringWidth(right)-2)
 	put(1, h-3, fit(left, leftW), termbox.ColorDefault, termbox.ColorDefault, leftAttr)
-	put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, inner), termbox.ColorDefault, termbox.ColorDefault, 0)
+	put(max(1, w-1-runewidth.StringWidth(right)), h-3, fit(right, inner),
+		statusColor(account, device), termbox.ColorDefault, 0)
 	frame(w, h)
 	hsep(2, w)
 	hsep(h-4, w)

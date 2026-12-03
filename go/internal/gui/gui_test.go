@@ -662,3 +662,14 @@ func TestStatusIconsDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanSyncFetchesNewPublicNotesOnce(t *testing.T) {
+	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true}
+	if p, ok := planSync(b); !ok || p.direction != syncDownload {
+		t.Fatalf("new shelf book plan = %#v ok=%v", p, ok)
+	}
+	b.PublicCached = true
+	if _, ok := planSync(b); ok {
+		t.Fatal("a completed empty public cache must not queue again")
+	}
+}
