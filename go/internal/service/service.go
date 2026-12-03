@@ -139,6 +139,15 @@ func (a *App) session() *weread.Session {
 // HasSession reports whether a WeRead session is available.
 func (a *App) HasSession() bool { return a.session() != nil }
 
+// LoadStoredSession loads a persisted native session without clearing the
+// logout marker. Used by the TUI to skip the QR page when already logged in.
+func (a *App) LoadStoredSession() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reloadSessionLocked()
+	return a.Session != nil
+}
+
 // ReloadSession picks up fresh native WeRead credentials.
 func (a *App) ReloadSession() {
 	_ = os.Remove(a.logoutMarker())
