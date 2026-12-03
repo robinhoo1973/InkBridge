@@ -16,101 +16,163 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// chip is a compact filled status label with an optional status glyph.
+type chipState int
+
+const (
+	chipOff chipState = iota
+	chipOn
+	chipBusy
+	chipError
+)
+
+// chip is an icon-only status tile. The old text label is kept only as the
+// accessibility/tooltip label; the saturated glyph and its soft tint carry
+// the state visually.
 type chip struct {
 	widget.BaseWidget
-	kind      string
-	bg        *canvas.Rectangle
-	text      *canvas.Text
-	icon      *canvas.Image
-	content   fyne.CanvasObject
-	onTap     func()
-	fill      color.Color
-	reservedW float32
+	kind    string
+	state   chipState
+	bg      *canvas.Rectangle
+	icon    *canvas.Image
+	badgeBg *canvas.Circle
+	badge   *canvas.Text
+	content fyne.CanvasObject
+	onTap   func()
+	fill    color.Color
+	label   string
+	tip     hoverTip
+	focused bool
 
 	blinkMu   sync.Mutex
 	blinkStop chan struct{}
 	blinking  atomic.Bool
 }
 
+const chipDim = 30
+
 func newChip(kind, label string, fill color.Color, onTap func()) *chip {
-	c := &chip{kind: kind, onTap: onTap, fill: fill}
-	c.bg = canvas.NewRectangle(fill)
-	c.bg.CornerRadius = 6
-	c.text = canvas.NewText(label, color.White)
-	c.text.TextSize = 12
-	c.text.TextStyle = fyne.TextStyle{Bold: true}
-	c.text.Alignment = fyne.TextAlignCenter
-	c.icon = canvas.NewImageFromResource(statusIcon(kind))
+	c := &chip{kind: kind, onTap: onTap, fill: fill, label: label}
+	c.bg = canvas.NewRectangle(chipTint(fill, chipOff))
+	c.bg.CornerRadius = 8
+	c.bg.SetMinSize(fyne.NewSize(chipDim, chipDim))
+	c.icon = canvas.NewImageFromResource(statusIcon(kind, nrgba(fill)))
 	c.icon.FillMode = canvas.ImageFillContain
-	c.icon.SetMinSize(fyne.NewSize(16, 16))
+	c.icon.SetMinSize(fyne.NewSize(20, 20))
 	if kind == "" {
 		c.icon.Hide()
 	}
-	row := container.NewHBox(c.icon, c.text)
-	c.content = container.NewStack(c.bg, container.NewCenter(row))
+	// Keep the visual tile 30px but the hit target 36px, as recommended by
+	// the design review; the extra ring is transparent.
+	hit := canvas.NewRectangle(color.Transparent)
+	hit.SetMinSize(fyne.NewSize(36, 36))
+	c.badgeBg = canvas.NewCircle(hex("#0f172a"))
+	c.badge = canvas.NewText(chipBadge(chipOff), color.White)
+	c.badge.TextSize = 9
+	c.badge.TextStyle = fyne.TextStyle{Bold: true}
+	c.badge.Alignment = fyne.TextAlignCenter
+	content := container.NewWithoutLayout(hit, c.bg, c.icon, c.badgeBg, c.badge)
+	content.Layout = chipLayout{}
+	c.content = content
 	c.ExtendBaseWidget(c)
-	c.resizeToText()
 	return c
 }
 
-func (c *chip) glyphWidth() float32 {
-	if c.kind == "" {
-		return 0
+// chipBadge adds a non-color shape for each state. Color alone fails WCAG
+// 1.4.1 for color-blind users; the tiny corner mark is the redundant channel.
+func chipBadge(state chipState) string {
+	switch state {
+	case chipOn:
+		return "✓"
+	case chipBusy:
+		return "…"
+	case chipError:
+		return "!"
+	default:
+		return "–"
 	}
-	return 16 + 4
 }
 
-func (c *chip) resizeToText() {
-	size := c.text.MinSize()
-	w := size.Width + c.glyphWidth() + 16
-	if w < c.reservedW {
-		w = c.reservedW
+type chipLayout struct{}
+
+func (chipLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) != 5 {
+		return
 	}
-	c.bg.SetMinSize(fyne.NewSize(w, size.Height+4))
+	hit, bg, icon, badgeBg, badge := objects[0], objects[1], objects[2], objects[3], objects[4]
+	hit.Resize(size)
+	hit.Move(fyne.NewPos(0, 0))
+	tileX := (size.Width - chipDim) / 2
+	tileY := (size.Height - chipDim) / 2
+	bg.Resize(fyne.NewSize(chipDim, chipDim))
+	bg.Move(fyne.NewPos(tileX, tileY))
+	icon.Resize(fyne.NewSize(20, 20))
+	icon.Move(fyne.NewPos(tileX+(chipDim-20)/2, tileY+(chipDim-20)/2))
+	badgeBg.Resize(fyne.NewSize(12, 12))
+	badgeBg.Move(fyne.NewPos(tileX+chipDim-12, tileY+chipDim-12))
+	badge.Resize(fyne.NewSize(12, 12))
+	badge.Move(fyne.NewPos(tileX+chipDim-12, tileY+chipDim-13))
 }
 
-func (c *chip) Reserve(label string) {
-	probe := canvas.NewText(label, color.White)
-	probe.TextSize = c.text.TextSize
-	probe.TextStyle = c.text.TextStyle
-	size := probe.MinSize()
-	minW := size.Width + c.glyphWidth() + 16
-	if minW > c.reservedW {
-		c.reservedW = minW
-		c.Resize(fyne.NewSize(minW, size.Height+4))
-		c.Refresh()
+func (chipLayout) MinSize([]fyne.CanvasObject) fyne.Size { return fyne.NewSize(36, 36) }
+
+// chipTint keeps the state color recognizable while letting the glyph stay
+// the dominant, saturated element. Off is nearly transparent so a connected
+// tile visibly "lights up" instead of looking like a disabled button.
+func chipTint(fill color.Color, state chipState) color.Color {
+	n := nrgba(fill)
+	switch state {
+	case chipOn:
+		n.A = 0x38
+	case chipBusy:
+		n.A = 0x2e
+	case chipError:
+		n.A = 0x28
+	default:
+		n.A = 0x14
 	}
-	c.resizeToText()
+	return n
 }
 
-// Set changes the label and state color. It always stops a running pulse;
-// SetStatus restarts it for the connecting state.
+// Reserve is kept for the previous text-chip call sites; icon chips have a
+// fixed size and do not need label-width reservation.
+func (c *chip) Reserve(string) {}
+
+// Set changes the accessible label and state color for an ordinary connected
+// state.
 func (c *chip) Set(label string, fill color.Color) {
-	c.stopBlink()
-	c.text.Text = label
-	c.fill = fill
-	c.bg.FillColor = fill
-	c.text.Color = color.White
-	if c.icon != nil {
-		c.icon.Translucency = 0
-	}
-	c.resizeToText()
-	c.text.Refresh()
-	c.bg.Refresh()
-	c.Refresh()
+	c.SetStatus(label, fill, chipOn)
 }
 
 // SetStatus sets a status and starts a short pulse while a connection is
-// being established. The pulse alternates the chip between full and dim.
-func (c *chip) SetStatus(label string, fill color.Color, connecting bool) {
-	c.Set(label, fill)
-	if connecting {
+// being established. It always stops an earlier pulse first.
+func (c *chip) SetStatus(label string, fill color.Color, state chipState) {
+	c.stopBlink()
+	c.label = label
+	c.state = state
+	c.tip.setText(label)
+	c.fill = fill
+	c.bg.FillColor = chipTint(fill, state)
+	if c.badge != nil {
+		c.badge.Text = chipBadge(state)
+		c.badge.Refresh()
+	}
+	if c.icon != nil {
+		c.icon.Resource = statusIcon(c.kind, nrgba(fill))
+		c.icon.Translucency = 0
+		c.icon.Refresh()
+	}
+	c.bg.Refresh()
+	c.Refresh()
+	if state == chipBusy {
 		c.startBlink()
 	}
 }
 
 func (c *chip) startBlink() {
+	if app := fyne.CurrentApp(); app != nil && !app.Settings().ShowAnimations() {
+		// The busy badge stays visible; never make motion the only signal.
+		return
+	}
 	c.blinkMu.Lock()
 	defer c.blinkMu.Unlock()
 	if c.blinkStop != nil {
@@ -120,15 +182,33 @@ func (c *chip) startBlink() {
 	c.blinkStop = stop
 	c.blinking.Store(true)
 	go func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
+		// 800ms half-cycle = 1.6s breathing; three cycles then hold full so a
+		// slow QR login does not blink forever. Kindle starts on the opposite
+		// phase when both chips connect at once.
+		ticker := time.NewTicker(800 * time.Millisecond)
 		defer ticker.Stop()
-		on := false
-		for {
+		on := c.kind == "kindle"
+		for tick := 1; ; tick++ {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
 				on = !on
+				if tick >= 6 {
+					fyne.Do(func() {
+						if c.blinking.Load() {
+							c.applyBlink(false)
+						}
+					})
+					c.blinking.Store(false)
+					c.blinkMu.Lock()
+					if c.blinkStop == stop {
+						close(stop)
+						c.blinkStop = nil
+					}
+					c.blinkMu.Unlock()
+					return
+				}
 				fyne.Do(func() {
 					if !c.blinking.Load() {
 						return
@@ -148,34 +228,21 @@ func (c *chip) stopBlink() {
 		c.blinkStop = nil
 	}
 	c.blinkMu.Unlock()
-	c.applyBlink(true)
+	c.applyBlink(false)
 }
 
+// applyBlink only moves the glyph opacity; the tinted tile stays stable so
+// the titlebar does not flash a large colored block.
 func (c *chip) applyBlink(dim bool) {
-	base := c.fill
-	if base == nil {
-		base = color.White
+	if c.icon == nil {
+		return
 	}
 	if dim {
-		n := nrgba(base)
-		n.A = 0x66
-		c.bg.FillColor = n
-		c.text.Color = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x88}
-		if c.icon != nil {
-			c.icon.Translucency = 0.55
-		}
+		c.icon.Translucency = 0.55
 	} else {
-		c.bg.FillColor = base
-		c.text.Color = color.White
-		if c.icon != nil {
-			c.icon.Translucency = 0
-		}
+		c.icon.Translucency = 0
 	}
-	c.bg.Refresh()
-	c.text.Refresh()
-	if c.icon != nil {
-		c.icon.Refresh()
-	}
+	c.icon.Refresh()
 }
 
 func (c *chip) CreateRenderer() fyne.WidgetRenderer {
@@ -193,6 +260,61 @@ func (c *chip) Cursor() desktop.Cursor {
 		return desktop.PointerCursor
 	}
 	return desktop.DefaultCursor
+}
+
+// MouseIn implements desktop.Hoverable; the text label is no longer visible,
+// so the tooltip carries the full state on hover.
+func (c *chip) MouseIn(ev *desktop.MouseEvent)    { c.tip.in(ev) }
+func (c *chip) MouseMoved(ev *desktop.MouseEvent) { c.tip.move(ev) }
+func (c *chip) MouseOut()                         { c.tip.out() }
+
+func (c *chip) AccessibilityLabel() string {
+	if c.label != "" {
+		return c.label
+	}
+	switch c.kind {
+	case "weread":
+		return "微信读书连接状态"
+	case "kindle":
+		return "Kindle 连接状态"
+	default:
+		return "状态"
+	}
+}
+
+func (c *chip) AccessibilityRole() fyne.AccessibleRole {
+	if c.onTap != nil {
+		return fyne.AccessibleRoleButton
+	}
+	return fyne.AccessibleRoleText
+}
+
+// FocusGained/FocusLost/TypedKey make the clickable login chip reachable by
+// keyboard; WCAG 2.1.1 requires an input path that is not pointer-only.
+func (c *chip) FocusGained() {
+	if c.onTap == nil {
+		return
+	}
+	c.focused = true
+	c.bg.StrokeWidth = 2
+	c.bg.StrokeColor = theme.Color(theme.ColorNameFocus)
+	c.bg.Refresh()
+}
+
+func (c *chip) FocusLost() {
+	c.focused = false
+	c.bg.StrokeWidth = 0
+	c.bg.Refresh()
+}
+
+func (c *chip) TypedKey(ev *fyne.KeyEvent) {
+	if ev == nil || c.onTap == nil {
+		return
+	}
+	switch ev.Name {
+	case fyne.KeyReturn, fyne.KeyEnter, fyne.KeySpace:
+		c.onTap()
+	}
 }
 
 // iconAction is a compact colored action badge for the cover cards.
