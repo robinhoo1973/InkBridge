@@ -159,10 +159,10 @@ jobs:
       - name: Test
         working-directory: go
         run: go test ./...
-      - name: Race test (Linux)
+      - name: Race test (Linux, excluding Fyne test driver)
         if: runner.os == 'Linux'
         working-directory: go
-        run: go test -race ./...
+        run: go test -race $(go list ./... | grep -v '/internal/gui$')
       - name: Vet
         working-directory: go
         run: go vet ./...
