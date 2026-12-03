@@ -111,22 +111,31 @@ func Run(opts Options) int {
 			return 2
 		}
 		if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" {
+			// Respect an explicit --settings or --root; otherwise fall back to
+			// the native credential store, like the GUI startup path.
+			probeSettings := opts.Settings
+			if probeSettings == "" && opts.Root != "" {
+				probeSettings = filepath.Join(opts.Root, "koreader", "settings", "weread.lua")
+			}
 			preSvc := service.Adopt("", paths,
 				state.Load(paths.StateFile, map[string]any{"books": map[string]any{}}),
-				state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}}), "", nil)
-			pre := &tui.App{
-				Title: "Kindle × 微信读书 同步工具   v" + version.String(),
-				Login: func() (*omni.LoginSession, error) { return preSvc.StartLogin() },
-				OnLogin: func() error {
-					preSvc.ReloadSession()
-					if !preSvc.HasSession() {
-						return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
-					}
-					return nil
-				},
-			}
-			if !tui.Login(pre) {
-				return 1
+				state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}}), probeSettings, nil)
+			// A valid stored session must skip the QR page, matching the GUI.
+			if !preSvc.LoadStoredSession() {
+				pre := &tui.App{
+					Title: "Kindle × 微信读书 同步工具   v" + version.String(),
+					Login: func() (*omni.LoginSession, error) { return preSvc.StartLogin() },
+					OnLogin: func() error {
+						preSvc.ReloadSession()
+						if !preSvc.HasSession() {
+							return fmt.Errorf("登录成功，但登录态加载失败；请重新扫码")
+						}
+						return nil
+					},
+				}
+				if !tui.Login(pre) {
+					return 1
+				}
 			}
 		}
 		loginDone = true
@@ -298,7 +307,10 @@ func runTUI(root string, paths config.Paths, stateData, ledger map[string]any, s
 		Items:   items,
 		Refresh: build,
 		NeedsLogin: func() bool {
-			return !loginDone && os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1"
+			// Judge by the session the TUI will actually use, not by the probe
+			// App or a pre-login flag. A probe false positive must still fall
+			// back to the QR page instead of entering an unauthenticated shelf.
+			return os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") != "1" && !svc.HasSession()
 		},
 		Login: func() (*omni.LoginSession, error) {
 			return svc.StartLogin()
