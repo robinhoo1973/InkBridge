@@ -102,9 +102,10 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 			BookID: "b1", Title: "三体", Author: "刘慈欣", Status: "已转换",
 			OnKOReader: true, InWeRead: true, NotesCount: 1,
 			WereadNotes: 2, PublicNotes: 3, LocalNotes: 2, LocalPublicNotes: 1,
-			EPUBPath: filepath.Join(root, "koreader", "weread", "cache", "b1", "三体 - full.epub"),
-			Shelf:    filepath.Join(root, "documents", "三体.azw3"),
-			NewNotes: []*model.Clipping{{Text: "笔记"}},
+			EPUBPath:  filepath.Join(root, "koreader", "weread", "cache", "b1", "三体 - full.epub"),
+			Shelf:     filepath.Join(root, "documents", "三体.azw3"),
+			LocalAZW3: true,
+			NewNotes:  []*model.Clipping{{Text: "笔记"}},
 		},
 		{BookID: "b2", Title: "活着", Author: "余华", Status: "待转换"},
 	}
@@ -135,8 +136,11 @@ func TestUIBuildsCatalogFiltersAndSelection(t *testing.T) {
 	if card == nil {
 		t.Fatal("selected card missing")
 	}
-	if !card.kindle.active {
-		t.Fatal("Kindle card action is inactive")
+	if !hasLocal(card.book) {
+		t.Fatal("local AZW3 not detected")
+	}
+	if card.download.Visible() {
+		t.Fatal("download badge shown for a local AZW3")
 	}
 	if card.friendCount.text.Text != "友3" || card.mineCount.text.Text != "我2" {
 		t.Fatalf("card counts = %q/%q", card.friendCount.text.Text, card.mineCount.text.Text)
@@ -273,22 +277,17 @@ func detailHasForbiddenControl(obj fyne.CanvasObject) bool {
 	return false
 }
 
-func TestHasLocalRequiresRealAZW3(t *testing.T) {
-	dir := t.TempDir()
-	b := &model.Book{BookID: "b1", EPUBPath: filepath.Join(dir, "book.epub")}
+func TestHasLocalUsesCatalogFlag(t *testing.T) {
+	b := &model.Book{BookID: "b1", EPUBPath: "book.epub"}
 	if hasLocal(b) {
 		t.Fatal("intermediate EPUB counted as a local AZW3")
 	}
-	staged := filepath.Join(dir, "b1.azw3")
-	if err := os.WriteFile(staged, []byte("mobi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	b.Staged = staged
-	b.Status = "有更新"
+	b.LocalAZW3 = true
 	if !hasLocal(b) {
-		t.Fatal("existing staged AZW3 not recognized")
+		t.Fatal("catalog local flag not recognized")
 	}
-	b.Staged = filepath.Join(dir, "missing.azw3")
+	b.LocalAZW3 = false
+	b.Staged = "missing.azw3"
 	if hasLocal(b) {
 		t.Fatal("missing staged AZW3 counted as local")
 	}
@@ -346,7 +345,9 @@ func TestCoverGridFillsWidth(t *testing.T) {
 func TestCoverDotCenterPinnedToCoverCorner(t *testing.T) {
 	cover := canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
 	dot := newDotButton(color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}, nil)
-	box := newCoverDotBox(cover, dot)
+	download := canvas.NewRectangle(color.Transparent)
+	remove := canvas.NewRectangle(color.Transparent)
+	box := newCoverBadgeBox(cover, dot, download, remove)
 	r := box.CreateRenderer()
 	r.Layout(fyne.NewSize(160, cardCoverHeight+dotHitSize/2))
 	wantX := cover.Position().X + cover.Size().Width
@@ -373,9 +374,20 @@ func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
 	}
 }
 
+func withLocalAZW3(t *testing.T, b *model.Book) *model.Book {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), b.BookID+".azw3")
+	if err := os.WriteFile(path, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.Staged = path
+	b.LocalAZW3 = true
+	return b
+}
+
 func TestCardUpdateDotOnlyForStaleBooks(t *testing.T) {
 	u := newTestUI(t)
-	stale := newBookCard(u, &model.Book{BookID: "b1", Title: "旧缓存", Stale: true})
+	stale := newBookCard(u, withLocalAZW3(t, &model.Book{BookID: "b1", Title: "旧缓存", Stale: true}))
 	if !stale.dot.Visible() {
 		t.Fatal("stale book has no update dot")
 	}
@@ -451,23 +463,27 @@ func TestBadgeDotsFollowCountDirection(t *testing.T) {
 	u := newTestUI(t)
 	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
 	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
-	cloudMore := newBookCard(u, &model.Book{
+	cloudMore := newBookCard(u, withLocalAZW3(t, &model.Book{
 		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
-	})
+	}))
 	if !cloudMore.dot.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
 		t.Fatal("mismatch dots missing")
 	}
 	if cloudMore.mineCount.dot.FillColor != red || cloudMore.friendCount.dot.FillColor != red {
 		t.Fatal("cloud surplus must use red dots")
 	}
-	localMore := newBookCard(u, &model.Book{
+	localMore := newBookCard(u, withLocalAZW3(t, &model.Book{
 		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
-	})
+	}))
 	if !localMore.dot.Visible() || !localMore.mineCount.dot.Visible() {
 		t.Fatal("any mismatch must show cover red dot and own blue dot")
 	}
 	if localMore.mineCount.dot.FillColor != blue {
 		t.Fatal("local surplus must use blue dot")
+	}
+	noLocal := newBookCard(u, &model.Book{BookID: "b3", WereadNotes: 2, LocalNotes: 1})
+	if noLocal.dot.Visible() || noLocal.mineCount.dot.Visible() || noLocal.friendCount.dot.Visible() {
+		t.Fatal("non-local book must not show mismatch dots")
 	}
 }
 
@@ -481,5 +497,67 @@ func TestSyncQueueShortestFirst(t *testing.T) {
 	if len(got) != 2 || got[0].book.BookID != "3" || got[0].direction != syncUpload ||
 		got[1].book.BookID != "2" || got[1].direction != syncDownload {
 		t.Fatalf("queue = %#v", got)
+	}
+}
+
+func TestEditModeCoverBadgesAndDimState(t *testing.T) {
+	u := newTestUI(t)
+	local := withLocalAZW3(t, &model.Book{BookID: "b1", Title: "本地书", Stale: true})
+	remote := &model.Book{BookID: "b2", Title: "云端书", Status: "未下载"}
+	u.applyCatalog([]*model.Book{local, remote})
+	u.enterEditMode()
+	t.Cleanup(u.exitEditMode)
+	localCard := u.cards["b1"]
+	remoteCard := u.cards["b2"]
+	if localCard == nil || remoteCard == nil {
+		t.Fatal("cards missing")
+	}
+	if !localCard.editMode || !remoteCard.editMode {
+		t.Fatal("edit mode not applied to all cards")
+	}
+	if !localCard.remove.Visible() || localCard.download.Visible() {
+		t.Fatal("local card must show delete badge, not download")
+	}
+	if localCard.dot.Visible() {
+		t.Fatal("update dot must hide in edit mode")
+	}
+	if !remoteCard.download.Visible() || remoteCard.remove.Visible() {
+		t.Fatal("non-local card must keep download badge, no delete badge")
+	}
+	if remoteCard.cover.Translucency == 0 {
+		t.Fatal("non-local cover was not dimmed")
+	}
+	if !u.editDoneBtn.Visible() {
+		t.Fatal("done button not shown")
+	}
+	u.exitEditMode()
+	if localCard.remove.Visible() || u.editDoneBtn.Visible() {
+		t.Fatal("edit mode did not exit cleanly")
+	}
+	if !localCard.dot.Visible() {
+		t.Fatal("update dot not restored after edit mode")
+	}
+}
+
+func TestDeleteClearsCoverAndCountDots(t *testing.T) {
+	u := newTestUI(t)
+	b := withLocalAZW3(t, &model.Book{
+		BookID: "b1", Title: "书", Stale: true,
+		WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
+	})
+	u.applyCatalog([]*model.Book{b})
+	card := u.cards["b1"]
+	if !card.dot.Visible() || !card.mineCount.dot.Visible() || !card.friendCount.dot.Visible() {
+		t.Fatal("mismatch dots missing before delete")
+	}
+	u.applyKindleDeleted(b)
+	if card.dot.Visible() || card.mineCount.dot.Visible() || card.friendCount.dot.Visible() {
+		t.Fatal("status dots still visible after delete")
+	}
+	if !card.download.Visible() {
+		t.Fatal("download badge not shown after delete")
+	}
+	if card.cover.Translucency == 0 {
+		t.Fatal("cover not dimmed after delete")
 	}
 }

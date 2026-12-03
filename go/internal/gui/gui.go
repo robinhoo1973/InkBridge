@@ -12,6 +12,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -152,6 +153,7 @@ type ui struct {
 	detailBtn     *widget.Button
 	progressBtn   *widget.Button
 	queueBtn      *widget.Button
+	editDoneBtn   *widget.Button
 	hint          *widget.Label
 
 	detail    *detailPanel
@@ -164,6 +166,10 @@ type ui struct {
 	loginRetry   *widget.Button
 	loginHelp    *widget.Label
 	loginActive  bool
+
+	editMode  bool
+	editStop  chan struct{}
+	editPhase float64
 
 	coverSem   chan struct{}
 	coverMu    sync.Mutex
@@ -208,6 +214,9 @@ func (u *ui) build() {
 	u.search.OnChanged = func(string) { u.renderCatalog() }
 	u.refreshBtn = widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() { u.refreshCatalog(true) })
 	u.notesBtn = widget.NewButtonWithIcon("笔记同步", theme.DocumentIcon(), u.syncSelectedNotes)
+	u.editDoneBtn = widget.NewButtonWithIcon("完成", theme.ConfirmIcon(), func() { u.exitEditMode() })
+	u.editDoneBtn.Importance = widget.HighImportance
+	u.editDoneBtn.Hide()
 	u.avatar = newAvatarButton(u.showAccountMenu)
 	u.hint = widget.NewLabel("双击卡片查看详情")
 	u.hint.SizeName = theme.SizeNameCaptionText
@@ -216,7 +225,7 @@ func (u *ui) build() {
 	// width (Fyne grows the window to the toolbar's MinSize).
 	u.hint.Truncation = fyne.TextTruncateEllipsis
 	hintBox := container.NewGridWrap(fyne.NewSize(340, 24), u.hint)
-	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, layout.NewSpacer(), hintBox,
+	toolbar := container.NewHBox(u.notesBtn, u.refreshBtn, u.editDoneBtn, layout.NewSpacer(), hintBox,
 		widget.NewLabel("搜索:"), container.NewGridWrap(fyne.NewSize(220, 36), u.search))
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
@@ -394,6 +403,13 @@ func (u *ui) start() {
 }
 
 func (u *ui) shutdown() {
+	if u.editMode {
+		u.editMode = false
+		if u.editStop != nil {
+			close(u.editStop)
+			u.editStop = nil
+		}
+	}
 	// Drop the window-scoped tooltip manager so its watch goroutine stops and
 	// the map does not keep this UI/window tree alive after close.
 	uiTooltipsMu.Lock()
@@ -525,7 +541,7 @@ func (u *ui) setBusy(busy bool) {
 			if u.progressBtn != nil {
 				u.progressBtn.Disable()
 			}
-		} else if u.detail == nil || !u.detail.visible {
+		} else if (u.detail == nil || !u.detail.visible) && !u.editMode {
 			if u.notesBtn != nil {
 				u.notesBtn.Enable()
 			}
@@ -669,6 +685,9 @@ func (u *ui) renderCatalog() {
 			filtered = append(filtered, b)
 		}
 	}
+	for _, old := range u.cards {
+		old.cancelLongPress()
+	}
 	u.cards = make(map[string]*bookCard, len(filtered))
 	u.grid.Objects = u.grid.Objects[:0]
 	for _, b := range filtered {
@@ -801,7 +820,7 @@ func (u *ui) selectBook(b *model.Book) {
 		u.detailBar.SetText(bookDetailLine(b, u.svc.RootPath()))
 	}
 	if u.detailBtn != nil {
-		if u.detail != nil && u.detail.visible {
+		if u.editMode || (u.detail != nil && u.detail.visible) {
 			// The sheet owns the workspace; do not re-enable a covered button
 			// that keyboard focus could still reach.
 			u.detailBtn.Disable()
@@ -817,7 +836,7 @@ func (u *ui) selectBook(b *model.Book) {
 		u.jobsMu.Lock()
 		busy := u.active != nil || len(u.queued) > 0
 		u.jobsMu.Unlock()
-		if busy || (u.detail != nil && u.detail.visible) {
+		if busy || u.editMode || (u.detail != nil && u.detail.visible) {
 			u.progressBtn.Disable()
 		} else {
 			u.progressBtn.Enable()
@@ -853,6 +872,9 @@ func (u *ui) showSelectedDetail() {
 }
 
 func (u *ui) showBookDetail(b *model.Book, section detailSection) {
+	if u.editMode {
+		return
+	}
 	u.loginMu.Lock()
 	loginActive := u.loginActive
 	u.loginMu.Unlock()
@@ -1216,14 +1238,14 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 		}
 		b.Shelf = ""
 		b.Staged = ""
+		b.LocalAZW3 = false
 		if b.EPUBPath != "" {
 			b.Status = "待转换"
 		} else {
 			b.Status = "未下载"
 		}
 		if card := u.cards[b.BookID]; card != nil {
-			card.kindle.SetActive(hasLocal(b))
-			card.kindle.tip.setText(azw3HoverText(b))
+			card.refreshCounts()
 		}
 		if u.selected != nil && u.selected.BookID == b.BookID {
 			u.selectBook(b)
@@ -1273,6 +1295,27 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 	return false
 }
 
+// confirmDeleteKindle is shared by the old Kindle icon path and the cover
+// editor's red delete badge. It removes both the device file and the staged
+// offline copy after one explicit confirmation.
+func (u *ui) confirmDeleteKindle(b *model.Book) {
+	if b == nil {
+		return
+	}
+	u.selectBook(b)
+	if u.isPending(b.BookID, "delete-kindle") {
+		u.setStatus("《%s》已在删除队列中", b.Title)
+		return
+	}
+	dialog.ShowConfirm("删除 Kindle 文件",
+		fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
+		func(ok bool) {
+			if ok {
+				u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
+			}
+		}, u.win)
+}
+
 func (u *ui) toggleKindle(b *model.Book) {
 	if b == nil {
 		return
@@ -1289,13 +1332,7 @@ func (u *ui) toggleKindle(b *model.Book) {
 		return
 	}
 	if b.Shelf != "" && shelfReady(b.Shelf) {
-		dialog.ShowConfirm("删除 Kindle 文件",
-			fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
-			func(ok bool) {
-				if ok {
-					u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
-				}
-			}, u.win)
+		u.confirmDeleteKindle(b)
 		return
 	}
 	if u.toggleJob(b, "kindle") {
@@ -1362,6 +1399,79 @@ func (u *ui) syncSelectedNotes() {
 			u.enqueue(p.book, "sync-full", "正在排队同步："+p.book.Title)
 		}
 	}, u.win)
+}
+
+// enterEditMode starts the iOS-style cover editor: every cover jiggles and
+// local books expose a delete badge. It is intentionally mouse/gesture based;
+// the 完成 button and Escape exit it.
+func (u *ui) enterEditMode() {
+	if u.editMode {
+		return
+	}
+	u.editMode = true
+	if u.detail != nil && u.detail.visible {
+		u.detail.hide()
+	}
+	if u.detailBtn != nil {
+		u.detailBtn.Disable()
+	}
+	if u.progressBtn != nil {
+		u.progressBtn.Disable()
+	}
+	if u.editDoneBtn != nil {
+		u.editDoneBtn.Show()
+	}
+	u.setHint("编辑模式：点封面右上角 − 删除；完成后点“完成”")
+	for _, card := range u.cards {
+		card.setEditMode(true)
+	}
+	stop := make(chan struct{})
+	u.editStop = stop
+	go func() {
+		ticker := time.NewTicker(45 * time.Millisecond)
+		defer ticker.Stop()
+		phase := 0.0
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				phase += 0.55
+				dx := float32(math.Sin(phase)) * 1.6
+				fyne.Do(func() {
+					if !u.editMode {
+						return
+					}
+					for _, card := range u.cards {
+						card.setJiggle(dx)
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (u *ui) exitEditMode() {
+	if !u.editMode {
+		return
+	}
+	u.editMode = false
+	if u.editStop != nil {
+		close(u.editStop)
+		u.editStop = nil
+	}
+	for _, card := range u.cards {
+		card.setEditMode(false)
+	}
+	if u.editDoneBtn != nil {
+		u.editDoneBtn.Hide()
+	}
+	if u.selected != nil {
+		u.selectBook(u.selected)
+	} else {
+		u.showEmptyDetail()
+	}
+	u.setHint("双击卡片查看详情")
 }
 
 func (u *ui) pushSelectedProgress() {

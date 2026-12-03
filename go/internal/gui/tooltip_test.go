@@ -177,8 +177,11 @@ func TestCardHoverTextsAndAccessibilityLabels(t *testing.T) {
 	if !strings.Contains(card.tip.text, "双击查看详情") {
 		t.Fatalf("card hover text = %q", card.tip.text)
 	}
-	if !strings.Contains(card.kindle.tip.text, "AZW3") {
-		t.Fatalf("AZW3 hover text = %q", card.kindle.tip.text)
+	if !strings.Contains(card.download.tip.text, "下载") {
+		t.Fatalf("download hover text = %q", card.download.tip.text)
+	}
+	if !strings.Contains(card.remove.tip.text, "删除") {
+		t.Fatalf("delete hover text = %q", card.remove.tip.text)
 	}
 	if !strings.Contains(card.friendCount.tip.text, "书友公开内容") {
 		t.Fatalf("friend hover text = %q", card.friendCount.tip.text)
@@ -190,7 +193,8 @@ func TestCardHoverTextsAndAccessibilityLabels(t *testing.T) {
 		t.Fatalf("update dot hover text = %#v", card.dot)
 	}
 	if card.tip.manager != u.tooltipManager() ||
-		card.kindle.tip.manager != card.tip.manager ||
+		card.download.tip.manager != card.tip.manager ||
+		card.remove.tip.manager != card.tip.manager ||
 		card.friendCount.tip.manager != card.tip.manager ||
 		card.mineCount.tip.manager != card.tip.manager ||
 		card.dot.tip.manager != card.tip.manager {
@@ -205,8 +209,11 @@ func TestCardHoverTextsAndAccessibilityLabels(t *testing.T) {
 	if got := card.dot.AccessibilityLabel(); !strings.Contains(got, "有更新") {
 		t.Fatalf("dot accessibility label = %q", got)
 	}
-	if got := card.kindle.AccessibilityLabel(); got == "" {
-		t.Fatal("AZW3 accessibility label was cleared")
+	if got := card.download.AccessibilityLabel(); !strings.Contains(got, "下载") {
+		t.Fatalf("download accessibility label = %q", got)
+	}
+	if got := card.remove.AccessibilityLabel(); !strings.Contains(got, "删除") {
+		t.Fatalf("delete accessibility label = %q", got)
 	}
 }
 

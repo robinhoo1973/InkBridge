@@ -69,3 +69,18 @@ func TestRunNotesLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNeedsKindleRootForMixedCommands(t *testing.T) {
+	if needsKindleRoot(Options{PublicNotes: []string{"all"}}) {
+		t.Fatal("public notes alone must run without Kindle")
+	}
+	if needsKindleRoot(Options{BookInfo: "1"}) {
+		t.Fatal("book info alone must run without Kindle")
+	}
+	if !needsKindleRoot(Options{PublicNotes: []string{"all"}, Convert: []string{"pending"}}) {
+		t.Fatal("mixed public notes + convert must require a Kindle root")
+	}
+	if !needsKindleRoot(Options{Progress: []string{"all"}}) {
+		t.Fatal("progress sync must require a Kindle root")
+	}
+}

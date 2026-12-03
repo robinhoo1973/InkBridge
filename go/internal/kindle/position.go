@@ -35,8 +35,8 @@ func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (Ma
 	local := int(position) - chunkStart
 	chunk := text[chunkStart:chunkEnd]
 	beforeEnd, afterStart := chunkTextBounds(chunk, local)
-	before := util.NormText(epub.PlainText(chunk[:beforeEnd]))
-	after := util.NormText(epub.PlainText(chunk[afterStart:]))
+	before := util.NormText(stripInlineNotes(epub.PlainText(chunk[:beforeEnd])))
+	after := util.NormText(stripInlineNotes(epub.PlainText(chunk[afterStart:])))
 	if len([]rune(before))+len([]rune(after)) < 12 {
 		return MappedProgress{}, fmt.Errorf("Kindle 阅读位置附近没有可用正文")
 	}
@@ -58,16 +58,17 @@ func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (Ma
 		if !ok {
 			continue
 		}
-		summary := strings.TrimSpace(string([]rune(epub.PlainText(chunk[afterStart:]))))
+		summary := strings.TrimSpace(stripInlineNotes(epub.PlainText(chunk[afterStart:])))
 		if summary == "" {
-			summary = strings.TrimSpace(string(tailRunes(string([]rune(epub.PlainText(chunk[:beforeEnd]))), 20)))
+			summary = strings.TrimSpace(string(tailRunes(stripInlineNotes(epub.PlainText(chunk[:beforeEnd])), 20)))
 		}
 		summary = headRunes(strings.Join(strings.Fields(summary), " "), 20)
-		originalOffset := originalRuneOffset(chapters[idx].Text, offset)
+		chapterText := stripInlineNotes(chapters[idx].Text)
+		originalOffset := originalRuneOffset(chapterText, offset)
 		total := 0
 		seen := 0
 		for i, ch := range chapters {
-			n := len([]rune(util.NormText(ch.Text)))
+			n := len([]rune(util.NormText(stripInlineNotes(ch.Text))))
 			total += n
 			if i < idx {
 				seen += n
@@ -125,6 +126,13 @@ func chunkTextBounds(chunk []byte, local int) (beforeEnd, afterStart int) {
 	return beforeEnd, afterStart
 }
 
+// stripInlineNotes removes the annotated EPUB's [注] link text so Kindle
+// positions map to WeRead's unmarked chapter text instead of drifting three
+// characters per earlier highlight.
+func stripInlineNotes(s string) string {
+	return strings.ReplaceAll(s, "[注]", "")
+}
+
 func findHTMLChunk(text []byte, position int) (int, int, bool) {
 	search := 0
 	for search < len(text) {
@@ -151,7 +159,7 @@ func matchChapter(needle string, baseRunes int, chapters []epub.Chapter) (int, i
 	offset := 0
 	matches := 0
 	for i, ch := range chapters {
-		norm := util.NormText(ch.Text)
+		norm := util.NormText(stripInlineNotes(ch.Text))
 		searchFrom := 0
 		for {
 			at := strings.Index(norm[searchFrom:], needle)

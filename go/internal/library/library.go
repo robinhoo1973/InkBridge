@@ -89,6 +89,7 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				Shelf: existing(shelf), CoverURL: firstString(meta, "coverUrl", "cover"),
 				Source: "local", Format: "azw3",
 			}
+			b.LocalAZW3 = (b.Shelf != "" && fileNonEmpty(b.Shelf)) || fileNonEmpty(b.Staged)
 			entryState, _ := bookState[bid].(map[string]any)
 			if b.EPUBPath == "" {
 				applyNoEPUBStatus(b, entryState)
@@ -143,6 +144,7 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 				Shelf:  existing(shelf), Source: "local", Format: "azw3",
 				CoverURL: firstString(meta, "coverUrl", "cover"),
 			}
+			b.LocalAZW3 = (b.Shelf != "" && fileNonEmpty(b.Shelf)) || fileNonEmpty(b.Staged)
 			entryState, _ := bookState[entry.Name()].(map[string]any)
 			if b.EPUBPath == "" {
 				applyNoEPUBStatus(b, entryState)
@@ -387,6 +389,7 @@ func BuildCatalog(root string, local, remote []*model.Book, cfg Config) []*model
 		} else if fileExists(r.Staged) {
 			r.Status = "已转换待复制"
 		}
+		r.LocalAZW3 = (r.Shelf != "" && fileNonEmpty(r.Shelf)) || fileNonEmpty(r.Staged)
 		out = append(out, r)
 	}
 	for _, b := range local {
@@ -412,6 +415,13 @@ func existing(path string) string {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// fileNonEmpty rejects interrupted 0-byte conversions, which must not present
+// as a downloaded AZW3.
+func fileNonEmpty(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 func asString(v any) string {

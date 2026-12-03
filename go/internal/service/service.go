@@ -53,8 +53,9 @@ type App struct {
 	Config      library.Config
 	MountedHere bool
 
-	mu   sync.Mutex
-	keep bool
+	mu      sync.Mutex
+	stateMu sync.Mutex
+	keep    bool
 }
 
 // Open loads state and, when possible, mounts a connected Kindle. A missing
@@ -266,10 +267,80 @@ func (a *App) RootPath() string {
 
 // SaveState persists the JSON state/ledger using the same formats as Python.
 func (a *App) SaveState() error {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return a.saveStateLocked()
+}
+
+func (a *App) saveStateLocked() error {
 	if err := state.Save(a.Paths.StateFile, a.State); err != nil {
 		return err
 	}
 	return state.Save(a.Paths.Ledger, a.Ledger)
+}
+
+// cloneMap deep-copies the JSON-shaped state maps. Catalog and long-running
+// network work use snapshots so workers can keep mutating the live maps.
+func cloneMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = cloneValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func (a *App) stateSnapshot() (map[string]any, map[string]any) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return cloneMap(a.State), cloneMap(a.Ledger)
+}
+
+// mergeBookState publishes a converted book's RecordState entry and persists.
+func (a *App) mergeBookState(bookID string, snapshot map[string]any) {
+	if bookID == "" || snapshot == nil {
+		return
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	live, _ := a.State["books"].(map[string]any)
+	source, _ := snapshot["books"].(map[string]any)
+	if live == nil || source == nil {
+		return
+	}
+	if entry, ok := source[bookID]; ok {
+		live[bookID] = entry
+	}
+	_ = a.saveStateLocked()
+}
+
+// convertAndCopy runs a conversion against a state snapshot, then merges its
+// book entry under the state lock. Holding the lock for the whole conversion
+// would block catalog snapshots for minutes.
+func (a *App) convertAndCopy(ctx context.Context, b *model.Book, root string) error {
+	stateCopy, _ := a.stateSnapshot()
+	if err := convert.ConvertAndCopy(ctx, b, root, stateCopy); err != nil {
+		return err
+	}
+	a.mergeBookState(b.BookID, stateCopy)
+	return nil
 }
 
 // Catalog merges the local cache with the WeRead shelf.
@@ -278,7 +349,8 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 	a.mu.Lock()
 	root, cfg := a.Root, a.Config
 	a.mu.Unlock()
-	books, remote, _, err := library.RefreshLibrary(root, a.State, a.Ledger, session, cfg, withRemote && session != nil)
+	stateCopy, ledgerCopy := a.stateSnapshot()
+	books, remote, _, err := library.RefreshLibrary(root, stateCopy, ledgerCopy, session, cfg, withRemote && session != nil)
 	catalog := library.BuildCatalog(root, books, remote, cfg)
 	for _, b := range catalog {
 		if cached, loadErr := annotations.Load(a.Paths.StateDir, b.BookID); loadErr == nil {
@@ -317,6 +389,8 @@ func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
 // Refresh clippings and notes for an already loaded catalog.
 func (a *App) RefreshNotes(books []*model.Book) {
 	clips, _ := clippings.ReadFile(a.Paths.ClipFile(a.Root))
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
 	library.AttachNotes(books, clips, a.Ledger)
 }
 
@@ -572,7 +646,7 @@ func (a *App) ForceUpdate(ctx context.Context, b *model.Book, progress func(done
 	}
 	b.Stale = true
 	if root := a.RootPath(); root != "" {
-		if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+		if err := a.convertAndCopy(ctx, b, root); err != nil {
 			return err
 		}
 	} else if err := convert.ConvertBook(ctx, b); err != nil {
@@ -609,7 +683,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 		}
 		b.Stale = true
 	}
-	if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+	if err := a.convertAndCopy(ctx, b, root); err != nil {
 		return err
 	}
 	dir := filepath.Dir(b.EPUBPath)
@@ -721,13 +795,15 @@ func (a *App) DeleteKindle(b *model.Book) error {
 	} else {
 		b.Status = "未下载"
 	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
 	if books, ok := a.State["books"].(map[string]any); ok {
 		if entry, ok := books[b.BookID].(map[string]any); ok {
 			entry["shelf_size"] = nil
 			entry["azw3_size"] = nil
 		}
 	}
-	return a.SaveState()
+	return a.saveStateLocked()
 }
 
 func copyAtomic(src, dst string) error {
@@ -917,7 +993,7 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 		}
 		b.Stale = true
 		if root := a.RootPath(); root != "" {
-			if err := convert.ConvertAndCopy(ctx, b, root, a.State); err != nil {
+			if err := a.convertAndCopy(ctx, b, root); err != nil {
 				return res, err
 			}
 		} else if err := convert.ConvertBook(ctx, b); err != nil {
@@ -964,6 +1040,8 @@ func (a *App) MarkNotesSynced(b *model.Book, records []notes.Record) error {
 	if len(records) == 0 {
 		return nil
 	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
 	ann, _ := a.Ledger["annotations"].(map[string]any)
 	if ann == nil {
 		ann = map[string]any{}
@@ -976,7 +1054,7 @@ func (a *App) MarkNotesSynced(b *model.Book, records []notes.Record) error {
 			"uploaded_at": now, "cloud_present": true,
 		}
 	}
-	return a.SaveState()
+	return a.saveStateLocked()
 }
 
 // Upload pushes exported notes through the native go-weread client. Callers should ensure the
@@ -991,15 +1069,32 @@ func (a *App) Upload(b *model.Book, records []notes.Record) (ok, skipped, failed
 	a.mu.Lock()
 	settings := a.Settings
 	a.mu.Unlock()
-	var uploadErr error
-	ok, skipped, failed, uploadErr = omni.Upload(a.Paths.StateDir, settings, b, records, a.Ledger, a.SaveState)
-	if uploadErr != nil {
-		return ok, skipped, failed, uploadErr
+	a.stateMu.Lock()
+	ledgerCopy := cloneMap(a.Ledger)
+	a.stateMu.Unlock()
+	save := func() error { return a.mergeLedger(ledgerCopy) }
+	ok, skipped, failed, uploadErr := omni.Upload(a.Paths.StateDir, settings, b, records, ledgerCopy, save)
+	if mergeErr := a.mergeLedger(ledgerCopy); mergeErr != nil && uploadErr == nil {
+		return ok, skipped, failed, mergeErr
 	}
-	if err := a.SaveState(); err != nil {
-		return ok, skipped, failed, err
+	return ok, skipped, failed, uploadErr
+}
+
+// mergeLedger publishes annotations written into a snapshot back into the
+// live ledger, so a long upload never races catalog snapshots.
+func (a *App) mergeLedger(source map[string]any) error {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	live, _ := a.Ledger["annotations"].(map[string]any)
+	if live == nil {
+		live = map[string]any{}
+		a.Ledger["annotations"] = live
 	}
-	return ok, skipped, failed, nil
+	src, _ := source["annotations"].(map[string]any)
+	for k, v := range src {
+		live[k] = v
+	}
+	return a.saveStateLocked()
 }
 
 // StartLogin launches the streaming QR login.
