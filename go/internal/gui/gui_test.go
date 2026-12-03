@@ -664,9 +664,13 @@ func TestStatusIconsDecode(t *testing.T) {
 }
 
 func TestPlanSyncFetchesNewPublicNotesOnce(t *testing.T) {
-	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true}
+	remoteOnly := &model.Book{BookID: "b0", Title: "未下载", InWeRead: true}
+	if _, ok := planSync(remoteOnly); ok {
+		t.Fatal("undownloaded shelf book must not enter the sync plan")
+	}
+	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true, CacheDir: t.TempDir()}
 	if p, ok := planSync(b); !ok || p.direction != syncDownload {
-		t.Fatalf("new shelf book plan = %#v ok=%v", p, ok)
+		t.Fatalf("new downloaded book plan = %#v ok=%v", p, ok)
 	}
 	b.PublicCached = true
 	if _, ok := planSync(b); ok {

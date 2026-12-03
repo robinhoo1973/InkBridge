@@ -28,13 +28,18 @@ func (u *ui) setupTray() {
 	if icon := appIcon(); icon != nil {
 		app.SetSystemTrayIcon(icon)
 	}
+	quit := fyne.NewMenuItem("退出", u.requestQuit)
+	// Fyne appends its own localized "Quit" unless the last item is marked
+	// IsQuit. Mark ours so the tray shows exactly one exit action, and keep
+	// our shutdown hook instead of the driver's bare Quit.
+	quit.IsQuit = true
 	menu := fyne.NewMenu("InkBridge",
 		fyne.NewMenuItem("显示主窗口", u.showWindow),
 		fyne.NewMenuItem("切换深色/浅色主题", u.toggleTheme),
 		fyne.NewMenuItem("打开状态目录", u.openStateDir),
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("关于 InkBridge v"+version.String(), u.showAbout),
-		fyne.NewMenuItem("退出", u.requestQuit),
+		quit,
 	)
 	soundItem := u.newConnectSoundItem(menu)
 	menu.Items = append(menu.Items[:len(menu.Items)-1],
