@@ -50,7 +50,7 @@
 | 阅读进度写回 | Kindle `.sdr` 最近位置 → AZW3 原文 → EPUB 章节/偏移 → 微信读书章节 UID；底部“同步进度”显式确认；POST `/web/book/read` 一次写入，回读校验，不一致不重试；CLI `--progress [all/ID/书名]`，加 `--yes` 才写 |
 | 详情数据 | 简介与元数据来自 `/web/book/info`，单次读取并缓存 7 天；笔记只读本地缓存，打开详情不触发拉取 |
 | 笔记同步中心 | 已随旧笔记抽屉退役；唯一同步入口为工具栏“笔记同步” |
-| 笔记书 | 主书 AZW3 内追加只读笔记附录；我的划线精确匹配时在正文插入 `[注]` 链接；同时保留独立《书名 - 读书笔记》EPUB → AZW3。笔记变化重建主书时优先复用缓存的基础 EPUB，不重新下载章节。 |
+| 笔记书 | 主书 AZW3 内追加只读笔记附录；我的划线精确匹配时在正文插入 `[注]` 链接。独立《书名 - 读书笔记》EPUB/AZW3 已退役，旧设备副本在同书同步/重建时清理。笔记变化重建主书时优先复用缓存的基础 EPUB，不重新下载章节。 |
 | 选中状态 | 首本书自动选中；蓝色 2px 边框；底部详情栏同步更新 |
 | 详情栏 | `书名 | 作者 | Kindle | 笔记 本地N / 云端M / 书友P | 同步状态` |
 | 状态栏 | 左侧状态文本，右侧不定进度/章节进度条 |
@@ -92,7 +92,7 @@
 | Kindle 笔记导出 | `internal/notes`，Markdown/JSON、ledger | `notes_test.go` |
 | 微信读书笔记拉取 | `internal/weread.Bookmarks/Reviews` + `internal/annotations`，当前账号 `mine=1`、只读缓存、去重、导出；下载书籍时自动拉取 | `weread/notes_test.go`、`annotations_test.go` |
 | 书友公开内容 | `internal/weread.BestBookmarks/PublicReviews/ReadReviews` + `annotations.PullPublic`，公开书评/热门划线/公开想法、作者标注、独立缓存、只读、上传白名单外 | `weread/public_notes_test.go`、`annotations/public_test.go` |
-| 笔记书 | `internal/epub.BuildNotesBookWithPublic` + `internal/convert`，独立 EPUB/AZW3、书友公开附录 | `notesbook_test.go`、实机待验收 |
+| 笔记书 | `internal/epub.AddNotesAppendix` 注入主书；独立笔记书生成路径已移除 | `appendnotes_test.go`、实机待验收 |
 | 笔记上传 | `internal/omni` + `go-weread`，章节匹配、原生 addBookmark/review、ledger 记账 | `omni_test.go`、`service_test.go` |
 | 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |
 | 状态/台账 | `internal/state` 原子 JSON，格式兼容 Python | `state_test.go` |

@@ -448,8 +448,6 @@ func (a *App) downloadNotes(ctx context.Context, b *model.Book, targetDir string
 	if len(anns) == 0 {
 		return
 	}
-	notesEPUB := filepath.Join(targetDir, convert.FatName(b.Title)+" - 读书笔记.epub")
-	_ = epub.BuildNotesBook(b.BookID, b.Title, b.Author, notesEPUB, anns)
 }
 
 // noteCounts returns the current my/public note cache sizes.
@@ -523,6 +521,9 @@ func (a *App) Download(ctx context.Context, b *model.Book, progress func(done, t
 // download is Download with an optional cache bypass used by the red-dot
 // forced update.
 func (a *App) download(ctx context.Context, b *model.Book, progress func(done, total int, label string), force bool) (*model.Book, error) {
+	// The standalone notes book is retired; remove leftovers whenever the
+	// main book is rebuilt so users stop seeing two AZW3 files for one book.
+	defer a.removeStandaloneNotes(b)
 	targetDir := filepath.Join(a.Paths.StateDir, "epub", b.BookID)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return b, err
@@ -660,7 +661,7 @@ func (a *App) removeIntermediateEPUB(b *model.Book) {
 }
 
 // ForceUpdate is the red-dot action: pull the latest notes, bypass the EPUB
-// and AZW3 caches, rebuild both, and refresh the companion notes book.
+// and AZW3 caches, and rebuild the single main book with its inline appendix.
 func (a *App) ForceUpdate(ctx context.Context, b *model.Book, progress func(done, total int, label string)) error {
 	if !a.HasSession() {
 		return fmt.Errorf("微信读书登录态不可用，请先扫码登录")
@@ -682,7 +683,6 @@ func (a *App) ForceUpdate(ctx context.Context, b *model.Book, progress func(done
 	dir := filepath.Dir(b.EPUBPath)
 	a.removeIntermediateEPUB(b)
 	a.writeNoteCounts(dir, b)
-	_, _ = a.BuildNotesBook(ctx, b, nil)
 	return a.SaveState()
 }
 
@@ -699,7 +699,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 			if err := convert.CopyBookToShelf(b, root); err != nil {
 				return err
 			}
-			_, _ = a.BuildNotesBook(ctx, b, nil)
+			a.removeStandaloneNotes(b)
 			return a.SaveState()
 		}
 		return fmt.Errorf("EPUB 已删除，需要重新同步更新: %s", b.Title)
@@ -719,8 +719,7 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 	// writeNoteCounts below records the newer cache as the build baseline,
 	// hiding the difference from Catalog. Note syncing belongs to SyncBook,
 	// which pulls before rebuilding.
-	// Deliver the companion notes book alongside the book when notes exist.
-	_, _ = a.BuildNotesBook(ctx, b, nil)
+	a.removeStandaloneNotes(b)
 	a.removeIntermediateEPUB(b)
 	a.writeNoteCounts(dir, b)
 	return a.SaveState()
@@ -731,7 +730,6 @@ func (a *App) Convert(ctx context.Context, b *model.Book, progress func(done, to
 func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	if b.EPUBPath == "" {
 		if stagedReady(b.Staged) && !b.Stale {
-			_, _ = a.BuildNotesBook(ctx, b, nil)
 			return nil
 		}
 		if _, err := a.Download(ctx, b, nil); err != nil {
@@ -750,7 +748,7 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	// converted book containing those notes.
 	dir := filepath.Dir(b.EPUBPath)
 	if stagedReady(b.Staged) && !b.Stale {
-		_, _ = a.BuildNotesBook(ctx, b, nil)
+		a.removeStandaloneNotes(b)
 		a.removeIntermediateEPUB(b)
 		a.writeNoteCounts(dir, b)
 		return nil
@@ -758,7 +756,7 @@ func (a *App) PrepareKindle(ctx context.Context, b *model.Book) error {
 	if err := convert.ConvertBook(ctx, b); err != nil {
 		return err
 	}
-	_, _ = a.BuildNotesBook(ctx, b, nil)
+	a.removeStandaloneNotes(b)
 	a.removeIntermediateEPUB(b)
 	a.writeNoteCounts(dir, b)
 	return nil
@@ -771,18 +769,42 @@ func (a *App) DeleteKOReader(b *model.Book) error {
 		sidecar := strings.TrimSuffix(b.EPUBPath, filepath.Ext(b.EPUBPath)) + ".sdr"
 		_ = os.RemoveAll(sidecar)
 	}
-	if b.CacheDir != "" {
-		_ = os.Remove(filepath.Join(b.CacheDir, convert.FatName(b.Title)+" - 读书笔记.epub"))
-	}
-	_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
+	a.removeStandaloneNotes(b)
 	b.EPUBPath = ""
 	b.OnKOReader = false
 	b.Status = "待转换"
 	return nil
 }
 
+// removeStandaloneNotes deletes every artifact of the retired companion
+// "读书笔记" book: staged AZW3, generated EPUB/notes EPUB, and the device copy
+// with its .sdr. Notes now live only in the main book's read-only appendix.
+func (a *App) removeStandaloneNotes(b *model.Book) {
+	if b == nil {
+		return
+	}
+	if b.BookID != "" {
+		_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
+		_ = os.RemoveAll(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3.sdr"))
+		_ = os.Remove(filepath.Join(a.Paths.NotesDir, b.BookID, "weread-notes.epub"))
+	}
+	if b.EPUBPath != "" {
+		_ = os.Remove(filepath.Join(filepath.Dir(b.EPUBPath), convert.FatName(b.Title)+" - 读书笔记.epub"))
+	}
+	if b.CacheDir != "" {
+		_ = os.Remove(filepath.Join(b.CacheDir, convert.FatName(b.Title)+" - 读书笔记.epub"))
+	}
+	if b.Shelf != "" {
+		dir := filepath.Dir(b.Shelf)
+		notesAZW3 := filepath.Join(dir, convert.FatName(b.Title+" - 读书笔记")+".azw3")
+		_ = os.Remove(notesAZW3)
+		_ = os.RemoveAll(strings.TrimSuffix(notesAZW3, filepath.Ext(notesAZW3)) + ".sdr")
+		_ = os.RemoveAll(notesAZW3 + ".sdr")
+	}
+}
+
 // DeleteKindle removes the shelf AZW3, its .sdr directory, and the local
-// offline copies (the staged AZW3 and the companion notes book). Removing the
+// offline copies (including any legacy companion notes book). Removing the
 // staged file too is what makes the card's AZW3 indicator go gray immediately
 // instead of still reporting an offline copy that the user asked to delete.
 func (a *App) DeleteKindle(b *model.Book) error {
@@ -810,11 +832,8 @@ func (a *App) DeleteKindle(b *model.Book) error {
 		}
 		sidecar := filepath.Join(filepath.Dir(b.Shelf), strings.TrimSuffix(filepath.Base(b.Shelf), filepath.Ext(b.Shelf))+".sdr")
 		_ = os.RemoveAll(sidecar)
-		notesShelf := filepath.Join(filepath.Dir(b.Shelf), convert.FatName(b.Title+" - 读书笔记")+".azw3")
-		_ = os.Remove(notesShelf)
-		_ = os.RemoveAll(strings.TrimSuffix(notesShelf, filepath.Ext(notesShelf)) + ".sdr")
 	}
-	_ = os.Remove(filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"))
+	a.removeStandaloneNotes(b)
 	b.Shelf = ""
 	b.Staged = ""
 	if b.EPUBPath != "" {
@@ -924,54 +943,6 @@ func (a *App) ExportCachedNotes(b *model.Book, anns []model.Annotation) (string,
 	return annotations.Export(a.Paths.NotesDir, b, anns)
 }
 
-// BuildNotesBook generates a standalone "读书笔记" EPUB and converts it to
-// AZW3. When a Kindle is mounted the AZW3 is copied to documents; otherwise it
-// stays in the staging directory. The original book and its .sdr are untouched.
-func (a *App) BuildNotesBook(ctx context.Context, b *model.Book, anns []model.Annotation) (string, error) {
-	if len(anns) == 0 {
-		var err error
-		anns, err = a.CachedNotes(b)
-		if err != nil {
-			return "", err
-		}
-	}
-	public, _ := annotations.LoadPublic(a.Paths.StateDir, b.BookID)
-	if len(anns) == 0 && len(public) == 0 {
-		return "", fmt.Errorf("没有可生成的微信读书笔记: %s", b.Title)
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(a.Paths.NotesDir, 0o755); err != nil {
-		return "", err
-	}
-	epubPath := filepath.Join(a.Paths.NotesDir, b.BookID, "weread-notes.epub")
-	if err := epub.BuildNotesBookWithPublic(b.BookID, b.Title, b.Author, epubPath, anns, public); err != nil {
-		return "", err
-	}
-	nb := &model.Book{
-		BookID:   b.BookID + "-notes",
-		Title:    b.Title + " - 读书笔记",
-		Author:   b.Author,
-		EPUBPath: epubPath,
-		Staged:   filepath.Join(a.Paths.StageDir, b.BookID+"-notes.azw3"),
-		Source:   "weread-notes",
-	}
-	if err := convert.ConvertBook(ctx, nb); err != nil {
-		return "", err
-	}
-	a.mu.Lock()
-	root := a.Root
-	a.mu.Unlock()
-	if root != "" && root != NoKindleRoot {
-		if err := convert.CopyBookToShelf(nb, root); err != nil {
-			return nb.Staged, err
-		}
-		return nb.Shelf, nil
-	}
-	return nb.Staged, nil
-}
-
 // Notes exports the new clippings for b and persists the ledger.
 func (a *App) Notes(b *model.Book) (string, []notes.Record, error) {
 	records := notes.Extract(b)
@@ -1033,7 +1004,6 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 		dir := filepath.Dir(b.EPUBPath)
 		a.removeIntermediateEPUB(b)
 		a.writeNoteCounts(dir, b)
-		_, _ = a.BuildNotesBook(ctx, b, nil)
 		res.Rebuilt = true
 	}
 
@@ -1062,6 +1032,7 @@ func (a *App) SyncBook(ctx context.Context, b *model.Book, progress func(done, t
 			}
 		}
 	}
+	a.removeStandaloneNotes(b)
 	return res, a.SaveState()
 }
 
