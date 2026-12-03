@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -15,6 +16,8 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/version"
 )
 
 // prepareLinuxTitlebar forces X11 when possible. Fyne's GLFW backend chooses
@@ -44,15 +47,17 @@ func titlebarMode() string {
 }
 
 func (u *ui) buildCustomTitlebar() fyne.CanvasObject {
-	u.customLogin = newChip("微信读书 未登录", hex("#b45309"), nil)
+	u.customLogin = newChip("weread", "微信读书 未登录", hex("#6b7280"), nil)
 	u.customLogin.Reserve("微信读书 未登录")
-	u.customKindle = newChip("Kindle 未连接", hex("#b91c1c"), nil)
+	u.customKindle = newChip("kindle", "Kindle 未连接", hex("#6b7280"), nil)
 	u.customKindle.Reserve("Kindle 挂载失败")
 
 	icon := canvas.NewImageFromResource(appIcon())
 	icon.FillMode = canvas.ImageFillContain
 	icon.SetMinSize(fyne.NewSize(20, 20))
-	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	// Keep the version visible on X11, where this client-side titlebar replaces
+	// the native window title (which carries the version on other platforms).
+	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具  v"+version.String(), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	left := container.NewHBox(icon, title)
 
 	minBtn := newTitleControl(theme.WindowMinimizeIcon(), windowMinimize)
@@ -136,17 +141,16 @@ func (u *ui) tryCustomTitlebar() {
 }
 
 func (u *ui) requestClose() {
-	u.shutdown()
-	u.win.Close()
+	u.handleClose()
 }
 
 // titleDragSurface fills the non-interactive part of the custom titlebar.
 type titleDragSurface struct {
 	widget.BaseWidget
-	ui       *ui
-	dragging bool
-	moved    bool
-	manual   bool
+	ui         *ui
+	dragUntil  atomic.Int64
+	movedUntil atomic.Int64
+	manual     bool
 }
 
 func newTitleDragSurface(u *ui) *titleDragSurface {
@@ -159,30 +163,35 @@ func (d *titleDragSurface) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(canvas.NewRectangle(color.Transparent))
 }
 
+const (
+	titleDragRestartWindow = 400 * time.Millisecond
+	titleDragMovedWindow   = 250 * time.Millisecond
+)
+
 func (d *titleDragSurface) Dragged(e *fyne.DragEvent) {
-	d.moved = true
-	if !d.dragging {
-		d.dragging = true
+	now := time.Now().UnixNano()
+	d.movedUntil.Store(now + int64(titleDragMovedWindow))
+	if d.dragUntil.Load() <= now {
+		d.dragUntil.Store(now + int64(titleDragRestartWindow))
 		// EWMH moveresize is the native path. WSLg/XWayland window managers
 		// can interpret it badly, so use direct XMoveWindow there. Ignore the
 		// first delta: Fyne reports the pointer's jump into the drag surface.
 		// Follow the absolute pointer position instead of accumulating Fyne
 		// deltas; this removes the visible lag on XWayland/WSLg.
 		windowBeginDrag()
-		time.AfterFunc(400*time.Millisecond, func() { d.dragging = false })
 		return
 	}
 	windowFollowPointer()
 }
 
 func (d *titleDragSurface) DragEnd() {
-	d.dragging = false
-	time.AfterFunc(250*time.Millisecond, func() { d.moved = false })
+	d.dragUntil.Store(0)
+	d.movedUntil.Store(time.Now().UnixNano() + int64(titleDragMovedWindow))
 }
 
 func (d *titleDragSurface) DoubleTapped(*fyne.PointEvent) {
 	// A double tap that follows a drag is not a maximize gesture.
-	if d.ui != nil && !d.moved {
+	if d.ui != nil && time.Now().UnixNano() >= d.movedUntil.Load() {
 		d.ui.toggleMaximize()
 	}
 }
@@ -191,9 +200,9 @@ func (d *titleDragSurface) DoubleTapped(*fyne.PointEvent) {
 // removed. It is harmless on native windows because the X11 handle is unset.
 type resizeSurface struct {
 	widget.BaseWidget
-	ui       *ui
-	dir      int
-	dragging bool
+	ui        *ui
+	dir       int
+	dragUntil atomic.Int64
 }
 
 func newResizeSurface(u *ui, dir int) *resizeSurface {
@@ -203,15 +212,15 @@ func newResizeSurface(u *ui, dir int) *resizeSurface {
 }
 
 func (r *resizeSurface) Dragged(e *fyne.DragEvent) {
-	if !r.dragging {
-		r.dragging = true
-		time.AfterFunc(400*time.Millisecond, func() { r.dragging = false })
+	now := time.Now().UnixNano()
+	if r.dragUntil.Load() <= now {
+		r.dragUntil.Store(now + int64(400*time.Millisecond))
 		return
 	}
 	windowResizeBy(r.dir, int(e.Dragged.DX), int(e.Dragged.DY))
 }
 
-func (r *resizeSurface) DragEnd() { r.dragging = false }
+func (r *resizeSurface) DragEnd() { r.dragUntil.Store(0) }
 
 func restoreIcon(dark bool) fyne.Resource {
 	stroke := "#e5e7eb"

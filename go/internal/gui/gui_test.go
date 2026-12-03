@@ -41,7 +41,17 @@ func newTestUI(t *testing.T) *ui {
 		map[string]any{"annotations": map[string]any{}}, "", nil)
 	a := test.NewApp()
 	t.Cleanup(a.Quit)
-	return newUI(a, a.NewWindow("InkBridge"), svc)
+	ui := newUI(a, a.NewWindow("InkBridge"), svc)
+	t.Cleanup(func() {
+		if ui.detail == nil {
+			return
+		}
+		// Invalidate pending loads, then wait for their fyne.Do callbacks so
+		// they cannot touch Fyne's font map during the next test.
+		ui.detail.gen.Add(1)
+		ui.detail.wg.Wait()
+	})
+	return ui
 }
 
 func TestQRImage(t *testing.T) {
@@ -362,6 +372,35 @@ func TestCoverDotCenterPinnedToCoverCorner(t *testing.T) {
 	}
 }
 
+func TestCoverDotTracksLetterboxedImageCorner(t *testing.T) {
+	cases := []struct {
+		name  string
+		iw    int
+		ih    int
+		wantX float32
+		wantY float32
+	}{
+		// 2:3 portrait: width-limited, 6px side gutters in the 112x150 box.
+		{"2x3", 100, 150, 130, 14},
+		// Wide image: height-limited, displayed image is 112x56, 47px top/bottom.
+		{"2x1", 200, 100, 136, 61},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cover := canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
+			dot := newDotButton(color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}, nil)
+			box := newCoverBadgeBox(cover, dot, canvas.NewRectangle(color.Transparent), canvas.NewRectangle(color.Transparent))
+			box.setCoverSize(tc.iw, tc.ih)
+			box.CreateRenderer().Layout(fyne.NewSize(160, cardCoverHeight+dotHitSize/2))
+			gotX := dot.Position().X + dot.Size().Width/2
+			gotY := dot.Position().Y + dot.Size().Height/2
+			if gotX != tc.wantX || gotY != tc.wantY {
+				t.Fatalf("dot center = (%v,%v), want (%v,%v)", gotX, gotY, tc.wantX, tc.wantY)
+			}
+		})
+	}
+}
+
 func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
 	layout := &coverGridLayout{minWidth: 148, height: 264, gap: 8}
 	objects := make([]fyne.CanvasObject, 8)
@@ -559,5 +598,67 @@ func TestDeleteClearsCoverAndCountDots(t *testing.T) {
 	}
 	if card.cover.Translucency == 0 {
 		t.Fatal("cover not dimmed after delete")
+	}
+}
+
+func TestRequestCancelTracksActiveJob(t *testing.T) {
+	u := newTestUI(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j := &job{book: &model.Book{BookID: "b1", Title: "三体"}, target: "kindle", ctx: ctx, cancel: cancel}
+	u.jobsMu.Lock()
+	u.active = j
+	u.jobsMu.Unlock()
+	if !u.requestCancel(j) {
+		t.Fatal("active job was not cancellable")
+	}
+	if ctx.Err() == nil {
+		t.Fatal("cancel func was not called")
+	}
+	u.jobsMu.Lock()
+	requested := j.cancelRequested
+	u.active = nil
+	u.jobsMu.Unlock()
+	if !requested {
+		t.Fatal("cancel intent was not recorded")
+	}
+	if u.requestCancel(j) {
+		t.Fatal("retired job must not be cancellable")
+	}
+}
+
+func TestBookDetailShowsDownloadHintForUnbuiltBook(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+	u.showBookDetail(b, detailOverview)
+	u.detail.gen.Add(1) // stop the async cache load from replacing the book
+	u.detail.renderOverview()
+	if !u.detail.downloadHint.Visible() {
+		t.Fatal("unbuilt book must show the download hint")
+	}
+
+	built := newTestUI(t)
+	bb := &model.Book{BookID: "b2", Title: "三体 II", Author: "刘慈欣", CacheDir: t.TempDir()}
+	built.showBookDetail(bb, detailOverview)
+	built.detail.gen.Add(1)
+	built.detail.renderOverview()
+	if built.detail.downloadHint.Visible() {
+		t.Fatal("built book must hide the download hint")
+	}
+}
+
+func TestStatusIconsDecode(t *testing.T) {
+	for _, kind := range []string{"weread", "kindle"} {
+		res := statusIcon(kind)
+		if res == nil {
+			t.Fatalf("nil %s icon", kind)
+		}
+		img, err := png.Decode(bytes.NewReader(res.Content()))
+		if err != nil {
+			t.Fatalf("%s icon: %v", kind, err)
+		}
+		if img.Bounds().Dx() != 24 || img.Bounds().Dy() != 24 {
+			t.Fatalf("%s icon bounds = %v", kind, img.Bounds())
+		}
 	}
 }

@@ -86,10 +86,8 @@ func Run(opts service.Options) int {
 	win.SetContent(ui.root)
 	win.Resize(fyne.NewSize(1180, 760))
 	win.CenterOnScreen()
-	win.SetCloseIntercept(func() {
-		ui.shutdown()
-		win.Close()
-	})
+	win.SetCloseIntercept(ui.handleClose)
+	ui.setupTray()
 	ui.start()
 	a.Lifecycle().SetOnStarted(func() {
 		// The hidden infinite progress bar starts animating as soon as the
@@ -108,6 +106,10 @@ type job struct {
 	target string
 	ctx    context.Context
 	cancel context.CancelFunc
+	// cancelRequested is guarded by ui.jobsMu and lets the worker emit the
+	// terminal status after the job retires. Without it, a confirmation that
+	// lands just before completion can leave "正在取消" forever.
+	cancelRequested bool
 }
 
 type ui struct {
@@ -190,7 +192,10 @@ type ui struct {
 	mounting      bool
 	mountWarn     bool
 
-	dark bool
+	dark         bool
+	trayReady    bool
+	quitting     atomic.Bool
+	shutdownOnce sync.Once
 }
 
 func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
@@ -204,9 +209,9 @@ func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
 }
 
 func (u *ui) build() {
-	u.loginChip = newChip("微信读书 未登录", hex("#b45309"), nil)
+	u.loginChip = newChip("weread", "微信读书 未登录", hex("#6b7280"), nil)
 	u.loginChip.Reserve("微信读书 未登录")
-	u.kindleChip = newChip("Kindle 未连接", hex("#b91c1c"), nil)
+	u.kindleChip = newChip("kindle", "Kindle 未连接", hex("#6b7280"), nil)
 	u.kindleChip.Reserve("Kindle 挂载失败")
 	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	u.search = widget.NewEntry()
@@ -377,13 +382,13 @@ func (u *ui) updateDeviceChip() {
 	if u.kindleChip == nil {
 		return
 	}
-	label, fill := "Kindle 已连接", hex("#15803d")
+	label, fill := "Kindle 已连接", hex("#b45309")
 	if u.svc.RootPath() == "" {
-		label, fill = "Kindle 未连接", hex("#b91c1c")
+		label, fill = "Kindle 未连接", hex("#6b7280")
 	}
-	u.kindleChip.Set(label, fill)
+	u.kindleChip.SetStatus(label, fill, false)
 	if u.customKindle != nil {
-		u.customKindle.Set(label, fill)
+		u.customKindle.SetStatus(label, fill, false)
 	}
 }
 
@@ -434,12 +439,12 @@ func (u *ui) shutdown() {
 	u.loginMu.Unlock()
 }
 
-func (u *ui) setLoginChip(label string, fill color.Color) {
+func (u *ui) setLoginChip(label string, fill color.Color, connecting bool) {
 	if u.loginChip != nil {
-		u.loginChip.Set(label, fill)
+		u.loginChip.SetStatus(label, fill, connecting)
 	}
 	if u.customLogin != nil {
-		u.customLogin.Set(label, fill)
+		u.customLogin.SetStatus(label, fill, connecting)
 	}
 }
 
@@ -447,13 +452,14 @@ func (u *ui) updateLoginChip() {
 	u.loginMu.Lock()
 	active := u.loginActive
 	u.loginMu.Unlock()
-	label, fill := "微信读书 已登录", hex("#15803d")
+	label, fill := "微信读书 已登录", hex("#07a854")
+	connecting := false
 	if active {
-		label, fill = "微信读书 登录中", hex("#b45309")
+		label, fill, connecting = "微信读书 登录中", hex("#b45309"), true
 	} else if !u.svc.HasSession() {
-		label, fill = "微信读书 未登录", hex("#b45309")
+		label, fill = "微信读书 未登录", hex("#6b7280")
 	}
-	u.setLoginChip(label, fill)
+	u.setLoginChip(label, fill, connecting)
 }
 
 func (u *ui) setStatus(format string, args ...any) {
@@ -668,6 +674,32 @@ func (u *ui) refreshCatalogLocal() {
 func (u *ui) applyCatalog(books []*model.Book) {
 	u.catalog = books
 	u.renderCatalog()
+	u.refreshOpenDetail()
+}
+
+// refreshOpenDetail re-reads notes/public caches when a background job
+// finishes while the detail sheet is open. Catalog rebuilds replace the book
+// pointers, so update the sheet's pointer before loading.
+func (u *ui) refreshOpenDetail() {
+	d := u.detail
+	if d == nil || !d.visible || d.book == nil {
+		return
+	}
+	id := d.book.BookID
+	for _, b := range u.catalog {
+		if b.BookID != id {
+			continue
+		}
+		d.book = b
+		d.updateHeader()
+		gen := d.gen.Load()
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			d.load(gen, b)
+		}()
+		return
+	}
 }
 
 // renderCatalog filters the full catalog by the search entry and rebuilds the
@@ -993,6 +1025,25 @@ func (u *ui) updateQueueButton() {
 	})
 }
 
+// requestCancel asks the worker to cancel the active job. The caller's
+// confirmation may race with completion; recording the intent under jobsMu
+// guarantees workerLoop either cancels before retirement or reports the
+// terminal state after it.
+func (u *ui) requestCancel(j *job) bool {
+	u.jobsMu.Lock()
+	if u.active != j {
+		u.jobsMu.Unlock()
+		return false
+	}
+	already := j.cancelRequested
+	j.cancelRequested = true
+	u.jobsMu.Unlock()
+	if !already {
+		j.cancel()
+	}
+	return true
+}
+
 // removeQueuedJob drops one waiting task by identity. The active task is not
 // removable here; its row asks for confirmation and cancels the context.
 func (u *ui) removeQueuedJob(j *job) bool {
@@ -1058,10 +1109,7 @@ func (u *ui) queueRow(j *job, active bool, closeDialog func()) fyne.CanvasObject
 				if !ok {
 					return
 				}
-				u.jobsMu.Lock()
-				stillActive := u.active == j
-				u.jobsMu.Unlock()
-				if !stillActive {
+				if !u.requestCancel(j) {
 					// The task finished while the dialog was open; cancelling a
 					// finished context only leaves a stale "正在取消" status.
 					// It may have failed or been cancelled, so do not claim success.
@@ -1072,7 +1120,6 @@ func (u *ui) queueRow(j *job, active bool, closeDialog func()) fyne.CanvasObject
 					u.updateQueueButton()
 					return
 				}
-				j.cancel()
 				u.setStatus("正在取消：%s…", title)
 				u.updateQueueButton()
 				if closeDialog != nil {
@@ -1166,9 +1213,15 @@ func (u *ui) workerLoop() {
 		u.jobsMu.Lock()
 		u.active = nil
 		closed := u.closed
+		cancelRequested := j.cancelRequested
 		u.jobsMu.Unlock()
 		u.updateQueueButton()
 		j.cancel()
+		if cancelRequested {
+			// The job may have succeeded before the cancellation landed; do
+			// not leave the "正在取消" hint as the final status either way.
+			u.setStatus("任务已结束：%s", j.book.Title)
+		}
 		if closed {
 			return
 		}
@@ -1248,6 +1301,10 @@ func (u *ui) runJob(j *job) {
 		if res.Rebuilt {
 			extra = "；已重建 EPUB/AZW3"
 		}
+		if res.PublicErr != "" {
+			u.setStatus("《%s》同步完成，但书友内容拉取失败：%s", b.Title, res.PublicErr)
+			return
+		}
 		u.setStatus("《%s》同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s",
 			b.Title, res.MyNotes, res.PublicNotes, res.Uploaded, res.Skipped, res.Failed, extra)
 	}
@@ -1323,17 +1380,13 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 			if !ok {
 				return
 			}
-			u.jobsMu.Lock()
-			stillActive := u.active == active
-			u.jobsMu.Unlock()
-			if !stillActive {
+			if !u.requestCancel(active) {
 				// The job finished while the confirmation was open. Cancelling
 				// its context here would leave a stale "正在取消" status.
 				u.setStatus("任务已结束：%s", b.Title)
 				u.updateQueueButton()
 				return
 			}
-			active.cancel()
 			u.setStatus("正在取消：%s…", b.Title)
 			u.updateQueueButton()
 		}, u.win)
@@ -1636,7 +1689,10 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if b == nil {
 		return syncPlan{}, false
 	}
-	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes || b.WereadNotes > b.LocalNotes
+	// A book pulled from the shelf has never run a public-notes fetch; its
+	// zero counts must not make sync skip it forever.
+	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes ||
+		b.WereadNotes > b.LocalNotes || (b.InWeRead && !b.PublicCached)
 	upload := b.WereadNotes < b.LocalNotes || len(b.NewNotes) > 0
 	dir := syncDirection("")
 	switch {
@@ -1800,7 +1856,7 @@ func (u *ui) showLogin() {
 	if u.detailBtn != nil {
 		u.detailBtn.Disable()
 	}
-	u.setLoginChip("微信读书 登录中", hex("#b45309"))
+	u.setLoginChip("微信读书 登录中", hex("#b45309"), true)
 	if u.win != nil && u.win.Canvas() != nil {
 		u.win.Canvas().Unfocus()
 	}
@@ -1908,7 +1964,10 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 						u.loginMu.Unlock()
 						u.loginOverlay.Hide()
 						u.catalogView.Show()
-						u.updateLoginChip()
+						// Keep the chip on "登录中" until ReloadSession loads the
+						// new credentials; on a first login HasSession is still
+						// false here, so an early updateLoginChip would flash
+						// "未登录".
 						u.setStatus("登录成功，正在读取微信读书书架…")
 					})
 					go func() {
@@ -1951,7 +2010,23 @@ func (u *ui) loginFailed(detail string) {
 	fyne.Do(func() {
 		// loginFailed is called from the polling goroutine as well; all
 		// widget mutation belongs on the Fyne main thread.
-		u.setLoginChip("微信读书 未登录", hex("#b45309"))
+		if u.svc.HasSession() {
+			// A refresh-login attempt failed but the old session is still
+			// valid: return to the shelf instead of trapping the user behind
+			// a full-screen QR overlay.
+			u.loginOverlay.Hide()
+			u.catalogView.Show()
+			if u.detailBtn != nil {
+				u.detailBtn.Enable()
+			}
+			u.updateLoginChip()
+			u.setStatus("重新登录失败，仍使用原登录态：%s", msg)
+			if api {
+				dialog.ShowInformation("微信读书 API 未开启", weread.APIHelp, u.win)
+			}
+			return
+		}
+		u.setLoginChip("微信读书 未登录", hex("#6b7280"), false)
 		u.loginStatus.SetText("登录失败；可重试")
 		u.loginQR.Hide()
 		u.loginHelp.SetText("登录失败\n\n" + msg + "\n\n点击「重新扫码」")
@@ -2074,7 +2149,15 @@ func (u *ui) pollUSB() {
 			continue
 		}
 		u.setStatus("检测到 Kindle，正在挂载…")
-		fyne.Do(func() { u.kindleChip.Set("Kindle 连接中…", hex("#b45309")) })
+		fyne.Do(func() {
+			u.kindleChip.SetStatus("Kindle 连接中…", hex("#b45309"), true)
+			if u.customKindle != nil {
+				// The X11 custom titlebar replaces the legacy toolbar, so the
+				// connecting state must be mirrored there or Linux users never
+				// see that a mount attempt is in progress.
+				u.customKindle.SetStatus("Kindle 连接中…", hex("#b45309"), true)
+			}
+		})
 		go func() {
 			root, mounted, err := kindle.EnsureMounted()
 			fyne.Do(func() {
@@ -2086,7 +2169,10 @@ func (u *ui) pollUSB() {
 				}
 				u.jobsMu.Unlock()
 				if err != nil {
-					u.kindleChip.Set("Kindle 挂载失败", hex("#b91c1c"))
+					u.kindleChip.SetStatus("Kindle 挂载失败", hex("#b91c1c"), false)
+					if u.customKindle != nil {
+						u.customKindle.SetStatus("Kindle 挂载失败", hex("#b91c1c"), false)
+					}
 					if warn {
 						dialog.ShowError(fmt.Errorf("挂载 Kindle 失败：%w", err), u.win)
 					}
