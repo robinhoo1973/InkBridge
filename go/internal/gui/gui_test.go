@@ -237,14 +237,16 @@ func TestBookDetailOpensReadOnly(t *testing.T) {
 	u := newTestUI(t)
 	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
 	u.showBookDetail(b, detailOverview)
+	// The test driver executes fyne.Do callbacks on the worker goroutine.
+	// Drain the async cache load before inspecting any widget.
+	u.detail.gen.Add(1)
+	u.detail.wg.Wait()
 	if u.detail == nil || !u.detail.visible || !u.detail.surface.Visible() {
 		t.Fatal("detail page did not open")
 	}
 	if u.detail.title.Text != "三体" || u.detail.author.Text != "刘慈欣" {
 		t.Fatalf("detail header = %q / %q", u.detail.title.Text, u.detail.author.Text)
 	}
-	u.detail.gen.Add(1) // invalidate the async cache load from showBookDetail
-	u.detail.wg.Wait()
 	u.detail.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true}}
 	u.detail.public = []model.Annotation{{
 		Key: "pub:b1:thought:r1", Text: "热门划线", Note: "书友想法",
