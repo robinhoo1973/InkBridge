@@ -639,13 +639,48 @@ func (p *detailPanel) ensureInfo() {
 	if p.info != nil && service.BookInfoFresh(p.info, time.Now()) {
 		return
 	}
-	cached, _ := p.u.svc.CachedBookInfo(p.book)
-	if cached != nil {
-		p.info = cached
-		p.renderOverview()
-		if service.BookInfoFresh(cached, time.Now()) {
-			return
-		}
+	if p.info == nil {
+		p.readCachedInfo(gen)
+		return
+	}
+	p.fetchInfo(gen)
+}
+
+// readCachedInfo keeps state-directory I/O off the Fyne main thread. Opening
+// detail during a sync on a slow disk must not block the event loop.
+func (p *detailPanel) readCachedInfo(gen int64) {
+	p.infoLoading = true
+	p.setInfoStatus("正在读取简介缓存…")
+	p.renderOverview()
+	book := p.book
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		cached, _ := p.u.svc.CachedBookInfo(book)
+		fyne.Do(func() {
+			if p.gen.Load() != gen || p.book != book {
+				return
+			}
+			p.infoLoading = false
+			if cached != nil {
+				p.info = cached
+				if service.BookInfoFresh(cached, time.Now()) {
+					p.setInfoStatus("")
+					p.renderOverview()
+					return
+				}
+			}
+			p.fetchInfo(gen)
+		})
+	}()
+}
+
+func (p *detailPanel) fetchInfo(gen int64) {
+	if p.book == nil {
+		return
+	}
+	if p.info != nil && service.BookInfoFresh(p.info, time.Now()) {
+		return
 	}
 	if !p.u.svc.HasSession() {
 		p.setInfoStatus("登录微信读书后可刷新简介。")

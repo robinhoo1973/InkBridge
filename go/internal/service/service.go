@@ -448,6 +448,10 @@ func (a *App) downloadNotes(ctx context.Context, b *model.Book, targetDir string
 	}
 	_, _ = annotations.Export(a.Paths.NotesDir, b, anns)
 	b.WereadNotes = len(anns)
+	// Fetch the public shelf content once at download time. This keeps the
+	// "笔记同步" plan limited to books that actually differ instead of every
+	// downloaded book missing a pull marker.
+	_, _ = a.PullPublicNotes(ctx, b)
 	if len(anns) == 0 {
 		return
 	}
