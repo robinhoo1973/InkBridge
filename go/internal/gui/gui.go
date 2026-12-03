@@ -1477,6 +1477,12 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
 		func(ok bool) {
 			if ok {
+				if card := u.cards[b.BookID]; card != nil {
+					// Acknowledge the confirmed delete immediately: stop this
+					// card's jiggle while the worker removes the files. The
+					// gray state lands when the job succeeds.
+					card.setEditMode(false)
+				}
 				u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
 			}
 		}, u.win)
