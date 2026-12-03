@@ -569,6 +569,7 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 	}
 	if err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, base, epub.Options{
 		Context:  ctx,
+		CoverURL: b.CoverURL,
 		Progress: progress,
 		Logf:     func(string, ...any) {},
 	}); err != nil {

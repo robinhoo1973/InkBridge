@@ -20,7 +20,7 @@ func TestScanAndAttach(t *testing.T) {
 	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":3,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","author":"作者","generator_version":4,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	docs := filepath.Join(root, "documents")
@@ -118,7 +118,7 @@ func TestNoteCountMismatchMarksStale(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cache, "书名 - full.epub"), []byte("epub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	meta := `{"book_id":"b1","title":"书名","generator_version":3,"my_notes":0,"public_notes":0}`
+	meta := `{"book_id":"b1","title":"书名","generator_version":4,"my_notes":0,"public_notes":0}`
 	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(meta), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestScanMetadataWithoutIntermediateEPUB(t *testing.T) {
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meta := `{"book_id":"b1","title":"书名","generator_version":3,"my_notes":0,"public_notes":0}`
+	meta := `{"book_id":"b1","title":"书名","generator_version":4,"my_notes":0,"public_notes":0}`
 	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(meta), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestScanLocalAZW3RejectsZeroByte(t *testing.T) {
 	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","generator_version":3}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","generator_version":4}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg := DefaultConfig(stateDir)

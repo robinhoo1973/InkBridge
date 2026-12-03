@@ -75,8 +75,9 @@ func TestExpandFootnoteImages(t *testing.T) {
 func TestBuildFromWeRead(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "book.epub")
 	err := BuildFromWeRead(fakeSource{}, "b1", "书名", "作者", out, Options{
-		Context: context.Background(),
-		Logf:    func(string, ...any) {},
+		Context:  context.Background(),
+		CoverURL: "https://res.weread.qq.com/cover.png",
+		Logf:     func(string, ...any) {},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,9 +94,25 @@ func TestBuildFromWeRead(t *testing.T) {
 			t.Fatalf("first zip entry = %s", f.Name)
 		}
 	}
-	for _, want := range []string{"mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/Text/chapter-0002.xhtml"} {
+	for _, want := range []string{"mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/Text/chapter-0002.xhtml", "OEBPS/images/cover.png"} {
 		if !names[want] {
 			t.Fatalf("missing %s in %#v", want, names)
+		}
+	}
+	// The cover image must be declared so go-azw3 can attach a thumbnail.
+	for _, f := range z.File {
+		if f.Name != "OEBPS/content.opf" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(rc)
+		rc.Close()
+		if !strings.Contains(string(data), `name="cover" content="cover-image"`) ||
+			!strings.Contains(string(data), `properties="cover-image"`) {
+			t.Fatalf("cover metadata missing: %s", data)
 		}
 	}
 	// mimetype must be stored without compression (EPUB requirement).

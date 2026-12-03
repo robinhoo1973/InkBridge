@@ -76,7 +76,7 @@ func (s *Session) SetHTTPClient(c *http.Client) { s.client = c }
 // Asset downloads an image/resource. Third-party hosts never receive the
 // WeRead cookie jar; only weread.qq.com uses the authenticated session.
 func (s *Session) Asset(rawURL, referer string) ([]byte, error) {
-	rawURL = strings.TrimSpace(rawURL)
+	rawURL = normalizeAssetURL(strings.TrimSpace(rawURL))
 	if strings.HasPrefix(rawURL, "//") {
 		// Some cover entries are protocol-relative; default to HTTPS.
 		rawURL = "https:" + rawURL
@@ -112,6 +112,21 @@ func (s *Session) Asset(rawURL, referer string) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, rawURL)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// normalizeAssetURL repairs malformed image URLs found in WeRead chapter
+// HTML: a missing slash after the scheme and the non-resolving
+// res.wereawvqq.com host (the real CDN is res.weread.qq.com).
+func normalizeAssetURL(rawURL string) string {
+	if strings.HasPrefix(rawURL, "https:/") && !strings.HasPrefix(rawURL, "https://") {
+		rawURL = "https://" + strings.TrimPrefix(rawURL, "https:/")
+	} else if strings.HasPrefix(rawURL, "http:/") && !strings.HasPrefix(rawURL, "http://") {
+		rawURL = "http://" + strings.TrimPrefix(rawURL, "http:/")
+	}
+	if strings.Contains(rawURL, "res.wereawvqq.com") {
+		rawURL = strings.ReplaceAll(rawURL, "res.wereawvqq.com", "res.weread.qq.com")
+	}
+	return rawURL
 }
 
 func (s *Session) base() string {
