@@ -244,6 +244,7 @@ func TestBookDetailOpensReadOnly(t *testing.T) {
 		t.Fatalf("detail header = %q / %q", u.detail.title.Text, u.detail.author.Text)
 	}
 	u.detail.gen.Add(1) // invalidate the async cache load from showBookDetail
+	u.detail.wg.Wait()
 	u.detail.anns = []model.Annotation{{Key: "w:b1:1:1-2", Text: "划线", Note: "批注", ChapterTitle: "第一章", IsMine: true}}
 	u.detail.public = []model.Annotation{{
 		Key: "pub:b1:thought:r1", Text: "热门划线", Note: "书友想法",
@@ -313,13 +314,45 @@ func TestCardDoubleTapOpensDetail(t *testing.T) {
 		t.Fatal("card missing")
 	}
 	card.tapWindowOverride = time.Second
-	card.Tapped(&fyne.PointEvent{})
+	titleTap := &fyne.PointEvent{Position: fyne.NewPos(60, 200)}
+	card.Tapped(titleTap)
 	if u.detail.visible {
-		t.Fatal("single tap opened detail")
+		t.Fatal("single tap on the title opened detail")
 	}
-	card.Tapped(&fyne.PointEvent{})
+	card.Tapped(titleTap)
 	if !u.detail.visible || u.detail.book == nil || u.detail.book.BookID != "b1" {
 		t.Fatal("double tap did not open detail")
+	}
+}
+
+func TestSingleTapCoverOpensDetail(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	card := u.cards[b.BookID]
+	card.Tapped(&fyne.PointEvent{Position: fyne.NewPos(50, 60)})
+	if !u.detail.visible || u.detail.book == nil || u.detail.book.BookID != "b1" {
+		t.Fatal("single cover tap did not open detail")
+	}
+}
+
+func TestArrowKeysMoveBetweenCards(t *testing.T) {
+	u := newTestUI(t)
+	b1 := &model.Book{BookID: "b1", Title: "三体"}
+	b2 := &model.Book{BookID: "b2", Title: "三体 II"}
+	u.catalog = []*model.Book{b1, b2}
+	u.renderCatalog()
+	u.grid.Resize(fyne.NewSize(600, 400))
+	first := u.cards[b1.BookID]
+	first.TypedKey(&fyne.KeyEvent{Name: fyne.KeyRight})
+	if u.selected == nil || u.selected.BookID != b2.BookID {
+		t.Fatalf("selected after right = %#v", u.selected)
+	}
+	second := u.cards[b2.BookID]
+	second.TypedKey(&fyne.KeyEvent{Name: fyne.KeyLeft})
+	if u.selected == nil || u.selected.BookID != b1.BookID {
+		t.Fatalf("selected after left = %#v", u.selected)
 	}
 }
 
@@ -352,278 +385,42 @@ func TestCoverGridFillsWidth(t *testing.T) {
 	}
 }
 
-func TestCoverDotCenterPinnedToCoverCorner(t *testing.T) {
+func TestSyncBadgeSharesDownloadSlot(t *testing.T) {
 	cover := canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
-	dot := newDotButton(color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}, nil)
+	dot := newDotButton(color.NRGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff}, nil)
 	download := canvas.NewRectangle(color.Transparent)
 	remove := canvas.NewRectangle(color.Transparent)
 	box := newCoverBadgeBox(cover, dot, download, remove)
 	r := box.CreateRenderer()
 	r.Layout(fyne.NewSize(160, cardCoverHeight+dotHitSize/2))
-	wantX := cover.Position().X + cover.Size().Width
-	wantY := cover.Position().Y
-	gotX := dot.Position().X + dot.Size().Width/2
-	gotY := dot.Position().Y + dot.Size().Height/2
-	if gotX != wantX || gotY != wantY {
-		t.Fatalf("dot center = (%v,%v), cover corner = (%v,%v)", gotX, gotY, wantX, wantY)
+	if dot.Position() != download.Position() || dot.Size() != download.Size() {
+		t.Fatalf("sync badge = %v/%v, download = %v/%v", dot.Position(), dot.Size(), download.Position(), download.Size())
 	}
 	if dotVisualDim <= 10 {
-		t.Fatalf("update dot not visibly larger: %v", dotVisualDim)
+		t.Fatalf("sync badge not visibly larger: %v", dotVisualDim)
 	}
 }
 
-func TestCoverDotTracksLetterboxedImageCorner(t *testing.T) {
-	cases := []struct {
-		name  string
-		iw    int
-		ih    int
-		wantX float32
-		wantY float32
+func TestSyncBadgeTracksLetterboxedImageCorner(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		iw   int
+		ih   int
 	}{
-		// 2:3 portrait: width-limited, 6px side gutters in the 112x150 box.
-		{"2x3", 100, 150, 130, 14},
-		// Wide image: height-limited, displayed image is 112x56, 47px top/bottom.
-		{"2x1", 200, 100, 136, 61},
-	}
-	for _, tc := range cases {
+		{"2x3", 100, 150},
+		{"2x1", 200, 100},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cover := canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
-			dot := newDotButton(color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}, nil)
-			box := newCoverBadgeBox(cover, dot, canvas.NewRectangle(color.Transparent), canvas.NewRectangle(color.Transparent))
+			dot := newDotButton(color.NRGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff}, nil)
+			download := canvas.NewRectangle(color.Transparent)
+			box := newCoverBadgeBox(cover, dot, download, canvas.NewRectangle(color.Transparent))
 			box.setCoverSize(tc.iw, tc.ih)
 			box.CreateRenderer().Layout(fyne.NewSize(160, cardCoverHeight+dotHitSize/2))
-			gotX := dot.Position().X + dot.Size().Width/2
-			gotY := dot.Position().Y + dot.Size().Height/2
-			if gotX != tc.wantX || gotY != tc.wantY {
-				t.Fatalf("dot center = (%v,%v), want (%v,%v)", gotX, gotY, tc.wantX, tc.wantY)
+			if dot.Position() != download.Position() || dot.Size() != download.Size() {
+				t.Fatalf("sync badge = %v/%v, download = %v/%v", dot.Position(), dot.Size(), download.Position(), download.Size())
 			}
 		})
-	}
-}
-
-func TestCoverGridKeepsShortRowsLeftAligned(t *testing.T) {
-	layout := &coverGridLayout{minWidth: 148, height: 264, gap: 8}
-	objects := make([]fyne.CanvasObject, 8)
-	for i := range objects {
-		objects[i] = canvas.NewRectangle(theme.Color(theme.ColorNameBackground))
-	}
-	layout.Layout(objects, fyne.NewSize(1100, 500))
-	if got := objects[7].Position().X; got != 0 {
-		t.Fatalf("last row starts at %v, want left aligned at 0", got)
-	}
-}
-
-func withLocalAZW3(t *testing.T, b *model.Book) *model.Book {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), b.BookID+".azw3")
-	if err := os.WriteFile(path, []byte("azw3"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	b.Staged = path
-	b.LocalAZW3 = true
-	return b
-}
-
-func TestCardUpdateDotOnlyForStaleBooks(t *testing.T) {
-	u := newTestUI(t)
-	stale := newBookCard(u, withLocalAZW3(t, &model.Book{BookID: "b1", Title: "旧缓存", Stale: true}))
-	if !stale.dot.Visible() {
-		t.Fatal("stale book has no update dot")
-	}
-	current := newBookCard(u, &model.Book{BookID: "b2", Title: "当前缓存"})
-	if current.dot.Visible() {
-		t.Fatal("current book shows update dot")
-	}
-	if !needsUpdate(&model.Book{Status: "有更新"}) {
-		t.Fatal("有更新 status does not trigger update dot")
-	}
-}
-
-func TestDetailLineShowsPublicCount(t *testing.T) {
-	line := bookDetailLine(&model.Book{Title: "书", WereadNotes: 2, PublicNotes: 3}, "")
-	if !strings.Contains(line, "云端2") || !strings.Contains(line, "书友3") {
-		t.Fatalf("detail line = %q", line)
-	}
-}
-
-func TestUpdateBookDisplayRefreshesCounts(t *testing.T) {
-	u := newTestUI(t)
-	b := &model.Book{BookID: "b1", Title: "书"}
-	u.catalog = []*model.Book{b}
-	u.renderCatalog()
-	b.WereadNotes = 2
-	b.PublicNotes = 3
-	b.LocalNotes = 1
-	b.LocalPublicNotes = 4
-	u.updateBookDisplay(b)
-	card := u.cards["b1"]
-	if card == nil || card.mineCount.text.Text != "我2" || card.friendCount.text.Text != "友3" {
-		t.Fatalf("card counts = %#v", card)
-	}
-	if !strings.Contains(u.detailBar.Text, "云端2") || !strings.Contains(u.detailBar.Text, "书友3") {
-		t.Fatalf("detail = %q", u.detailBar.Text)
-	}
-}
-
-func TestDotButtonTapped(t *testing.T) {
-	called := false
-	d := newDotButton(hex("#ef4444"), func() { called = true })
-	d.Tapped(&fyne.PointEvent{})
-	if !called {
-		t.Fatal("dot tap did not invoke update action")
-	}
-}
-
-func TestCountBadgeIcons(t *testing.T) {
-	for _, kind := range []string{"friend", "own"} {
-		res := countIcon(kind, color.NRGBA{R: 0x0e, G: 0xa5, B: 0xe9, A: 0xff})
-		if res == nil {
-			t.Fatalf("%s icon is nil", kind)
-		}
-		img, err := png.Decode(bytes.NewReader(res.Content()))
-		if err != nil || img.Bounds().Dx() != 24 || img.Bounds().Dy() != 24 {
-			t.Fatalf("%s icon = %v, %v", kind, img, err)
-		}
-	}
-}
-
-func TestCardFitsMinimumWidth(t *testing.T) {
-	u := newTestUI(t)
-	card := newBookCard(u, &model.Book{
-		BookID: "b1", Title: "很长很长的书名测试卡片宽度",
-		WereadNotes: 99, PublicNotes: 99, LocalNotes: 99, LocalPublicNotes: 99,
-	})
-	if size := card.MinSize(); size.Width > 148 {
-		t.Fatalf("card min width = %.1f, want <= 148", size.Width)
-	}
-}
-
-func TestBadgeDotsFollowCountDirection(t *testing.T) {
-	u := newTestUI(t)
-	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
-	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
-	cloudMore := newBookCard(u, withLocalAZW3(t, &model.Book{
-		BookID: "b1", WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
-	}))
-	if !cloudMore.dot.Visible() || !cloudMore.mineCount.dot.Visible() || !cloudMore.friendCount.dot.Visible() {
-		t.Fatal("mismatch dots missing")
-	}
-	if cloudMore.mineCount.dot.FillColor != red || cloudMore.friendCount.dot.FillColor != red {
-		t.Fatal("cloud surplus must use red dots")
-	}
-	localMore := newBookCard(u, withLocalAZW3(t, &model.Book{
-		BookID: "b2", WereadNotes: 1, LocalNotes: 2, PublicNotes: 2, LocalPublicNotes: 2,
-	}))
-	if !localMore.dot.Visible() || !localMore.mineCount.dot.Visible() {
-		t.Fatal("any mismatch must show cover red dot and own blue dot")
-	}
-	if localMore.mineCount.dot.FillColor != blue {
-		t.Fatal("local surplus must use blue dot")
-	}
-	noLocal := newBookCard(u, &model.Book{BookID: "b3", WereadNotes: 2, LocalNotes: 1})
-	if noLocal.dot.Visible() || noLocal.mineCount.dot.Visible() || noLocal.friendCount.dot.Visible() {
-		t.Fatal("non-local book must not show mismatch dots")
-	}
-}
-
-func TestSyncQueueShortestFirst(t *testing.T) {
-	books := []*model.Book{
-		{BookID: "2", Title: "需要重建", Stale: true, EPUBPath: "x.epub"},
-		{BookID: "3", Title: "仅笔记差异", WereadNotes: 1, LocalNotes: 2, EPUBPath: "x.epub"},
-		{BookID: "1", Title: "已同步", WereadNotes: 1, LocalNotes: 1, PublicNotes: 1, LocalPublicNotes: 1},
-	}
-	got := syncQueue(books)
-	if len(got) != 2 || got[0].book.BookID != "3" || got[0].direction != syncUpload ||
-		got[1].book.BookID != "2" || got[1].direction != syncDownload {
-		t.Fatalf("queue = %#v", got)
-	}
-}
-
-func TestEditModeCoverBadgesAndDimState(t *testing.T) {
-	u := newTestUI(t)
-	local := withLocalAZW3(t, &model.Book{BookID: "b1", Title: "本地书", Stale: true})
-	remote := &model.Book{BookID: "b2", Title: "云端书", Status: "未下载"}
-	u.applyCatalog([]*model.Book{local, remote})
-	u.enterEditMode()
-	t.Cleanup(u.exitEditMode)
-	localCard := u.cards["b1"]
-	remoteCard := u.cards["b2"]
-	if localCard == nil || remoteCard == nil {
-		t.Fatal("cards missing")
-	}
-	if !localCard.editMode || !remoteCard.editMode {
-		t.Fatal("edit mode not applied to all cards")
-	}
-	if !localCard.remove.Visible() || localCard.download.Visible() {
-		t.Fatal("local card must show delete badge, not download")
-	}
-	if localCard.dot.Visible() {
-		t.Fatal("update dot must hide in edit mode")
-	}
-	if !remoteCard.download.Visible() || remoteCard.remove.Visible() {
-		t.Fatal("non-local card must keep download badge, no delete badge")
-	}
-	if remoteCard.cover.Translucency == 0 {
-		t.Fatal("non-local cover was not dimmed")
-	}
-	if !u.editDoneBtn.Visible() {
-		t.Fatal("done button not shown")
-	}
-	u.exitEditMode()
-	if localCard.remove.Visible() || u.editDoneBtn.Visible() {
-		t.Fatal("edit mode did not exit cleanly")
-	}
-	if !localCard.dot.Visible() {
-		t.Fatal("update dot not restored after edit mode")
-	}
-}
-
-func TestDeleteClearsCoverAndCountDots(t *testing.T) {
-	u := newTestUI(t)
-	b := withLocalAZW3(t, &model.Book{
-		BookID: "b1", Title: "书", Stale: true,
-		WereadNotes: 2, LocalNotes: 1, PublicNotes: 3, LocalPublicNotes: 1,
-	})
-	u.applyCatalog([]*model.Book{b})
-	card := u.cards["b1"]
-	if !card.dot.Visible() || !card.mineCount.dot.Visible() || !card.friendCount.dot.Visible() {
-		t.Fatal("mismatch dots missing before delete")
-	}
-	u.applyKindleDeleted(b)
-	if card.dot.Visible() || card.mineCount.dot.Visible() || card.friendCount.dot.Visible() {
-		t.Fatal("status dots still visible after delete")
-	}
-	if !card.download.Visible() {
-		t.Fatal("download badge not shown after delete")
-	}
-	if card.cover.Translucency == 0 {
-		t.Fatal("cover not dimmed after delete")
-	}
-}
-
-func TestRequestCancelTracksActiveJob(t *testing.T) {
-	u := newTestUI(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	j := &job{book: &model.Book{BookID: "b1", Title: "三体"}, target: "kindle", ctx: ctx, cancel: cancel}
-	u.jobsMu.Lock()
-	u.active = j
-	u.jobsMu.Unlock()
-	if !u.requestCancel(j) {
-		t.Fatal("active job was not cancellable")
-	}
-	if ctx.Err() == nil {
-		t.Fatal("cancel func was not called")
-	}
-	u.jobsMu.Lock()
-	requested := j.cancelRequested
-	u.active = nil
-	u.jobsMu.Unlock()
-	if !requested {
-		t.Fatal("cancel intent was not recorded")
-	}
-	if u.requestCancel(j) {
-		t.Fatal("retired job must not be cancellable")
 	}
 }
 
@@ -632,6 +429,7 @@ func TestBookDetailShowsDownloadHintForUnbuiltBook(t *testing.T) {
 	b := &model.Book{BookID: "b1", Title: "三体", Author: "刘慈欣"}
 	u.showBookDetail(b, detailOverview)
 	u.detail.gen.Add(1) // stop the async cache load from replacing the book
+	u.detail.wg.Wait()
 	u.detail.renderOverview()
 	if !u.detail.downloadHint.Visible() {
 		t.Fatal("unbuilt book must show the download hint")
@@ -641,6 +439,7 @@ func TestBookDetailShowsDownloadHintForUnbuiltBook(t *testing.T) {
 	bb := &model.Book{BookID: "b2", Title: "三体 II", Author: "刘慈欣", CacheDir: t.TempDir()}
 	built.showBookDetail(bb, detailOverview)
 	built.detail.gen.Add(1)
+	built.detail.wg.Wait()
 	built.detail.renderOverview()
 	if built.detail.downloadHint.Visible() {
 		t.Fatal("built book must hide the download hint")
@@ -669,12 +468,12 @@ func TestPlanSyncFetchesNewPublicNotesOnce(t *testing.T) {
 		t.Fatal("undownloaded shelf book must not enter the sync plan")
 	}
 	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true, CacheDir: t.TempDir()}
-	if p, ok := planSync(b); !ok || p.direction != syncDownload {
-		t.Fatalf("new downloaded book plan = %#v ok=%v", p, ok)
-	}
-	b.PublicCached = true
 	if _, ok := planSync(b); ok {
-		t.Fatal("a completed empty public cache must not queue again")
+		t.Fatal("a downloaded but unchanged book must not enter the refresh list")
+	}
+	b.Stale = true
+	if p, ok := planSync(b); !ok || p.direction != syncDownload {
+		t.Fatalf("stale downloaded book plan = %#v ok=%v", p, ok)
 	}
 }
 

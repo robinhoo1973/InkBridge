@@ -959,6 +959,55 @@ func (u *ui) showSelectedDetail() {
 	}
 }
 
+// moveCardFocus moves keyboard focus across the visible cover grid. Left/right
+// stay on the same row; up/down move one row; edges clamp instead of wrapping.
+func (u *ui) moveCardFocus(from *bookCard, key fyne.KeyName) {
+	objs := u.grid.Objects
+	idx := -1
+	for i, obj := range objs {
+		if obj == from {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	cols := u.gridLayout.columns(u.grid.Size().Width)
+	if cols < 1 {
+		cols = 1
+	}
+	next := idx
+	switch key {
+	case fyne.KeyLeft:
+		if idx%cols > 0 {
+			next = idx - 1
+		}
+	case fyne.KeyRight:
+		if idx%cols < cols-1 && idx+1 < len(objs) {
+			next = idx + 1
+		}
+	case fyne.KeyUp:
+		next = idx - cols
+	case fyne.KeyDown:
+		next = idx + cols
+	}
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(objs) {
+		next = len(objs) - 1
+	}
+	target, ok := objs[next].(*bookCard)
+	if !ok || target == from {
+		return
+	}
+	if u.win != nil && u.win.Canvas() != nil {
+		u.win.Canvas().Focus(target)
+	}
+	u.selectBook(target.book)
+}
+
 func (u *ui) showBookDetail(b *model.Book, section detailSection) {
 	if u.editMode {
 		return
@@ -1767,10 +1816,8 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if !b.LocalAZW3 && b.CacheDir == "" && b.EPUBPath == "" && b.Shelf == "" && b.Staged == "" {
 		return syncPlan{}, false
 	}
-	// A locally present book may never have run a public-notes fetch; its
-	// zero counts must not make sync skip it forever.
 	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes ||
-		b.WereadNotes > b.LocalNotes || (b.InWeRead && !b.PublicCached)
+		b.WereadNotes > b.LocalNotes
 	upload := b.WereadNotes < b.LocalNotes || len(b.NewNotes) > 0
 	dir := syncDirection("")
 	switch {

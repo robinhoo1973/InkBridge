@@ -503,6 +503,7 @@ func (d *doubleTapArea) Cursor() desktop.Cursor { return desktop.PointerCursor }
 type dotButton struct {
 	widget.BaseWidget
 	circle *canvas.Circle
+	icon   *canvas.Image
 	onTap  func()
 	a11y   string
 	tip    hoverTip
@@ -510,12 +511,14 @@ type dotButton struct {
 
 func newDotButton(fill color.Color, onTap func()) *dotButton {
 	d := &dotButton{circle: canvas.NewCircle(fill), onTap: onTap}
+	d.icon = canvas.NewImageFromResource(syncBadgeIcon())
+	d.icon.FillMode = canvas.ImageFillContain
 	d.ExtendBaseWidget(d)
 	return d
 }
 
 func (d *dotButton) CreateRenderer() fyne.WidgetRenderer {
-	return &dotRenderer{circle: d.circle, objects: []fyne.CanvasObject{d.circle}}
+	return &dotRenderer{circle: d.circle, icon: d.icon, objects: []fyne.CanvasObject{d.circle, d.icon}}
 }
 
 func (d *dotButton) Tapped(*fyne.PointEvent) {
@@ -540,7 +543,7 @@ func (d *dotButton) AccessibilityLabel() string {
 	if d.a11y != "" {
 		return d.a11y
 	}
-	return "有更新，点击更新"
+	return "有更新，点击同步"
 }
 
 func (d *dotButton) AccessibilityRole() fyne.AccessibleRole {
@@ -549,25 +552,31 @@ func (d *dotButton) AccessibilityRole() fyne.AccessibleRole {
 
 type dotRenderer struct {
 	circle  *canvas.Circle
+	icon    *canvas.Image
 	objects []fyne.CanvasObject
 }
 
 const (
-	// The cover update dot is visibly larger than a status dot: its center is
-	// pinned to the cover's top-right corner, so half of it sits outside the
-	// cover. dotHitSize is the tappable square, dotVisualDim the circle.
-	dotHitSize   = 28
-	dotVisualDim = 20
+	// The cover sync badge occupies the same 26px slot as the download/delete
+	// badges: inside the cover's top-right corner.
+	dotHitSize   = 26
+	dotVisualDim = 26
 )
 
 func (r *dotRenderer) Layout(size fyne.Size) {
 	r.circle.Resize(fyne.NewSize(dotVisualDim, dotVisualDim))
-	r.circle.Move(fyne.NewPos((size.Width-dotVisualDim)/2, (size.Height-dotVisualDim)/2))
+	r.circle.Move(fyne.NewPos(0, 0))
+	iconDim := float32(15)
+	r.icon.Resize(fyne.NewSize(iconDim, iconDim))
+	r.icon.Move(fyne.NewPos((size.Width-iconDim)/2, (size.Height-iconDim)/2))
 }
 
 func (r *dotRenderer) MinSize() fyne.Size { return fyne.NewSize(dotHitSize, dotHitSize) }
 
-func (r *dotRenderer) Refresh() { r.circle.Refresh() }
+func (r *dotRenderer) Refresh() {
+	r.circle.Refresh()
+	r.icon.Refresh()
+}
 
 func (r *dotRenderer) Objects() []fyne.CanvasObject { return r.objects }
 

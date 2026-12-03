@@ -249,6 +249,12 @@ func appIcon() fyne.Resource {
 	return fyne.NewStaticResource("inkbridge.png", appIconPNG)
 }
 
+// syncBadgeIcon is the white two-arrow sync glyph used by the cover badge.
+func syncBadgeIcon() fyne.Resource {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8a8 8 0 0 0-14-2"/><path d="M5 3v5h5"/><path d="M4 16a8 8 0 0 0 14 2"/><path d="M19 21v-5h-5"/></g></svg>`
+	return fyne.NewStaticResource("sync-badge.svg", []byte(svg))
+}
+
 func roundedInside(x, y, x0, y0, x1, y1, r int) bool {
 	if x < x0 || x >= x1 || y < y0 || y >= y1 {
 		return false

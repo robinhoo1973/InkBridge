@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -242,83 +244,59 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 	if err != nil {
 		return err
 	}
-	for i, ch := range chapters {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		uid := ch["chapterUid"]
-		chTitle := stringOr(ch["title"], fmt.Sprintf("第 %d 章", i+1))
-		var xhtml string
-		var lastErr error
-		for attempt := 0; attempt < 3; attempt++ {
-			e0, err := src.Shard(bookID, uid, psvts, "e_0", false)
-			if err != nil {
-				lastErr = err
-			} else if strings.HasPrefix(e0, "{") && strings.Contains(e0, `"bookId"`) {
-				t0, err := src.Shard(bookID, uid, psvts, "t_0", false)
-				if err != nil {
-					lastErr = err
-				} else {
-					t1, err := src.Shard(bookID, uid, psvts, "t_1", false)
-					if err != nil {
-						t1 = ""
-					}
-					plain, err := src.DecodeShards(t0, t1)
-					if err != nil {
-						lastErr = err
-					} else {
-						var paras []string
-						for _, line := range strings.Split(strings.ReplaceAll(plain, "\r", "\n"), "\n") {
-							if line = strings.TrimSpace(line); line != "" {
-								paras = append(paras, "<p>"+xmlEscape(line)+"</p>")
-							}
-						}
-						xhtml = `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
-							`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` +
-							xmlEscape(chTitle) + "</title></head><body>\n" +
-							strings.Join(paras, "\n") + "\n</body></html>"
-					}
+	type chapterResult struct {
+		title string
+		xhtml string
+		err   error
+	}
+	results := make([]chapterResult, len(chapters))
+	work := make(chan int, len(chapters))
+	workers := 4
+	if len(chapters) < workers {
+		workers = len(chapters)
+	}
+	var wg sync.WaitGroup
+	var completed atomic.Int64
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range work {
+				if ctx.Err() != nil {
+					return
 				}
-			} else {
-				e1, err := src.Shard(bookID, uid, psvts, "e_1", false)
-				if err != nil {
-					lastErr = err
-				} else {
-					e3, err := src.Shard(bookID, uid, psvts, "e_3", false)
-					if err != nil {
-						lastErr = err
-					} else if decoded, err := src.DecodeShards(e0, e1, e3); err != nil {
-						lastErr = err
-					} else {
-						xhtml = decoded
-					}
+				ch := chapters[i]
+				title := stringOr(ch["title"], fmt.Sprintf("第 %d 章", i+1))
+				xhtml, err := fetchChapter(ctx, src, bookID, ch["chapterUid"], title, psvts, logf)
+				results[i] = chapterResult{title: title, xhtml: xhtml, err: err}
+				if opts.Progress != nil {
+					opts.Progress(int(completed.Add(1)), total, title)
 				}
 			}
-			if xhtml != "" {
-				break
-			}
-			time.Sleep(time.Duration(500*(attempt+1)) * time.Millisecond)
-			if state, err := src.ReaderState(bookID, uid); err == nil {
-				psvts = state
-			}
-		}
-		if xhtml == "" {
-			logf("  章节失败（%s）: %v", chTitle, lastErr)
+		}()
+	}
+	for i := range chapters {
+		work <- i
+	}
+	close(work)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, res := range results {
+		if res.xhtml == "" {
+			logf("  章节失败（%s）: %v", res.title, res.err)
 		} else {
-			xhtml = expandFootnoteImages(xhtml)
-			xhtml = rewriteAssets(ctx, src, xhtml, stringOr(ch["tar"], ""), src.ReaderURL(bookID, uid), builder, logf)
+			xhtml := expandFootnoteImages(res.xhtml)
+			xhtml = rewriteAssets(ctx, src, xhtml, stringOr(chapters[i]["tar"], ""), src.ReaderURL(bookID, chapters[i]["chapterUid"]), builder, logf)
 			if cssText == "" && cssAttempts < 3 {
 				cssAttempts++
-				if decoded, err := src.DecodeShards(mustShard(src, bookID, uid, psvts, "e_2", true)); err == nil {
+				if decoded, err := src.DecodeShards(mustShard(src, bookID, chapters[i]["chapterUid"], psvts, "e_2", true)); err == nil {
 					cssText = decoded
 				}
 			}
-			rendered = append(rendered, renderedChapter{chTitle, xhtml})
+			rendered = append(rendered, renderedChapter{res.title, xhtml})
 		}
-		if opts.Progress != nil {
-			opts.Progress(i+1, total, chTitle)
-		}
-		time.Sleep(80 * time.Millisecond)
 	}
 	if len(rendered) == 0 {
 		return fmt.Errorf("全部章节下载失败: %s", title)
@@ -433,6 +411,71 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		return err
 	}
 	return os.Rename(tmpOut, outPath)
+}
+
+func fetchChapter(ctx context.Context, src Source, bookID string, uid any, chTitle, psvts string, logf func(string, ...any)) (string, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		var xhtml string
+		e0, err := src.Shard(bookID, uid, psvts, "e_0", false)
+		if err != nil {
+			lastErr = err
+		} else if strings.HasPrefix(e0, "{") && strings.Contains(e0, `"bookId"`) {
+			t0, err := src.Shard(bookID, uid, psvts, "t_0", false)
+			if err != nil {
+				lastErr = err
+			} else {
+				t1, err := src.Shard(bookID, uid, psvts, "t_1", false)
+				if err != nil {
+					t1 = ""
+				}
+				plain, err := src.DecodeShards(t0, t1)
+				if err != nil {
+					lastErr = err
+				} else {
+					var paras []string
+					for _, line := range strings.Split(strings.ReplaceAll(plain, "\r", "\n"), "\n") {
+						if line = strings.TrimSpace(line); line != "" {
+							paras = append(paras, "<p>"+xmlEscape(line)+"</p>")
+						}
+					}
+					xhtml = `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
+						`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` +
+						xmlEscape(chTitle) + "</title></head><body>\n" +
+						strings.Join(paras, "\n") + "\n</body></html>"
+				}
+			}
+		} else {
+			e1, err := src.Shard(bookID, uid, psvts, "e_1", false)
+			if err != nil {
+				lastErr = err
+			} else {
+				e3, err := src.Shard(bookID, uid, psvts, "e_3", false)
+				if err != nil {
+					lastErr = err
+				} else if decoded, err := src.DecodeShards(e0, e1, e3); err != nil {
+					lastErr = err
+				} else {
+					xhtml = decoded
+				}
+			}
+		}
+		if xhtml != "" {
+			return xhtml, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Duration(500*(attempt+1)) * time.Millisecond):
+		}
+		if state, err := src.ReaderState(bookID, uid); err == nil {
+			psvts = state
+		}
+	}
+	return "", lastErr
 }
 
 func mustShard(src Source, bookID string, uid any, psvts, endpoint string, style bool) string {

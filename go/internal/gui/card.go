@@ -86,21 +86,19 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 		container.NewCenter(c.coverTitle),
 	)
 	c.placeholder = container.NewStack(c.coverBg, container.NewCenter(placeholderText))
-	dotBtn := newDotButton(hex("#ef4444"), func() {
+	dotBtn := newDotButton(hex("#2563eb"), func() {
 		c.cancelPendingTap()
 		if c.allowAction("update") {
 			u.forceUpdate(b)
 		}
 	})
-	dotBtn.a11y = "有更新，强制更新《" + b.Title + "》"
+	dotBtn.a11y = "有更新，同步《" + b.Title + "》"
 	dotBtn.tip.bind(tip, updateDotHoverText())
 	c.dot = dotBtn
 	if !needsUpdate(b) {
 		c.dot.Hide()
 	}
-	// The update dot's center sits exactly on the cover's top-right corner:
-	// only its lower-left quadrant overlaps the cover, the rest stays outside
-	// the cover (and clear of the title/action rows).
+	// The sync badge sits in the same inside-corner slot as download/delete.
 	c.download = newCoverActionBadge("↓", hex("#0f766e"), func() {
 		c.cancelPendingTap()
 		if c.allowAction("kindle") {
@@ -251,10 +249,10 @@ func (l *coverBadgeLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 	drawW, drawH := iw*scale, ih*scale
 	cornerX := x + (coverW-drawW)/2 + drawW
 	cornerY := half + (coverH-drawH)/2
-	b.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
-	b.dot.Move(fyne.NewPos(cornerX-half, cornerY-half))
 	badgeX := cornerX - coverBadgeSize - 4
 	badgeY := cornerY + 4
+	b.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
+	b.dot.Move(fyne.NewPos(badgeX, badgeY))
 	b.download.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
 	b.download.Move(fyne.NewPos(badgeX, badgeY))
 	b.remove.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
@@ -306,8 +304,8 @@ func updateDotHoverText() string {
 	return "有更新：点击同步或重建本书"
 }
 
-// needsUpdate shows the red cover dot for any note-count mismatch or stale
-// file. The friend/own icons carry their own red/blue dots.
+// needsUpdate shows the sync badge for any note-count mismatch or stale file.
+// The friend/own icons carry their own red/blue dots.
 func needsUpdate(b *model.Book) bool {
 	return b != nil && (b.Stale || b.Status == "有更新" || b.NotesOutOfSync ||
 		b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes)
@@ -437,6 +435,19 @@ func (c *bookCard) Tapped(e *fyne.PointEvent) {
 		c.ui.selectBook(c.book)
 		return
 	}
+	// A tap directly on the cover opens the read-only detail sheet on the
+	// first click. The title/count rows keep the old double-click behavior so
+	// selecting a card does not surprise the user.
+	if e != nil && e.Position.Y <= 4+6+cardCoverHeight+dotHitSize/2 {
+		c.cancelPendingTap()
+		b := c.ui.bookByID(c.book.BookID)
+		if b == nil {
+			b = c.book
+		}
+		c.ui.selectBook(b)
+		c.ui.showBookDetail(b, detailOverview)
+		return
+	}
 	// A tap on another card breaks any half-finished double tap on this one,
 	// so clicking A, B, A quickly is three single clicks, not a double tap.
 	for _, other := range c.ui.cards {
@@ -462,6 +473,9 @@ func (c *bookCard) Tapped(e *fyne.PointEvent) {
 	c.lastTap = now
 	c.lastTapPos = pos
 	c.ui.selectBook(c.book)
+	if c.ui.win != nil && c.ui.win.Canvas() != nil {
+		c.ui.win.Canvas().Focus(c)
+	}
 }
 
 func (c *bookCard) tapWindow() time.Duration {
@@ -681,13 +695,15 @@ func (c *bookCard) TypedKey(ev *fyne.KeyEvent) {
 		c.ui.showBookDetail(b, detailOverview)
 	case fyne.KeySpace:
 		c.ui.selectBook(c.book)
+	case fyne.KeyLeft, fyne.KeyRight, fyne.KeyUp, fyne.KeyDown:
+		c.ui.moveCardFocus(c, ev.Name)
 	}
 }
 
 // MouseIn implements desktop.Hoverable.
 func (c *bookCard) MouseIn(ev *desktop.MouseEvent) {
 	if c.ui != nil && c.ui.hint != nil {
-		c.ui.setHint("《" + c.book.Title + "》：双击查看详情；友/我打开分区")
+		c.ui.setHint("《" + c.book.Title + "》：单击封面看详情；方向键移动")
 	}
 	c.tip.in(ev)
 	if !c.selected {
