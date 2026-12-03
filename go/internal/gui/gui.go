@@ -1565,18 +1565,53 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
 		func(ok bool) {
 			if ok {
-				u.deleteExcluded[b.BookID] = true
-				u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
-				// Paint the target immediately as not downloaded. The job
-				// copy already captured the real paths; a failure restores
-				// the card on the next catalog refresh.
-				b.LocalAZW3 = false
-				if card := u.cards[b.BookID]; card != nil {
-					card.refreshCounts()
-					card.setEditMode(false)
-				}
+				u.deleteNow(b)
 			}
 		}, u.win)
+}
+
+// deleteNow removes the files synchronously so the confirmation has an
+// immediate, verifiable result instead of waiting behind a sync/download.
+// If the same book is actively downloading/converting, fall back to the
+// serialized queue; everything else is cancelled for this book first.
+func (u *ui) deleteNow(b *model.Book) {
+	if b == nil {
+		return
+	}
+	u.selectBook(b)
+	u.deleteExcluded[b.BookID] = true
+	u.jobsMu.Lock()
+	activeSame := u.active != nil && u.active.book != nil && u.active.book.BookID == b.BookID
+	var kept []*job
+	for _, j := range u.queued {
+		if j.book != nil && j.book.BookID == b.BookID {
+			j.cancel()
+			continue
+		}
+		kept = append(kept, j)
+	}
+	u.queued = kept
+	u.jobsMu.Unlock()
+	u.updateQueueButton()
+	if activeSame {
+		// The worker owns these files right now. Cancel it, queue the delete,
+		// and paint the pending state; completion is verified by the worker.
+		b.LocalAZW3 = false
+		if card := u.cards[b.BookID]; card != nil {
+			card.refreshCounts()
+			card.setEditMode(false)
+		}
+		u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
+		return
+	}
+	if err := u.svc.DeleteKindle(b); err != nil {
+		u.setStatus("删除失败：%s", err)
+		dialog.ShowError(fmt.Errorf("删除《%s》失败：%w", b.Title, err), u.win)
+		return
+	}
+	u.applyKindleDeleted(b)
+	u.setStatus("已删除 Kindle 文件：%s", b.Title)
+	dialog.ShowInformation("删除完成", fmt.Sprintf("已删除《%s》的 Kindle 文件、阅读进度与本地离线副本。", b.Title), u.win)
 }
 
 func (u *ui) toggleKindle(b *model.Book) {
@@ -1853,10 +1888,10 @@ func planSync(b *model.Book) (syncPlan, bool) {
 	if b == nil {
 		return syncPlan{}, false
 	}
-	// Sync only books that exist locally. Pulling notes/rebuilding an
-	// undownloaded shelf book is surprising and can fail on a missing cache;
-	// it will enter the plan once downloaded.
-	if !b.LocalAZW3 && b.CacheDir == "" && b.EPUBPath == "" && b.Shelf == "" && b.Staged == "" {
+	// "Downloaded" means the card has a local AZW3 (Shelf or staged file).
+	// A leftover EPUB cache is not enough: syncing it would rebuild/convert
+	// and look like a download for a book the user has not downloaded.
+	if !b.LocalAZW3 {
 		return syncPlan{}, false
 	}
 	download := b.Stale || b.NotesOutOfSync || b.PublicNotes != b.LocalPublicNotes ||

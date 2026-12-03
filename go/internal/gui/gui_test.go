@@ -467,9 +467,13 @@ func TestPlanSyncFetchesNewPublicNotesOnce(t *testing.T) {
 	if _, ok := planSync(remoteOnly); ok {
 		t.Fatal("undownloaded shelf book must not enter the sync plan")
 	}
-	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true, CacheDir: t.TempDir()}
+	b := &model.Book{BookID: "b1", Title: "三体", InWeRead: true, CacheDir: t.TempDir(), LocalAZW3: true}
 	if _, ok := planSync(b); ok {
 		t.Fatal("a downloaded but unchanged book must not enter the refresh list")
+	}
+	cachedOnly := &model.Book{BookID: "b2", Title: "只有缓存", InWeRead: true, CacheDir: t.TempDir(), EPUBPath: "/tmp/x.epub"}
+	if _, ok := planSync(cachedOnly); ok {
+		t.Fatal("an EPUB cache without an AZW3 must not enter the sync plan")
 	}
 	b.Stale = true
 	if p, ok := planSync(b); !ok || p.direction != syncDownload {
