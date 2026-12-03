@@ -261,3 +261,44 @@ func TestCoverlessBuildIsNotMarkedCurrent(t *testing.T) {
 		t.Fatalf("generator_version = %s, want %d", got, epub.GeneratorVersion)
 	}
 }
+
+func TestRemoveStandaloneNotesBook(t *testing.T) {
+	dir := t.TempDir()
+	stage := filepath.Join(dir, "azw3")
+	notesDir := filepath.Join(dir, "notes", "b1")
+	cache := filepath.Join(dir, "epub", "b1")
+	docs := filepath.Join(dir, "documents")
+	for _, d := range []string{stage, notesDir, cache, docs} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	main := filepath.Join(docs, "书名.azw3")
+	companion := filepath.Join(docs, "书名 - 读书笔记.azw3")
+	files := []string{
+		main, companion, companion + ".sdr/CR!x",
+		filepath.Join(stage, "b1-notes.azw3"),
+		filepath.Join(notesDir, "weread-notes.epub"),
+		filepath.Join(cache, "书名 - 读书笔记.epub"),
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &App{Paths: config.Paths{StageDir: stage, NotesDir: filepath.Join(dir, "notes")}}
+	b := &model.Book{BookID: "b1", Title: "书名", EPUBPath: filepath.Join(cache, "书名 - full.epub"), CacheDir: cache, Shelf: main}
+	os.WriteFile(b.EPUBPath, []byte("epub"), 0o644)
+	a.removeStandaloneNotes(b)
+	for _, f := range files[1:] {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Fatalf("companion still exists: %s", f)
+		}
+	}
+	if _, err := os.Stat(main); err != nil {
+		t.Fatalf("main book was removed: %v", err)
+	}
+}
