@@ -1623,6 +1623,20 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		}, u.win)
 }
 
+// paintDeletePending immediately switches the target card to the
+// not-downloaded look, before any file I/O starts.
+func (u *ui) paintDeletePending(b *model.Book) {
+	if b == nil {
+		return
+	}
+	b.LocalAZW3 = false
+	if card := u.cards[b.BookID]; card != nil {
+		card.book = b
+		card.refreshCounts()
+		card.setEditMode(false)
+	}
+}
+
 // deleteNow removes the files synchronously so the confirmation has an
 // immediate, verifiable result instead of waiting behind a sync/download.
 // If the same book is actively downloading/converting, fall back to the
@@ -1633,6 +1647,8 @@ func (u *ui) deleteNow(b *model.Book) {
 	}
 	u.selectBook(b)
 	u.deleteExcluded[b.BookID] = true
+	hadLocal := b.LocalAZW3
+	u.paintDeletePending(b)
 	u.jobsMu.Lock()
 	activeSame := u.active != nil && u.active.book != nil && u.active.book.BookID == b.BookID
 	var kept []*job
@@ -1648,16 +1664,18 @@ func (u *ui) deleteNow(b *model.Book) {
 	u.updateQueueButton()
 	if activeSame {
 		// The worker owns these files right now. Cancel it, queue the delete,
-		// and paint the pending state; completion is verified by the worker.
-		b.LocalAZW3 = false
-		if card := u.cards[b.BookID]; card != nil {
-			card.refreshCounts()
-			card.setEditMode(false)
-		}
+		// and keep the already-painted pending state.
 		u.enqueue(b, "delete-kindle", "正在删除 Kindle 文件…")
 		return
 	}
 	if err := u.svc.DeleteKindle(b); err != nil {
+		u.deleteExcluded[b.BookID] = false
+		b.LocalAZW3 = hadLocal
+		if card := u.cards[b.BookID]; card != nil {
+			card.book = b
+			card.refreshCounts()
+			card.setEditMode(u.editMode)
+		}
 		u.setStatus("删除失败：%s", err)
 		dialog.ShowError(fmt.Errorf("删除《%s》失败：%w", b.Title, err), u.win)
 		return
