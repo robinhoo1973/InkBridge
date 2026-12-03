@@ -34,11 +34,12 @@ type Source interface {
 // GeneratorVersion changes whenever the generated EPUB content must be
 // rebuilt (for example when note markers become footnotes). Cached EPUBs and
 // AZW3 files carrying an older value are treated as stale.
-const GeneratorVersion = 3
+const GeneratorVersion = 4
 
 // Options controls progress, cancellation, and diagnostics.
 type Options struct {
 	Context  context.Context
+	CoverURL string
 	Progress func(done, total int, label string)
 	Logf     func(format string, args ...any)
 }
@@ -329,7 +330,23 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 			return err
 		}
 	}
+	coverManifest := ""
+	coverMeta := ""
+	if strings.TrimSpace(opts.CoverURL) != "" {
+		if data, err := src.Asset(opts.CoverURL, "https://weread.qq.com/"); err == nil {
+			if ext, mediaType := imageKind(data); ext != "" {
+				name := "cover" + ext
+				if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "images", name), data, 0o644); err == nil {
+					coverManifest = fmt.Sprintf(`<item id="cover-image" href="images/%s" media-type="%s" properties="cover-image"/>`, name, mediaType)
+					coverMeta = `<meta name="cover" content="cover-image"/>`
+				}
+			}
+		}
+	}
 	var manifest, spine, navpoints []string
+	if coverManifest != "" {
+		manifest = append(manifest, coverManifest)
+	}
 	for i, ch := range rendered {
 		name := fmt.Sprintf("chapter-%04d.xhtml", i+1)
 		if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "Text", name), []byte(ch.xhtml), 0o644); err != nil {
@@ -379,7 +396,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		`<dc:identifier id="id">` + bookUID + `</dc:identifier>` +
 		`<dc:title>` + xmlEscape(title) + `</dc:title>` +
 		`<dc:creator>` + xmlEscape(author) + `</dc:creator>` +
-		`<dc:language>zh-CN</dc:language><meta name="inkbridge-generator" content="` + strconv.Itoa(GeneratorVersion) + `"/><meta property="dcterms:modified">` +
+		`<dc:language>zh-CN</dc:language>` + coverMeta + `<meta name="inkbridge-generator" content="` + strconv.Itoa(GeneratorVersion) + `"/><meta property="dcterms:modified">` +
 		time.Now().UTC().Format("2006-01-02T15:04:05Z") + `</meta></metadata><manifest>` +
 		strings.Join(manifest, "") + `</manifest><spine>` + strings.Join(spine, "") + `</spine></package>`
 	if err := os.WriteFile(filepath.Join(tmpDir, "OEBPS", "content.opf"), []byte(opf), 0o644); err != nil {

@@ -126,3 +126,17 @@ func TestSessionHTTP(t *testing.T) {
 		t.Fatalf("progress = %#v", modelBooks[0])
 	}
 }
+
+func TestNormalizeAssetURL(t *testing.T) {
+	cases := map[string]string{
+		"https:/res.wereawvqq.com/a.jpg":  "https://res.weread.qq.com/a.jpg",
+		"https://res.wereawvqq.com/a.jpg": "https://res.weread.qq.com/a.jpg",
+		"http:/res.weread.qq.com/a.jpg":   "http://res.weread.qq.com/a.jpg",
+		"https://example.com/a.jpg":       "https://example.com/a.jpg",
+	}
+	for in, want := range cases {
+		if got := normalizeAssetURL(in); got != want {
+			t.Fatalf("normalizeAssetURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
