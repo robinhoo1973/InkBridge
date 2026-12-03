@@ -47,15 +47,15 @@ draw.rectangle(
     fill=(13, 34, 64, 255),
 )
 draw.arc(
-    [212 * S // 256, 142 * S // 256, 560 * S // 256, 250 * S // 256],
-    start=200,
-    end=340,
+    [58 * S // 256, 150 * S // 256, 198 * S // 256, 246 * S // 256],
+    start=18,
+    end=162,
     fill=(34, 197, 94, 255),
-    width=10 * S // 256,
+    width=14 * S // 256,
 )
 # Small green node marks the "synced" end of the arc.
 r = 11 * S // 256
-cx, cy = 222 * S // 256, 226 * S // 256
+cx, cy = 64 * S // 256, 222 * S // 256
 draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(34, 197, 94, 255))
 
 img = img.resize((512, 512), Image.LANCZOS)
