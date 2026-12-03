@@ -1422,6 +1422,7 @@ func (u *ui) runJob(j *job) {
 			u.jobError("强制更新失败", err)
 			return
 		}
+		u.applyBookRefreshed(b)
 		u.setStatus("EPUB/AZW3 已强制更新：%s", b.Title)
 	case "delete-kindle":
 		u.indeterminate("正在删除 Kindle 文件…")
@@ -1455,6 +1456,7 @@ func (u *ui) runJob(j *job) {
 			u.setStatus("《%s》同步完成，但书友内容拉取失败：%s", b.Title, res.PublicErr)
 			return
 		}
+		u.applyBookRefreshed(b)
 		u.setStatus("《%s》同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s",
 			b.Title, res.MyNotes, res.PublicNotes, res.Uploaded, res.Skipped, res.Failed, extra)
 	}
@@ -1476,6 +1478,14 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 				break
 			}
 		}
+		// The grid can outlive the catalog snapshot briefly (or the filtered
+		// cards may hold a different book pointer). Fall back to the card's
+		// own book so the cover still leaves edit mode and turns gray.
+		if b == nil {
+			if card := u.cards[deleted.BookID]; card != nil {
+				b = card.book
+			}
+		}
 		if b == nil {
 			return
 		}
@@ -1489,6 +1499,8 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 			b.Status = "未下载"
 		}
 		if card := u.cards[b.BookID]; card != nil {
+			// Ensure the card paints from the same updated book pointer.
+			card.book = b
 			card.refreshCounts()
 			// A deleted book is no longer a valid edit-mode target: stop its
 			// jiggle and hide the red delete badge immediately.
@@ -1499,6 +1511,47 @@ func (u *ui) applyKindleDeleted(deleted *model.Book) {
 		}
 		if u.detail != nil && u.detail.visible && u.detail.book != nil && u.detail.book.BookID == b.BookID {
 			u.detail.updateChips()
+		}
+	})
+}
+
+// applyBookRefreshed clears the per-book update state as soon as its sync or
+// rebuild succeeds, so the sync badge disappears without waiting for the
+// whole queue (or a full catalog scan).
+func (u *ui) applyBookRefreshed(src *model.Book) {
+	if src == nil {
+		return
+	}
+	fyne.Do(func() {
+		var b *model.Book
+		for _, cand := range u.catalog {
+			if cand.BookID == src.BookID {
+				b = cand
+				break
+			}
+		}
+		if b == nil {
+			return
+		}
+		b.WereadNotes = src.WereadNotes
+		b.PublicNotes = src.PublicNotes
+		b.LocalNotes = src.WereadNotes
+		b.LocalPublicNotes = src.PublicNotes
+		b.Stale = false
+		b.NotesOutOfSync = false
+		if b.Status == "有更新" {
+			if b.LocalAZW3 {
+				b.Status = "已入书架"
+			} else {
+				b.Status = "待转换"
+			}
+		}
+		if card := u.cards[b.BookID]; card != nil {
+			card.book = b
+			card.refreshCounts()
+		}
+		if u.selected != nil && u.selected.BookID == b.BookID {
+			u.selectBook(b)
 		}
 	})
 }

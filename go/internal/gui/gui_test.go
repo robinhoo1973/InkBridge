@@ -533,3 +533,57 @@ func TestDeletedCardStopsJiggleAndTurnsGray(t *testing.T) {
 		t.Fatal("deleted card did not show the download badge")
 	}
 }
+
+func TestDeleteNowRepaintsCardAsNotDownloaded(t *testing.T) {
+	u := newTestUI(t)
+	docs := filepath.Join(u.svc.RootPath(), "documents")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shelf := filepath.Join(docs, "三体.azw3")
+	if err := os.WriteFile(shelf, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &model.Book{BookID: "b1", Title: "三体", Shelf: shelf, LocalAZW3: true}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.editMode = true
+	u.cards[b.BookID].setEditMode(true)
+	u.deleteNow(b)
+	if _, err := os.Stat(shelf); !os.IsNotExist(err) {
+		t.Fatalf("shelf file still exists: %v", err)
+	}
+	card := u.cards[b.BookID]
+	if card == nil {
+		t.Fatal("card disappeared")
+	}
+	if card.editMode || card.coverBox.jiggle != 0 {
+		t.Fatalf("card still editing: edit=%v jiggle=%v", card.editMode, card.coverBox.jiggle)
+	}
+	if card.book.LocalAZW3 || card.book.Shelf != "" {
+		t.Fatalf("book state = %#v", card.book)
+	}
+	if card.cover.Translucency == 0 || !card.download.Visible() {
+		t.Fatalf("cover not repainted as not downloaded: trans=%v download=%v", card.cover.Translucency, card.download.Visible())
+	}
+}
+
+func TestApplyBookRefreshedHidesSyncBadgeImmediately(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", LocalAZW3: true, PublicNotes: 5, LocalPublicNotes: 0}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.editMode = false
+	card := u.cards[b.BookID]
+	card.applyCoverState()
+	if !card.dot.Visible() {
+		t.Fatal("sync badge not visible before refresh")
+	}
+	u.applyBookRefreshed(&model.Book{BookID: "b1", PublicNotes: 5, WereadNotes: 3})
+	if card.dot.Visible() {
+		t.Fatal("sync badge still visible after successful sync")
+	}
+	if needsUpdate(card.book) {
+		t.Fatalf("book still needs update: %#v", card.book)
+	}
+}
