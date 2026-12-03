@@ -925,7 +925,12 @@ func (a *App) PullPublicNotes(ctx context.Context, b *model.Book) ([]model.Annot
 			_, saveErr = annotations.ExportPublic(a.Paths.NotesDir, b, anns)
 		}
 	}
-	b.PublicNotes = len(anns)
+	// Only publish a new count when both the pull and the cache write
+	// succeeded. A partial/error pull must not make the catalog believe the
+	// old public-note baseline was replaced.
+	if pullErr == nil && saveErr == nil {
+		b.PublicNotes = len(anns)
+	}
 	if saveErr != nil {
 		if pullErr != nil {
 			return anns, fmt.Errorf("%v；保存书友笔记失败: %w", pullErr, saveErr)

@@ -255,6 +255,19 @@ func syncBadgeIcon() fyne.Resource {
 	return fyne.NewStaticResource("sync-badge.svg", []byte(svg))
 }
 
+// syncBusyIcon is the queued/running variant. Shape differs from the normal
+// two-arrow badge so the state remains readable without color.
+func syncBusyIcon() fyne.Resource {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="#ffffff"><circle cx="6" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18" cy="12" r="2.2"/></g></svg>`
+	return fyne.NewStaticResource("sync-busy.svg", []byte(svg))
+}
+
+// syncWarnIcon gives partial failure a shape, not just a red tint.
+func syncWarnIcon() fyne.Resource {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><path d="M12 4v10"/><circle cx="12" cy="19" r="1.4" fill="#ffffff" stroke="none"/></g></svg>`
+	return fyne.NewStaticResource("sync-warn.svg", []byte(svg))
+}
+
 func roundedInside(x, y, x0, y0, x1, y1, r int) bool {
 	if x < x0 || x >= x1 || y < y0 || y >= y1 {
 		return false

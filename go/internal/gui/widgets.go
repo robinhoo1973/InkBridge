@@ -507,14 +507,47 @@ type dotButton struct {
 	onTap  func()
 	a11y   string
 	tip    hoverTip
+	fill   color.Color
+	busy   bool
+	warn   bool
 }
 
 func newDotButton(fill color.Color, onTap func()) *dotButton {
-	d := &dotButton{circle: canvas.NewCircle(fill), onTap: onTap}
+	d := &dotButton{circle: canvas.NewCircle(fill), fill: fill, onTap: onTap}
 	d.icon = canvas.NewImageFromResource(syncBadgeIcon())
 	d.icon.FillMode = canvas.ImageFillContain
 	d.ExtendBaseWidget(d)
 	return d
+}
+
+// setSyncState gives the cover badge three distinct states: normal update,
+// queued/running, and partial failure. The busy state is deliberately not a
+// color-only signal; its icon changes to an ellipsis.
+func (d *dotButton) setSyncState(busy, warn bool) {
+	if d.busy == busy && d.warn == warn {
+		return
+	}
+	d.busy, d.warn = busy, warn
+	switch {
+	case busy:
+		d.circle.FillColor = hex("#d97706")
+		d.icon.Resource = syncBusyIcon()
+		d.a11y = "本书正在同步"
+		d.tip.setText("正在同步本书…")
+	case warn:
+		d.circle.FillColor = hex("#dc2626")
+		d.icon.Resource = syncWarnIcon()
+		d.a11y = "同步部分失败，点击重试"
+		d.tip.setText("同步部分失败：书友内容未拉取，点击重试")
+	default:
+		d.circle.FillColor = d.fill
+		d.icon.Resource = syncBadgeIcon()
+		d.a11y = "有更新，点击同步或重建本书"
+		d.tip.setText(updateDotHoverText())
+	}
+	d.circle.Refresh()
+	d.icon.Refresh()
+	d.Refresh()
 }
 
 func (d *dotButton) CreateRenderer() fyne.WidgetRenderer {

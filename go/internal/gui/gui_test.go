@@ -534,6 +534,23 @@ func TestDeletedCardStopsJiggleAndTurnsGray(t *testing.T) {
 	}
 }
 
+func TestPaintDeletePendingIsImmediate(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Shelf: "/media/pi/Kindle/documents/三体.azw3", LocalAZW3: true}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.editMode = true
+	card := u.cards[b.BookID]
+	card.setEditMode(true)
+	u.paintDeletePending(b)
+	if card.book.LocalAZW3 || !card.download.Visible() {
+		t.Fatalf("pending delete not painted: %#v", card.book)
+	}
+	if card.editMode || card.coverBox.jiggle != 0 {
+		t.Fatal("pending delete did not stop edit mode/jiggle")
+	}
+}
+
 func TestDeleteNowRepaintsCardAsNotDownloaded(t *testing.T) {
 	u := newTestUI(t)
 	docs := filepath.Join(u.svc.RootPath(), "documents")
@@ -550,6 +567,7 @@ func TestDeleteNowRepaintsCardAsNotDownloaded(t *testing.T) {
 	u.editMode = true
 	u.cards[b.BookID].setEditMode(true)
 	u.deleteNow(b)
+	u.deleteWG.Wait()
 	if _, err := os.Stat(shelf); !os.IsNotExist(err) {
 		t.Fatalf("shelf file still exists: %v", err)
 	}
@@ -579,11 +597,161 @@ func TestApplyBookRefreshedHidesSyncBadgeImmediately(t *testing.T) {
 	if !card.dot.Visible() {
 		t.Fatal("sync badge not visible before refresh")
 	}
+	u.jobsMu.Lock()
+	u.queued = append(u.queued, &job{book: b, target: "sync-full"})
+	u.jobsMu.Unlock()
+	card.applyCoverState()
+	if !card.dot.busy {
+		t.Fatal("sync badge did not enter busy state")
+	}
+	u.jobsMu.Lock()
+	u.queued = nil
+	u.jobsMu.Unlock()
 	u.applyBookRefreshed(&model.Book{BookID: "b1", PublicNotes: 5, WereadNotes: 3})
 	if card.dot.Visible() {
 		t.Fatal("sync badge still visible after successful sync")
 	}
 	if needsUpdate(card.book) {
 		t.Fatalf("book still needs update: %#v", card.book)
+	}
+	if u.syncPending(b.BookID) {
+		t.Fatal("busy state was not cleared")
+	}
+}
+
+func TestApplyBookSyncResultKeepsWarningOnPublicFailure(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{
+		BookID: "b1", Title: "三体", LocalAZW3: true,
+		WereadNotes: 0, LocalNotes: 0, PublicNotes: 5, LocalPublicNotes: 0,
+		Stale: true, NotesOutOfSync: true, Status: "有更新",
+	}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.applyBookSyncResult(&model.Book{BookID: "b1", WereadNotes: 3, PublicNotes: 0}, "书友接口失败")
+	card := u.cards[b.BookID]
+	if u.syncPending(b.BookID) {
+		t.Fatal("busy state was not cleared after partial sync")
+	}
+	if u.syncWarn[b.BookID] == "" {
+		t.Fatal("public failure warning was not recorded")
+	}
+	if !card.dot.Visible() || !card.dot.warn {
+		t.Fatalf("warning badge not visible: visible=%v warn=%v", card.dot.Visible(), card.dot.warn)
+	}
+	if b.LocalNotes != 3 {
+		t.Fatalf("local private-note count = %d, want 3", b.LocalNotes)
+	}
+}
+
+func TestApplyCatalogKeepsDeletedBookUndownloaded(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", Shelf: "/media/pi/Kindle/documents/三体.azw3", LocalAZW3: true}
+	u.deletedIDs[b.BookID] = true
+	u.applyCatalog([]*model.Book{b})
+	if b.LocalAZW3 {
+		t.Fatalf("stale catalog resurrected deleted book: %#v", b)
+	}
+	card := u.cards[b.BookID]
+	if card == nil {
+		t.Fatal("card missing after catalog apply")
+	}
+	if card.book.LocalAZW3 || !card.download.Visible() {
+		t.Fatalf("card not in not-downloaded mode: %#v", card.book)
+	}
+}
+
+func TestJobProgressDropsCancelledCallbacks(t *testing.T) {
+	u := newTestUI(t)
+	// Keep the asynchronous pump out of this state-machine test.
+	u.progressOnce.Do(func() {})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j := &job{book: &model.Book{BookID: "b1", Title: "三体"}, target: "kindle", ctx: ctx}
+	u.jobsMu.Lock()
+	u.active = j
+	u.jobsMu.Unlock()
+	progress := u.jobProgress(j)
+	progress(1, 10, "第一章")
+	u.progressMu.Lock()
+	got := u.progressDone
+	u.progressMu.Unlock()
+	if got != 1 {
+		t.Fatalf("active progress = %d, want 1", got)
+	}
+	cancel()
+	progress(2, 10, "过期章节")
+	u.progressMu.Lock()
+	got = u.progressDone
+	u.progressMu.Unlock()
+	if got != 1 {
+		t.Fatalf("cancelled job updated progress to %d", got)
+	}
+}
+
+func TestRemoveQueuedSyncClearsBusyBadge(t *testing.T) {
+	u := newTestUI(t)
+	u.worker = true
+	b := &model.Book{BookID: "b1", Title: "三体", LocalAZW3: true, Stale: true}
+	u.enqueue(b, "sync-full", "排队")
+	u.jobsMu.Lock()
+	j := u.queued[0]
+	u.jobsMu.Unlock()
+	if !u.syncPending(b.BookID) {
+		t.Fatal("queued sync was not busy")
+	}
+	if !u.removeQueuedJob(j) {
+		t.Fatal("queued job was not removable")
+	}
+	if u.syncPending(b.BookID) {
+		t.Fatal("removed queued sync left the busy badge stuck")
+	}
+}
+
+func TestCancelDeletePendingRestoresKnownFile(t *testing.T) {
+	u := newTestUI(t)
+	shelf := filepath.Join(u.svc.RootPath(), "documents", "三体.azw3")
+	if err := os.WriteFile(shelf, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &model.Book{BookID: "b1", Title: "三体", Shelf: shelf, LocalAZW3: true}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.deletedIDs[b.BookID] = true
+	u.deleting[b.BookID] = true
+	u.paintDeletePending(b)
+	u.cancelDeletePending(b.BookID)
+	if u.deletedIDs[b.BookID] || u.deleting[b.BookID] {
+		t.Fatal("delete overlay was not cleared")
+	}
+	if !b.LocalAZW3 || b.Status != "已入书架" {
+		t.Fatalf("book was not restored: %#v", b)
+	}
+	card := u.cards[b.BookID]
+	if card == nil || card.book.LocalAZW3 != true || card.download.Visible() {
+		t.Fatalf("card not restored: %#v", card)
+	}
+}
+
+func TestEnqueueFrontMovesSingleBookAheadOfBatch(t *testing.T) {
+	u := newTestUI(t)
+	// Prevent the worker from consuming the queue; this test only checks order.
+	u.worker = true
+	b1 := &model.Book{BookID: "b1", Title: "第一本", LocalAZW3: true, Stale: true}
+	b2 := &model.Book{BookID: "b2", Title: "第二本", LocalAZW3: true, Stale: true}
+	u.enqueue(b1, "sync-full", "排队")
+	u.enqueue(b2, "sync-full", "排队")
+	u.enqueueFront(b2, "sync-full", "优先")
+	u.jobsMu.Lock()
+	queued := append([]*job(nil), u.queued...)
+	u.jobsMu.Unlock()
+	if len(queued) != 3 {
+		t.Fatalf("queue length = %d, want 3", len(queued))
+	}
+	if queued[0].book.BookID != "b2" {
+		t.Fatalf("front job = %s, want b2", queued[0].book.BookID)
+	}
+	if !u.syncPending("b1") || !u.syncPending("b2") {
+		t.Fatal("queued sync was not derived as busy")
 	}
 }

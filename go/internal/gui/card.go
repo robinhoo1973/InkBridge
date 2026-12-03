@@ -267,7 +267,11 @@ func cardHoverText(b *model.Book) string {
 	if b == nil || strings.TrimSpace(b.Title) == "" {
 		return "单击封面查看详情；友/我打开分区"
 	}
-	return fmt.Sprintf("《%s》：单击封面查看详情；友/我打开分区", b.Title)
+	text := fmt.Sprintf("《%s》：单击封面查看详情；友/我打开分区", b.Title)
+	if len(b.AliasPaths) > 0 {
+		text += fmt.Sprintf("；检测到 %d 个 ASIN 后缀同名文件（不由本应用管理）", len(b.AliasPaths))
+	}
+	return text
 }
 
 func azw3HoverText(b *model.Book) string {
@@ -618,9 +622,13 @@ func (c *bookCard) applyCoverState() {
 	} else {
 		c.remove.Hide()
 	}
-	if !c.editMode && local && needsUpdate(c.book) {
+	busy := c.ui.syncPending(c.book.BookID)
+	warn := c.ui.syncWarn[c.book.BookID] != ""
+	if !c.editMode && local && (needsUpdate(c.book) || busy || warn) {
 		c.dot.Show()
+		c.dot.setSyncState(busy, warn)
 	} else {
+		c.dot.setSyncState(false, false)
 		c.dot.Hide()
 	}
 	c.cover.Refresh()

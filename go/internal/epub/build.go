@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -251,7 +252,16 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 	}
 	results := make([]chapterResult, len(chapters))
 	work := make(chan int, len(chapters))
-	workers := 4
+	// Leave cores for Fyne and AZW3 conversion on small ARM devices. Four
+	// chapter workers saturate a Pi and make the window feel frozen even
+	// though the Go worker is technically off the UI goroutine.
+	workers := runtime.GOMAXPROCS(0) / 2
+	if workers > 3 {
+		workers = 3
+	}
+	if workers < 1 {
+		workers = 1
+	}
 	if len(chapters) < workers {
 		workers = len(chapters)
 	}
