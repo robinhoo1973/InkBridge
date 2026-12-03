@@ -139,8 +139,11 @@ func TestRewriteAssetsMalformedURL(t *testing.T) {
 	b := &chapterBuilder{images: map[string]string{}, used: map[string]bool{}}
 	html := `<html><body><img src="https:/res.weread.qq.com/broken.jpg"/></body></html>`
 	got := rewriteAssets(context.Background(), fakeSource{}, html, "", "", b, func(string, ...any) {})
-	if !strings.Contains(got, "https:/res.weread.qq.com/broken.jpg") {
-		t.Fatalf("malformed URL changed: %s", got)
+	if strings.Contains(got, "https:/res.weread.qq.com") {
+		t.Fatalf("malformed URL survived: %s", got)
+	}
+	if !strings.Contains(got, `../images/broken.png`) {
+		t.Fatalf("malformed URL was not embedded: %s", got)
 	}
 }
 
