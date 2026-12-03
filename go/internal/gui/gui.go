@@ -276,7 +276,7 @@ func (u *ui) build() {
 		nil, nil, sidePad(4), sidePad(4), u.catalogScroll,
 	)), u.empty)
 
-	u.detailBar = widget.NewLabel("单击封面查看详情 · 双击标题也可")
+	u.detailBar = widget.NewLabel("单击封面查看详情")
 	u.detailBar.Truncation = fyne.TextTruncateEllipsis
 	u.detailBtn = widget.NewButtonWithIcon("查看详情", theme.NavigateNextIcon(), u.showSelectedDetail)
 	u.detailBtn.Importance = widget.LowImportance
@@ -898,7 +898,7 @@ func (u *ui) catalogStatus() string {
 
 func (u *ui) showEmptyDetail() {
 	if u.detailBar != nil {
-		u.detailBar.SetText("单击封面查看详情 · 双击标题也可")
+		u.detailBar.SetText("单击封面查看详情")
 	}
 	if u.detailBtn != nil {
 		u.detailBtn.Disable()
