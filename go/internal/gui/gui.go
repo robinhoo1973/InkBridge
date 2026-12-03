@@ -1023,20 +1023,26 @@ func (u *ui) showQueueDialog() {
 		return
 	}
 	rows := container.NewVBox(widget.NewLabel("正在下载与等待的任务（可单独取消）"))
+	var dlg *dialog.CustomDialog
+	closeDialog := func() {
+		if dlg != nil {
+			dlg.Hide()
+		}
+	}
 	if active != nil {
-		rows.Add(u.queueRow(active, true))
+		rows.Add(u.queueRow(active, true, closeDialog))
 	}
 	for _, j := range queued {
-		rows.Add(u.queueRow(j, false))
+		rows.Add(u.queueRow(j, false, closeDialog))
 	}
 	content := container.NewVScroll(rows)
 	content.SetMinSize(fyne.NewSize(520, 280))
-	dlg := dialog.NewCustom("下载队列", "关闭", content, u.win)
+	dlg = dialog.NewCustom("下载队列", "关闭", content, u.win)
 	dlg.Resize(fyne.NewSize(560, 360))
 	dlg.Show()
 }
 
-func (u *ui) queueRow(j *job, active bool) fyne.CanvasObject {
+func (u *ui) queueRow(j *job, active bool, closeDialog func()) fyne.CanvasObject {
 	state := "等待中"
 	action := "移除"
 	if active {
@@ -1052,13 +1058,43 @@ func (u *ui) queueRow(j *job, active bool) fyne.CanvasObject {
 				if !ok {
 					return
 				}
+				u.jobsMu.Lock()
+				stillActive := u.active == j
+				u.jobsMu.Unlock()
+				if !stillActive {
+					// The task finished while the dialog was open; cancelling a
+					// finished context only leaves a stale "正在取消" status.
+					// It may have failed or been cancelled, so do not claim success.
+					if closeDialog != nil {
+						closeDialog()
+					}
+					u.setStatus("任务已结束：%s", title)
+					u.updateQueueButton()
+					return
+				}
 				j.cancel()
 				u.setStatus("正在取消：%s…", title)
 				u.updateQueueButton()
+				if closeDialog != nil {
+					closeDialog()
+				}
 			}, u.win)
 			return
 		}
-		u.removeQueuedJob(j)
+		if u.removeQueuedJob(j) {
+			if closeDialog != nil {
+				closeDialog()
+			}
+			return
+		}
+		// The queued row was promoted to the active job after this dialog was
+		// built; removing it no longer applies. Close the stale dialog and say
+		// so instead of leaving a button that silently does nothing.
+		if closeDialog != nil {
+			closeDialog()
+		}
+		u.setStatus("该任务已开始处理：%s", title)
+		u.updateQueueButton()
 	})
 	btn.Importance = widget.LowImportance
 	return container.NewBorder(nil, nil, nil, btn, label)
@@ -1284,11 +1320,22 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 	u.jobsMu.Unlock()
 	if active != nil && active.book.BookID == b.BookID && active.target == target {
 		dialog.ShowConfirm("取消任务", fmt.Sprintf("《%s》正在处理，确定取消？", b.Title), func(ok bool) {
-			if ok {
-				active.cancel()
-				u.setStatus("正在取消：%s…", b.Title)
-				u.updateQueueButton()
+			if !ok {
+				return
 			}
+			u.jobsMu.Lock()
+			stillActive := u.active == active
+			u.jobsMu.Unlock()
+			if !stillActive {
+				// The job finished while the confirmation was open. Cancelling
+				// its context here would leave a stale "正在取消" status.
+				u.setStatus("任务已结束：%s", b.Title)
+				u.updateQueueButton()
+				return
+			}
+			active.cancel()
+			u.setStatus("正在取消：%s…", b.Title)
+			u.updateQueueButton()
 		}, u.win)
 		return true
 	}
