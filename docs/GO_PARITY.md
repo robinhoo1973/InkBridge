@@ -13,9 +13,8 @@
 
 | 能力 | Python | Go | 状态 |
 | --- | --- | --- | --- |
-| 自动选择 GUI/TUI | 无参数时 GUI，失败回退 TUI | 无参数时 GUI；无显示环境时 TUI | 对齐 |
+| 自动选择界面 | 无参数时 GUI，失败回退 TUI | 无参数时 GUI；无显示环境时提示使用 `--plain`/`--list` | 有意差异（TUI 已移除） |
 | 强制 GUI | `--gui` | `--gui` | 对齐 |
-| 强制 TUI | `--tui` | `--tui` | 对齐 |
 | 纯文本菜单 | `--plain` | `--plain` | 对齐 |
 | 前台运行 GUI | `--foreground` | `--foreground` | 对齐 |
 | 后台启动 GUI | `detach_gui()` | `launchGUI()` + 独立 helper | 对齐 |
@@ -64,20 +63,6 @@
 | 启动时组件自动安装 | 不再需要；纯 Go 运行时无外部组件 | 对齐 |
 | 登录缓存 | 有效凭据启动直接进入书架；无凭据或失效才扫码；顶栏头像可刷新登录或登出 | 有意差异（不再每次强制扫码） |
 
-## TUI
-
-| 能力 | Go 实现 |
-| --- | --- |
-| 双线外框 | `curses_frame` 等价的双线边框 |
-| CJK 等宽对齐 | `go-runewidth` + 显示宽度截断/换行 |
-| 登录页 | 应用标题、居中二维码、底部 `微信扫码登录，成功后自动继续   Q 退出`，右侧 `微信读书未登录` |
-| 等待 Kindle | 登录后等待页，检测到分区自动继续；Q 退出 |
-| 书目列表 | 书名/作者/Kindle/笔记/同步列，首行表头，反色选中 |
-| 详情页 | Enter 打开，上下/PageUp/PageDown 滚动，Enter/Esc 返回 |
-| 刷新/推送/笔记 | R/K/S；S 带 Y/N 确认 |
-| 登录失败 | R 重试，错误文本可滚动，Q 退出 |
-| 状态栏 | 左侧操作/提示，右侧 `微信读书已登录 · USB已连接` |
-
 ## 核心流程
 
 | 流程 | 关键实现 | 验证 |
@@ -97,7 +82,7 @@
 | 登录 | `go-weread.StartLogin` 流式二维码 + 原生 credentials | `go-weread` 测试 |
 | 状态/台账 | `internal/state` 原子 JSON，格式兼容 Python | `state_test.go` |
 | 封面 | `service.Cover`，WeRead 域名白名单 + 磁盘缓存 | 手动/GUI |
-| 统一工作流 | `internal/service`，GUI/TUI/CLI 共用 | `service_test.go` |
+| 统一工作流 | `internal/service`，GUI/CLI 共用 | `service_test.go` |
 
 ## 平台与发布
 

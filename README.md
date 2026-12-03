@@ -22,7 +22,7 @@
 - **微信读书笔记拉取**：把当前账号已有划线、想法、批注缓存到本地，可导出 Markdown/JSON；同时把只读笔记附录注入主书 AZW3；不再生成独立《读书笔记》AZW3，旧同名副本会在同步/重建时清理。下载书籍时自动拉取该书笔记。
 - **书友公开内容**：详情页“书友”分区展示公开书评、热门划线和热门划线下的公开想法；只读、标注作者，独立缓存，不进入上传。
 - **我的笔记与书友公开内容分离**：我的笔记使用当前账号的 `bookmarklist` 与 `review/list?mine=1`；书友内容只读公开接口（`bestbookmarks`、`readreviews`、公开书评），上传只允许我的笔记，私密想法保持私有。
-- **三种界面**：Fyne GUI、termbox TUI、非交互 CLI；SSH 无 X11 时自动使用字符界面。
+- **两种界面**：Fyne GUI 与非交互 CLI / 纯文本菜单；TUI 已彻底移除。
 - **精简启动**：纯 Go 运行时，启动和转换都不调用 Calibre/Node/weread-omni。
 
 ## 展示
@@ -31,12 +31,6 @@
 |---|---|
 | ![](docs/images/gui-light.png) | ![](docs/images/gui-dark.png) |
 
-### TUI 终端界面
-
-![InkBridge TUI 终端界面示意](docs/images/tui.png)
-
-TUI 终端界面示意（示例书目）。↑↓ 选择、回车查看详情、K 推送 Kindle、S 同步笔记、R 刷新、Q 退出。
-
 交互式设计稿：`docs/design.html`（浏览器打开，含登录、USB 未连接、删除确认状态）。
 
 ## 平台
@@ -44,7 +38,6 @@ TUI 终端界面示意（示例书目）。↑↓ 选择、回车查看详情、
 | 能力 | Linux | Windows 10/11 | macOS |
 |---|---|---|---|
 | 图形界面 | Fyne | Fyne | Fyne |
-| 字符界面 | termbox | termbox | termbox |
 | Kindle 识别 | `/media/.../Kindle` | 盘符 + 卷标 `Kindle` | `/Volumes/Kindle` |
 | 自动挂载/卸载 | mount / umount | 手动安全弹出 | diskutil unmount |
 | 依赖安装（显式） | apt / dnf / yum / pacman / zypper / apk | winget | Homebrew |
@@ -86,7 +79,7 @@ irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex
 
 指定版本：`INKBRIDGE_TAG=v2.0.0-r1`。安装器自动选择最新 Go release；没有可用 release 资产时回退 Python `main`。
 Release 同时提供 Windows amd64/arm64（zip + setup 安装器，可选当前用户或所有用户）、Linux amd64/arm64 的 deb/rpm/tar.gz、macOS arm64/amd64 的 app/dmg/pkg。Go 版可用
-`--tui` / `--gui` / `--plain` 选择界面，无参数时优先图形界面。
+`--gui` / `--plain` 选择界面，无参数时优先图形界面。
 
 安装位置与命令：
 
@@ -105,7 +98,6 @@ cd go
 go build -o inkbridge ./cmd/inkbridge
 go build -o inkbridge-gui ./cmd/inkbridge-gui
 ./inkbridge                        # GUI（有显示时）
-./inkbridge --tui                  # 终端界面
 ./inkbridge --plain                # 纯文本菜单
 ```
 
@@ -155,7 +147,7 @@ inkbridge --login
 
 下载、转换或笔记上传失败时命令返回非零，便于脚本判断。
 
-`--gui` / `--tui` 强制界面；SSH + X11 转发可用时自动 GUI，否则字符界面。
+`--gui` 强制图形界面；SSH + X11 转发可用时自动 GUI，否则使用 `--plain` 或 `--list`。
 GUI 默认转到后台运行，`--foreground` 保持前台并占用终端。
 
 ## 工作方式
@@ -201,7 +193,7 @@ Kindle 笔记 ───────► 微信读书划线 / 笔记
 - 下载书内第三方图片时不携带微信读书 Cookie；只有 `weread.qq.com` 使用登录态。
 - AZW3/EPUB 复制使用临时文件后原子替换，中断不会留下半截文件。
 - 微信读书接口为**非官方**：可能违反服务条款，存在账号风控风险。
-  GUI/TUI 上传笔记前会确认；命令行 `--upload` 不会二次确认，建议先加 `--dry-run`。
+  GUI 上传笔记前会确认；命令行 `--upload` 不会二次确认，建议先加 `--dry-run`。
 - 在 GUI 中删除 Kindle 文件会同时删除 `.sdr`（阅读进度/笔记），操作前二次确认。
 
 ## 常见问题
@@ -238,9 +230,9 @@ go build ./cmd/inkbridge ./cmd/inkbridge-gui
 
 目录：
 
-- `go/cmd/inkbridge`：CLI/TUI
+- `go/cmd/inkbridge`：CLI
 - `go/cmd/inkbridge-gui`：Fyne GUI
-- `go/internal/`：微信读书、EPUB、转换、笔记、Kindle、GUI/TUI/服务层
+- `go/internal/`：微信读书、EPUB、转换、笔记、Kindle、GUI/服务层
 - `install.sh` / `install.ps1` / `install.cmd`：一键安装脚本
 - `packaging/`：deb/rpm、桌面文件、Inno Setup、macOS pkg 清理脚本
 - `.github/workflows/`：CI、release、Pages
