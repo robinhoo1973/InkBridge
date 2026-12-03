@@ -151,3 +151,41 @@ func TestScanMetadataWithoutIntermediateEPUB(t *testing.T) {
 		t.Fatalf("metadata-only book = %#v", books)
 	}
 }
+
+func TestScanLocalAZW3RejectsZeroByte(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	cache := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	epub := filepath.Join(cache, "书名 - full.epub")
+	if err := os.WriteFile(epub, []byte("epub-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","generator_version":3}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig(stateDir)
+	if err := os.MkdirAll(cfg.StageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(cfg.StageDir, "b1.azw3")
+	if err := os.WriteFile(staged, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	books := ScanBooks(root, map[string]any{"books": map[string]any{}}, cfg)
+	if len(books) != 1 {
+		t.Fatalf("books = %#v", books)
+	}
+	if books[0].LocalAZW3 {
+		t.Fatal("zero-byte staged AZW3 counted as local")
+	}
+	if err := os.WriteFile(staged, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	books = ScanBooks(root, map[string]any{"books": map[string]any{}}, cfg)
+	if !books[0].LocalAZW3 {
+		t.Fatal("non-empty staged AZW3 not counted as local")
+	}
+}

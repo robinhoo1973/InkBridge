@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -93,8 +94,9 @@ type detailPanel struct {
 // forwards Escape, arrows, and Tab to the panel.
 type detailFocusButton struct {
 	widget.BaseWidget
-	btn   *widget.Button
-	panel *detailPanel
+	btn       *widget.Button
+	panel     *detailPanel
+	shiftDown bool
 }
 
 func newDetailFocusButton(btn *widget.Button, p *detailPanel) *detailFocusButton {
@@ -125,14 +127,37 @@ func (b *detailFocusButton) FocusGained() {
 }
 
 func (b *detailFocusButton) FocusLost() {
+	b.shiftDown = false
 	b.btn.FocusLost()
 	b.Refresh()
+}
+
+// KeyDown/KeyUp track Shift so Shift+Tab can traverse the modal backwards.
+// Fyne's KeyEvent carries no modifier state, so the wrapper must remember it.
+func (b *detailFocusButton) KeyDown(ev *fyne.KeyEvent) {
+	if ev != nil && (ev.Name == desktop.KeyShiftLeft || ev.Name == desktop.KeyShiftRight) {
+		b.shiftDown = true
+	}
+}
+
+func (b *detailFocusButton) KeyUp(ev *fyne.KeyEvent) {
+	if ev != nil && (ev.Name == desktop.KeyShiftLeft || ev.Name == desktop.KeyShiftRight) {
+		b.shiftDown = false
+	}
 }
 
 func (b *detailFocusButton) TypedRune(rune) {}
 
 func (b *detailFocusButton) TypedKey(ev *fyne.KeyEvent) {
 	if ev == nil {
+		return
+	}
+	if ev.Name == fyne.KeyTab {
+		if b.shiftDown {
+			b.panel.focusPrev()
+		} else {
+			b.panel.focusNext()
+		}
 		return
 	}
 	if b.panel != nil && b.panel.handleKey(ev) {
@@ -444,7 +469,7 @@ func (p *detailPanel) restoreWorkspace() {
 			continue
 		}
 		if w == progressBtn {
-			if queueBusy || p.u.selected == nil {
+			if queueBusy || p.u.editMode || p.u.selected == nil {
 				w.Disable()
 			} else {
 				w.Enable()
@@ -479,7 +504,11 @@ func (p *detailPanel) restoreWorkspace() {
 	if p.u.selected == nil {
 		p.u.showEmptyDetail()
 	} else if p.u.detailBtn != nil {
-		p.u.detailBtn.Enable()
+		if p.u.editMode {
+			p.u.detailBtn.Disable()
+		} else {
+			p.u.detailBtn.Enable()
+		}
 	}
 	p.workspaceDisabled = nil
 	p.workspacePrev = nil
@@ -1282,7 +1311,11 @@ func (p *detailPanel) handleKey(ev *fyne.KeyEvent) bool {
 // focusNext cycles focus through the sheet's own controls. Wrapping here is
 // what makes the sheet modal for keyboard users: focus never reaches the
 // toolbar or title bar behind the scrim.
-func (p *detailPanel) focusNext() {
+func (p *detailPanel) focusNext() { p.focusStep(1) }
+
+func (p *detailPanel) focusPrev() { p.focusStep(-1) }
+
+func (p *detailPanel) focusStep(delta int) {
 	if p.u == nil || p.u.win == nil || p.u.win.Canvas() == nil {
 		return
 	}
@@ -1304,10 +1337,13 @@ func (p *detailPanel) focusNext() {
 		return
 	}
 	next := 0
+	if delta < 0 {
+		next = len(ring) - 1
+	}
 	if focused := canvas.Focused(); focused != nil {
 		for i, item := range ring {
 			if item == focused {
-				next = (i + 1) % len(ring)
+				next = (i + delta + len(ring)) % len(ring)
 				break
 			}
 		}
@@ -1315,7 +1351,7 @@ func (p *detailPanel) focusNext() {
 	// Skip targets Fyne cannot focus (hidden ancestor); otherwise a single
 	// dead entry would pin Tab on the previous button forever.
 	for i := 0; i < len(ring); i++ {
-		item := ring[(next+i)%len(ring)]
+		item := ring[(next+i*delta+len(ring)*len(ring))%(len(ring))]
 		canvas.Focus(item)
 		if canvas.Focused() == item {
 			return

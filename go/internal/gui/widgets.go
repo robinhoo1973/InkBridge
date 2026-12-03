@@ -510,3 +510,54 @@ func (b *avatarButton) Tapped(*fyne.PointEvent) {
 }
 
 func (b *avatarButton) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+// coverActionBadge is the iOS-style circular action shown inside the cover's
+// top-right corner: download when no AZW3 exists, or delete in edit mode.
+type coverActionBadge struct {
+	widget.BaseWidget
+	circle *canvas.Circle
+	glyph  *canvas.Text
+	onTap  func()
+	a11y   string
+	tip    hoverTip
+}
+
+func newCoverActionBadge(glyph string, fill color.Color, onTap func()) *coverActionBadge {
+	b := &coverActionBadge{
+		circle: canvas.NewCircle(fill),
+		glyph:  canvas.NewText(glyph, color.White),
+		onTap:  onTap,
+	}
+	b.glyph.TextSize = 17
+	b.glyph.TextStyle = fyne.TextStyle{Bold: true}
+	b.glyph.Alignment = fyne.TextAlignCenter
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *coverActionBadge) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(container.NewStack(b.circle, container.NewCenter(b.glyph)))
+}
+
+func (b *coverActionBadge) Tapped(*fyne.PointEvent) {
+	b.tip.click()
+	if b.onTap != nil {
+		b.onTap()
+	}
+}
+
+func (b *coverActionBadge) MouseIn(ev *desktop.MouseEvent)    { b.tip.in(ev) }
+func (b *coverActionBadge) MouseMoved(ev *desktop.MouseEvent) { b.tip.move(ev) }
+func (b *coverActionBadge) MouseOut()                         { b.tip.out() }
+func (b *coverActionBadge) Cursor() desktop.Cursor            { return desktop.PointerCursor }
+
+func (b *coverActionBadge) AccessibilityLabel() string {
+	if b.a11y != "" {
+		return b.a11y
+	}
+	return "封面操作"
+}
+
+func (b *coverActionBadge) AccessibilityRole() fyne.AccessibleRole {
+	return fyne.AccessibleRoleButton
+}

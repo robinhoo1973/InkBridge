@@ -55,6 +55,13 @@ func (o Options) interactive() bool {
 	return !o.List && o.Download == nil && o.Convert == nil && o.Notes == nil && o.PublicNotes == nil && o.Progress == nil && o.BookInfo == ""
 }
 
+// needsKindleRoot reports whether any selected command writes/reads the
+// Kindle mount. --public-notes and --book-info alone are network-only.
+func needsKindleRoot(opts Options) bool {
+	return opts.List || opts.Download != nil || opts.Convert != nil ||
+		opts.Notes != nil || opts.Progress != nil
+}
+
 func guiAvailable() bool {
 	if os.Getenv("INKBRIDGE_NO_GUI") == "1" {
 		return false
@@ -138,9 +145,10 @@ func Run(opts Options) int {
 		var err error
 		root, mountedHere, err = kindle.EnsureMounted()
 		if err != nil {
-			// These read-only WeRead commands do not touch the Kindle, so a
-			// missing device must not block them.
-			if opts.PublicNotes != nil || opts.BookInfo != "" {
+			// Pure read-only WeRead commands may run without a device. A mixed
+			// invocation (eg. --convert pending --public-notes all) must still
+			// fail here instead of running the device command on a fake root.
+			if (opts.PublicNotes != nil || opts.BookInfo != "") && !needsKindleRoot(opts) {
 				root = service.NoKindleRoot
 			} else {
 				fmt.Fprintln(os.Stderr, err)

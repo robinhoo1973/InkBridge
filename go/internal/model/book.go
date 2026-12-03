@@ -9,10 +9,13 @@ type Book struct {
 	EPUBPath string
 	Staged   string
 	Shelf    string
-	CacheDir string
-	CoverURL string
-	Source   string
-	Status   string
+	// LocalAZW3 is computed by the catalog scan (Shelf or staged file exists).
+	// GUI cards use it instead of stat-ing every file on every search/redraw.
+	LocalAZW3 bool
+	CacheDir  string
+	CoverURL  string
+	Source    string
+	Status    string
 
 	NotesCount       int
 	WereadNotes      int

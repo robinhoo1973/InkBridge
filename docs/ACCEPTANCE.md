@@ -27,6 +27,18 @@ Run on a machine with a mounted Kindle and a logged-in InkBridge account.
 
 Record: Kindle model, firmware, book ID, result, screenshot if rendering fails.
 
+### 2026-12-03 Pi verification (partial)
+
+- Device: Amazon Kindle Paperwhite class (`1949:0004`), firmware 5.12.2.2.
+- [x] Mount `/dev/sda1` at `/media/pi/Kindle`; InkBridge catalog loads.
+- [x] Local AZW3 detection on real device; zero-byte files excluded.
+- [x] Long-press cover enters edit mode; delete badge opens confirmation; cancel leaves files intact.
+- [x] Real `.sdr` progress mapping (dry-run, no write):
+  - 《唐诗百话》 position 41135 -> chapter 8, offset 2897, ~2%.
+  - 《隔花人远天涯近》 position 5183 -> chapter 3, offset 1042, ~1%.
+- [ ] Open the AZW3 on the Kindle and verify cover/TOC/images/resume.
+- [ ] Confirm an actual delete on the device (use a disposable book).
+
 ### Structural pre-check
 
 Before device testing, an AZW3 can be generated and read back with Calibre only

@@ -31,9 +31,11 @@ type bookCard struct {
 	coverTitle        *canvas.Text
 	placeholder       fyne.CanvasObject
 	dot               *dotButton
+	download          *coverActionBadge
+	remove            *coverActionBadge
+	coverBox          *coverBadgeBox
 	bg                *canvas.Rectangle
 	title             *widget.Label
-	kindle            *iconAction
 	friendCount       *countBadge
 	mineCount         *countBadge
 	actions           *fyne.Container
@@ -47,6 +49,13 @@ type bookCard struct {
 	lastAction        time.Time
 	lastActionKind    string
 	disabled          bool
+	editMode          bool
+
+	pressTimer  *time.Timer
+	pressing    bool
+	pressFired  bool
+	suppressTap bool
+	pressStart  fyne.Position
 }
 
 func newBookCard(u *ui, b *model.Book) *bookCard {
@@ -92,7 +101,25 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	// The update dot's center sits exactly on the cover's top-right corner:
 	// only its lower-left quadrant overlaps the cover, the rest stays outside
 	// the cover (and clear of the title/action rows).
-	coverBox := newCoverDotBox(container.NewStack(c.placeholder, c.cover), c.dot)
+	c.download = newCoverActionBadge("↓", hex("#0f766e"), func() {
+		c.cancelPendingTap()
+		if c.allowAction("kindle") {
+			u.toggleKindle(b)
+		}
+	})
+	c.download.a11y = "下载《" + b.Title + "》并推送到 Kindle"
+	c.download.tip.bind(tip, "下载并推送到 Kindle")
+	c.remove = newCoverActionBadge("−", hex("#dc2626"), func() {
+		c.cancelPendingTap()
+		if c.allowAction("delete") {
+			u.confirmDeleteKindle(b)
+		}
+	})
+	c.remove.a11y = "删除《" + b.Title + "》的本地 AZW3"
+	c.remove.tip.bind(tip, "删除本地 AZW3（含 Kindle 文件与 .sdr）")
+	c.remove.Hide()
+	c.coverBox = newCoverBadgeBox(container.NewStack(c.placeholder, c.cover), c.dot, c.download, c.remove)
+	coverBox := c.coverBox
 
 	c.title = widget.NewLabel(cardTitle(b.Title))
 	c.title.Alignment = fyne.TextAlignCenter
@@ -101,15 +128,6 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	// the action row out of the card.
 	c.title.Wrapping = fyne.TextWrapOff
 	titleBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(130, 42), c.title))
-
-	c.kindle = newImageAction(cardIcon("azw3", true), cardIcon("azw3", false),
-		hasLocal(b), hex("#10b981"), func() {
-			c.cancelPendingTap()
-			if c.allowAction("kindle") {
-				u.toggleKindle(b)
-			}
-		})
-	c.kindle.tip.bind(tip, azw3HoverText(b))
 
 	publicColor := publicAccent(u.dark)
 	mineColor := ownAccent(u.dark)
@@ -125,7 +143,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.mineCount.tip.bind(tip, mineHoverText(b))
 	// Center the action row under the centered cover and title; a bare HBox
 	// would hug the card's left edge on wider cells.
-	c.actions = container.NewHBox(c.friendCount, c.mineCount, c.kindle)
+	c.actions = container.NewHBox(c.friendCount, c.mineCount)
 	actions := container.NewCenter(c.actions)
 	// Explicit spacers give the cover breathing room from the top border and
 	// keep the count grid separated from the two-line title.
@@ -137,6 +155,7 @@ func newBookCard(u *ui, b *model.Book) *bookCard {
 	c.ExtendBaseWidget(c)
 	c.refreshCounts()
 	c.applyTheme()
+	c.setEditMode(u.editMode)
 	return c
 }
 
@@ -145,53 +164,66 @@ const (
 	cardCoverHeight = 150
 )
 
-// coverDotBox is the cover plus the red update dot. The dot's center is
-// pinned to the cover's top-right corner, so only its lower-left quadrant
-// overlaps the cover; the other three quadrants render outside the cover.
-// The box carries an extra half-dot of height so the whole hit target stays
-// inside the widget bounds and remains clickable.
-type coverDotBox struct {
+// coverBadgeBox is the cover plus its top-right state badges. The update dot's
+// center is pinned to the cover's top-right corner; the download/delete
+// badges sit inside the cover corner like an iOS edit badge. A small extra
+// band above the cover keeps the outside half of the update dot clickable.
+type coverBadgeBox struct {
 	widget.BaseWidget
-	cover fyne.CanvasObject
-	dot   fyne.CanvasObject
+	content  *fyne.Container
+	cover    fyne.CanvasObject
+	dot      fyne.CanvasObject
+	download fyne.CanvasObject
+	remove   fyne.CanvasObject
+	jiggle   float32
 }
 
-func newCoverDotBox(cover, dot fyne.CanvasObject) *coverDotBox {
-	b := &coverDotBox{cover: cover, dot: dot}
+func newCoverBadgeBox(cover, dot, download, remove fyne.CanvasObject) *coverBadgeBox {
+	b := &coverBadgeBox{cover: cover, dot: dot, download: download, remove: remove}
+	b.content = container.NewWithoutLayout(cover, dot, download, remove)
+	b.content.Layout = &coverBadgeLayout{box: b}
 	b.ExtendBaseWidget(b)
 	return b
 }
 
-func (b *coverDotBox) CreateRenderer() fyne.WidgetRenderer {
-	return &coverDotRenderer{box: b, objects: []fyne.CanvasObject{b.cover, b.dot}}
+func (b *coverBadgeBox) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.content)
 }
 
-type coverDotRenderer struct {
-	box     *coverDotBox
-	objects []fyne.CanvasObject
+func (b *coverBadgeBox) setJiggle(dx float32) {
+	if b.jiggle == dx {
+		return
+	}
+	b.jiggle = dx
+	b.content.Layout.Layout(b.content.Objects, b.content.Size())
+	b.content.Refresh()
 }
 
-func (r *coverDotRenderer) Layout(size fyne.Size) {
+type coverBadgeLayout struct {
+	box *coverBadgeBox
+}
+
+const coverBadgeSize = 26
+
+func (l *coverBadgeLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
+	b := l.box
 	coverW, coverH := float32(cardCoverWidth), float32(cardCoverHeight)
 	half := float32(dotHitSize) / 2
-	x := (size.Width - coverW) / 2
-	r.box.cover.Resize(fyne.NewSize(coverW, coverH))
-	r.box.cover.Move(fyne.NewPos(x, half))
-	r.box.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
-	r.box.dot.Move(fyne.NewPos(x+coverW-half, 0))
+	x := (size.Width-coverW)/2 + b.jiggle
+	b.cover.Resize(fyne.NewSize(coverW, coverH))
+	b.cover.Move(fyne.NewPos(x, half))
+	b.dot.Resize(fyne.NewSize(dotHitSize, dotHitSize))
+	b.dot.Move(fyne.NewPos(x+coverW-half, 0))
+	badgeX := x + coverW - coverBadgeSize - 4
+	b.download.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
+	b.download.Move(fyne.NewPos(badgeX, half+4))
+	b.remove.Resize(fyne.NewSize(coverBadgeSize, coverBadgeSize))
+	b.remove.Move(fyne.NewPos(badgeX, half+4))
 }
 
-func (r *coverDotRenderer) MinSize() fyne.Size {
+func (l *coverBadgeLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 	return fyne.NewSize(cardCoverWidth, cardCoverHeight+dotHitSize/2)
 }
-
-func (r *coverDotRenderer) Refresh() {
-	r.box.cover.Refresh()
-	r.box.dot.Refresh()
-}
-
-func (r *coverDotRenderer) Objects() []fyne.CanvasObject { return r.objects }
-func (r *coverDotRenderer) Destroy()                     {}
 
 func cardHoverText(b *model.Book) string {
 	if b == nil || strings.TrimSpace(b.Title) == "" {
@@ -250,18 +282,9 @@ func hasLocal(b *model.Book) bool {
 	if b == nil {
 		return false
 	}
-	if b.Shelf != "" && shelfReady(b.Shelf) {
-		return true
-	}
-	// A stale Shelf snapshot must not hide a valid staged copy: fall through
-	// to the staging check when the device file is missing or zero-byte.
-	if b.Staged == "" {
-		return false
-	}
-	info, err := os.Stat(b.Staged)
-	// An interrupted conversion or external tool can leave a zero-byte file;
-	// never advertise (or later copy) an empty AZW3 as a real local book.
-	return err == nil && !info.IsDir() && info.Size() > 0
+	// Catalog scans compute this once per refresh. Searching must not stat
+	// every card on every keystroke.
+	return b.LocalAZW3
 }
 
 // shelfReady reports whether path names a usable, non-empty file. Shelf paths
@@ -362,7 +385,16 @@ func (c *bookCard) CreateRenderer() fyne.WidgetRenderer {
 // dispatch delay.
 func (c *bookCard) Tapped(e *fyne.PointEvent) {
 	c.tip.click()
+	if c.suppressTap {
+		c.suppressTap = false
+		return
+	}
 	if c.disabled || (c.ui.detail != nil && c.ui.detail.visible) {
+		return
+	}
+	if c.ui.editMode {
+		c.cancelPendingTap()
+		c.ui.selectBook(c.book)
 		return
 	}
 	// A tap on another card breaks any half-finished double tap on this one,
@@ -447,13 +479,26 @@ func (c *bookCard) applyTheme() {
 			c.coverText.Color = color.White
 			c.coverTitle.Color = hex("#cbd5e1")
 		}
+		if !hasLocal(c.book) {
+			// No local book: a muted cover plus the download badge is the
+			// whole "not on this device yet" signal.
+			if c.ui.dark {
+				c.coverBg.FillColor = hex("#111827")
+				c.coverText.Color = hex("#64748b")
+				c.coverTitle.Color = hex("#64748b")
+			} else {
+				c.coverBg.FillColor = hex("#e5e7eb")
+				c.coverText.Color = hex("#9ca3af")
+				c.coverTitle.Color = hex("#9ca3af")
+			}
+		}
 		c.coverBg.Refresh()
 		c.coverText.Refresh()
 		c.coverTitle.Refresh()
 	}
 	c.friendCount.SetAccent(publicAccent(c.ui.dark))
 	c.mineCount.SetAccent(ownAccent(c.ui.dark))
-	c.kindle.applyTheme()
+	c.applyCoverState()
 }
 
 // updateBorder draws selection/focus without fighting the theme-derived fill.
@@ -476,25 +521,69 @@ func (c *bookCard) refreshCounts() {
 	c.mineCount.SetText(badgeCount("我", c.book.WereadNotes))
 	c.friendCount.tip.setText(friendHoverText(c.book))
 	c.mineCount.tip.setText(mineHoverText(c.book))
-	c.kindle.tip.setText(azw3HoverText(c.book))
+	local := hasLocal(c.book)
 	red := color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
 	blue := color.NRGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff}
-	c.friendCount.SetDot(red, c.book.PublicNotes != c.book.LocalPublicNotes)
+	// Mismatch dots compare local files with the cloud. Without a local AZW3
+	// there is nothing to compare, so all status dots are cleared.
+	c.friendCount.SetDot(red, local && c.book.PublicNotes != c.book.LocalPublicNotes)
 	mineDot := blue
 	if c.book.WereadNotes > c.book.LocalNotes {
 		mineDot = red
 	}
-	c.mineCount.SetDot(mineDot, c.book.WereadNotes != c.book.LocalNotes)
-	if needsUpdate(c.book) {
-		c.dot.Show()
-	} else {
-		c.dot.Hide()
-	}
+	c.mineCount.SetDot(mineDot, local && c.book.WereadNotes != c.book.LocalNotes)
+	c.applyCoverState()
 	// Count widths change after a sync ("我9" -> "我99+"). The badge grows,
 	// so the action HBox must lay out again or the last glyph is clipped.
 	// Refresh the whole card: the centered action row changed width and the
 	// parent layout must re-run, not only the inner HBox at its old size.
 	c.Refresh()
+}
+
+// applyCoverState keeps the cover treatment, download badge, delete badge and
+// update dot mutually consistent. The delete badge only appears in edit mode
+// for books that actually have a local AZW3.
+func (c *bookCard) applyCoverState() {
+	if c.book == nil || c.coverBox == nil {
+		return
+	}
+	local := hasLocal(c.book)
+	if local {
+		c.cover.Translucency = 0
+		c.download.Hide()
+	} else {
+		c.cover.Translucency = 0.55
+		c.download.Show()
+	}
+	if c.editMode && local {
+		c.remove.Show()
+	} else {
+		c.remove.Hide()
+	}
+	if !c.editMode && local && needsUpdate(c.book) {
+		c.dot.Show()
+	} else {
+		c.dot.Hide()
+	}
+	c.cover.Refresh()
+	if c.coverBg != nil {
+		c.coverBg.Refresh()
+	}
+	c.coverBox.Refresh()
+}
+
+func (c *bookCard) setEditMode(on bool) {
+	c.editMode = on
+	if !on {
+		c.coverBox.setJiggle(0)
+	}
+	c.applyCoverState()
+}
+
+func (c *bookCard) setJiggle(dx float32) {
+	if c.editMode && c.coverBox != nil {
+		c.coverBox.setJiggle(dx)
+	}
 }
 
 func (c *bookCard) Disable()       { c.disabled = true }
@@ -530,6 +619,12 @@ func (c *bookCard) TypedKey(ev *fyne.KeyEvent) {
 	if ev == nil || c.disabled || (c.ui.detail != nil && c.ui.detail.visible) {
 		return
 	}
+	if c.ui.editMode {
+		if ev.Name == fyne.KeyEscape {
+			c.ui.exitEditMode()
+		}
+		return
+	}
 	c.tip.click()
 	switch ev.Name {
 	case fyne.KeyReturn, fyne.KeyEnter:
@@ -558,10 +653,60 @@ func (c *bookCard) MouseIn(ev *desktop.MouseEvent) {
 }
 
 // MouseMoved implements desktop.Hoverable.
-func (c *bookCard) MouseMoved(ev *desktop.MouseEvent) { c.tip.move(ev) }
+func (c *bookCard) MouseMoved(ev *desktop.MouseEvent) {
+	c.tip.move(ev)
+	if !c.pressing || ev == nil {
+		return
+	}
+	dx := ev.Position.X - c.pressStart.X
+	dy := ev.Position.Y - c.pressStart.Y
+	if dx*dx+dy*dy > 8*8 {
+		c.cancelLongPress()
+	}
+}
+
+const longPressDelay = 550 * time.Millisecond
+
+// MouseDown starts the long-press timer that enters iOS-style cover editing.
+func (c *bookCard) MouseDown(ev *desktop.MouseEvent) {
+	if ev == nil || c.disabled || c.editMode || (c.ui.detail != nil && c.ui.detail.visible) {
+		return
+	}
+	// Long press is a cover gesture, not a title/count-row gesture.
+	if ev.Position.Y > 190 {
+		return
+	}
+	c.cancelLongPress()
+	c.pressing = true
+	c.pressFired = false
+	c.suppressTap = false
+	c.pressStart = ev.Position
+	c.pressTimer = time.AfterFunc(longPressDelay, func() {
+		fyne.Do(func() {
+			if !c.pressing || c.pressFired {
+				return
+			}
+			c.pressFired = true
+			c.suppressTap = true
+			c.ui.enterEditMode()
+		})
+	})
+}
+
+// MouseUp implements desktop.Mouseable.
+func (c *bookCard) MouseUp(*desktop.MouseEvent) { c.cancelLongPress() }
+
+func (c *bookCard) cancelLongPress() {
+	c.pressing = false
+	if c.pressTimer != nil {
+		c.pressTimer.Stop()
+		c.pressTimer = nil
+	}
+}
 
 // MouseOut implements desktop.Hoverable.
 func (c *bookCard) MouseOut() {
+	c.cancelLongPress()
 	c.tip.out()
 	if c.ui != nil {
 		c.ui.setHint("双击卡片查看详情")

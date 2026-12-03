@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
@@ -106,5 +107,25 @@ func TestAZW3TextAndMap(t *testing.T) {
 	}
 	if len(text) != len(raw) {
 		t.Fatalf("text len = %d, want %d", len(text), len(raw))
+	}
+}
+
+func TestMapKindlePositionIgnoresInlineNoteMarkers(t *testing.T) {
+	chapters := []epub.Chapter{
+		{Title: "第一章", Text: "开头文字[注]继续的正文内容，用来验证偏移不包含标记。"},
+	}
+	raw := []byte("<html><head><title>t</title></head><body><p>开头文字<a href=\"#n1\">[注]</a>继续的正文内容，用来验证偏移不包含标记。</p></body></html>")
+	pos := int64(bytes.Index(raw, []byte("继续的正文")))
+	m, err := MapKindlePosition(raw, pos, chapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped := "开头文字继续的正文内容，用来验证偏移不包含标记。"
+	want := len([]rune(stripped[:strings.Index(stripped, "继续的正文")]))
+	if m.ChapterOffset != want {
+		t.Fatalf("offset=%d want %d (marker must be excluded)", m.ChapterOffset, want)
+	}
+	if strings.Contains(m.Summary, "[注]") {
+		t.Fatalf("summary contains marker: %q", m.Summary)
 	}
 }
