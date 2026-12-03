@@ -134,3 +134,10 @@ xcrun stapler staple InkBridge.dmg
 
 Until certificates are configured, releases remain ad-hoc/unsigned and are
 not a functional parity gate.
+
+Status 2026-12-03: the repository, local environment, and GitHub Actions have
+no `WINDOWS_SIGN_CERT`/`WINDOWS_SIGN_PASSWORD` or
+`MACOS_SIGN_IDENTITY`/`MACOS_KEYCHAIN`/Apple notary credentials. macOS
+artifacts are ad-hoc signed by the release workflow; Windows artifacts are
+unsigned. Completing Developer ID/Authenticode signing requires the owner to
+provide those certificates and secrets.
