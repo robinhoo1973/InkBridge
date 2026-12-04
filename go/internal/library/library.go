@@ -46,10 +46,22 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 		bookState = v
 	}
 	var books []*model.Book
+	// The Go runtime writes EPUB metadata under <state>/epub/<bookID>. The
+	// Kindle's koreader/weread/cache tree is a legacy Python cache and can be
+	// stale; it must only fill books the current state cache does not have.
+	piRoot := filepath.Join(cfg.StateDir, "epub")
+	preferred := map[string]bool{}
+	if entries, err := os.ReadDir(piRoot); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				preferred[entry.Name()] = true
+			}
+		}
+	}
 	cache := filepath.Join(root, filepath.FromSlash(cfg.CacheDir))
 	if entries, err := os.ReadDir(cache); err == nil {
 		for _, entry := range entries {
-			if !entry.IsDir() {
+			if !entry.IsDir() || preferred[entry.Name()] {
 				continue
 			}
 			dir := filepath.Join(cache, entry.Name())
@@ -105,7 +117,6 @@ func ScanBooks(root string, stateData map[string]any, cfg Config) []*model.Book 
 		}
 	}
 	// Pi-downloaded EPUBs outside the Kindle cache.
-	piRoot := filepath.Join(cfg.StateDir, "epub")
 	known := map[string]bool{}
 	for _, b := range books {
 		known[b.BookID] = true

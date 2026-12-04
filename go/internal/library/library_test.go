@@ -88,6 +88,41 @@ func TestSplitASINSuffix(t *testing.T) {
 	}
 }
 
+func TestStateCacheOverridesLegacyKindleCache(t *testing.T) {
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	legacy := filepath.Join(root, "koreader", "weread", "cache", "b1")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","generator_version":5,"my_notes":0,"public_notes":0}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(stateDir, "epub", "b1")
+	if err := os.MkdirAll(current, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(current, "metadata.json"), []byte(`{"book_id":"b1","title":"书名","generator_version":5,"my_notes":0,"public_notes":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := annotations.SavePublic(stateDir, "b1", []model.Annotation{
+		{Key: "pub:b1:1", Visibility: "public"},
+		{Key: "pub:b1:2", Visibility: "public"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	books := ScanBooks(root, map[string]any{}, DefaultConfig(stateDir))
+	if len(books) != 1 {
+		t.Fatalf("books = %#v", books)
+	}
+	if books[0].CacheDir != current {
+		t.Fatalf("cache dir = %s, want %s", books[0].CacheDir, current)
+	}
+	if books[0].Stale || books[0].LocalPublicNotes != 2 {
+		t.Fatalf("stale legacy cache won: %#v", books[0])
+	}
+}
+
 func TestBuildCatalogSortsByTitle(t *testing.T) {
 	root := t.TempDir()
 	cfg := DefaultConfig(t.TempDir())
