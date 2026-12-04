@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/theme"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/version"
 )
@@ -28,25 +29,37 @@ func (u *ui) setupTray() {
 	if icon := appIcon(); icon != nil {
 		app.SetSystemTrayIcon(icon)
 	}
-	quit := fyne.NewMenuItem("退出", u.requestQuit)
+	menu := u.trayMenu()
+	app.SetSystemTrayMenu(menu)
+	app.SetSystemTrayWindow(u.win)
+	u.trayReady = true
+}
+
+func (u *ui) trayMenu() *fyne.Menu {
+	settings := fyne.NewMenu("应用设置")
+	themeItem := fyne.NewMenuItemWithIcon("切换主题", theme.ColorPaletteIcon(), u.toggleTheme)
+	soundItem := u.newConnectSoundItem(settings)
+	soundItem.Label = "连接音效"
+	soundItem.Icon = theme.VolumeUpIcon()
+	dirItem := fyne.NewMenuItemWithIcon("状态目录", theme.FolderOpenIcon(), u.openStateDir)
+	settings.Items = []*fyne.MenuItem{themeItem, soundItem, dirItem}
+
+	settingsItem := fyne.NewMenuItemWithIcon("应用设置", theme.SettingsIcon(), nil)
+	settingsItem.ChildMenu = settings
+	showItem := fyne.NewMenuItemWithIcon("显示窗口", theme.VisibilityIcon(), u.showWindow)
+	aboutItem := fyne.NewMenuItemWithIcon("关于应用", theme.InfoIcon(), u.showAbout)
+	quit := fyne.NewMenuItemWithIcon("退出应用", theme.LogoutIcon(), u.requestQuit)
 	// Fyne appends its own localized "Quit" unless the last item is marked
 	// IsQuit. Mark ours so the tray shows exactly one exit action, and keep
 	// our shutdown hook instead of the driver's bare Quit.
 	quit.IsQuit = true
-	menu := fyne.NewMenu("InkBridge",
-		fyne.NewMenuItem("显示主窗口", u.showWindow),
-		fyne.NewMenuItem("切换深色/浅色主题", u.toggleTheme),
-		fyne.NewMenuItem("打开状态目录", u.openStateDir),
+	return fyne.NewMenu("InkBridge",
+		showItem,
+		settingsItem,
 		fyne.NewMenuItemSeparator(),
-		fyne.NewMenuItem("关于 InkBridge v"+version.String(), u.showAbout),
+		aboutItem,
 		quit,
 	)
-	soundItem := u.newConnectSoundItem(menu)
-	menu.Items = append(menu.Items[:len(menu.Items)-1],
-		append([]*fyne.MenuItem{soundItem}, menu.Items[len(menu.Items)-1:]...)...)
-	app.SetSystemTrayMenu(menu)
-	app.SetSystemTrayWindow(u.win)
-	u.trayReady = true
 }
 
 // handleClose is the window-manager close action. With a tray available the
