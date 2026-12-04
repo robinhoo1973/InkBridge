@@ -788,7 +788,7 @@ func (p *detailPanel) updateChips() {
 		// Never paint a stale rebuild request green: the card shows a red
 		// update dot for the same state.
 		statusColor = ownAccent(dark)
-	case b.Shelf != "" || hasLocal(b):
+	case hasLocal(b):
 		statusColor = successAccent(dark)
 	}
 	objs = append(objs, detailPill(status, statusColor, darkTint(statusColor)))
