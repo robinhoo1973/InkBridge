@@ -757,3 +757,48 @@ func TestEnqueueFrontMovesSingleBookAheadOfBatch(t *testing.T) {
 		t.Fatal("queued sync was not derived as busy")
 	}
 }
+
+func TestIndeterminateSurvivesStaleProgressFrame(t *testing.T) {
+	u := newTestUI(t)
+	u.progressOnce.Do(func() {})
+	u.indeterminate("正在同步笔记与文件")
+	if !u.progressInf.Visible() {
+		t.Fatal("indeterminate bar not visible")
+	}
+	u.renderProgress(5, 10, "chapter", "prev book", 0, false, 0, 0, "")
+	if !u.progressInf.Visible() {
+		t.Fatal("stale progress frame hid the indeterminate bar")
+	}
+}
+
+func TestFinishBookStatusStagedOnly(t *testing.T) {
+	u := newTestUI(t)
+	staged := filepath.Join(t.TempDir(), "book.azw3")
+	if err := os.WriteFile(staged, []byte("azw3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &model.Book{BookID: "b1", Title: "书", LocalAZW3: true, Staged: staged}
+	u.finishBookStatus(b)
+	if b.Status != "已转换待复制" {
+		t.Fatalf("staged-only status = %q, want 已转换待复制", b.Status)
+	}
+}
+
+func TestSyncBatchProgressTracksCompletion(t *testing.T) {
+	u := newTestUI(t)
+	b1 := &model.Book{BookID: "b1", Title: "一"}
+	b2 := &model.Book{BookID: "b2", Title: "二"}
+	u.startSyncBatch([]syncPlan{{book: b1}, {book: b2}})
+	if done, total, ok := u.batchStartJob(b1); !ok || done != 0 || total != 2 {
+		t.Fatalf("start = %d/%d ok=%v", done, total, ok)
+	}
+	if done, total, ok := u.batchFinishJob("b1"); !ok || done != 1 || total != 2 {
+		t.Fatalf("finish = %d/%d ok=%v", done, total, ok)
+	}
+	if done, total, ok := u.batchFinishJob("b2"); !ok || done != 2 || total != 2 {
+		t.Fatalf("finish2 = %d/%d ok=%v", done, total, ok)
+	}
+	if active, _, _, _ := u.batchSnapshot(); active {
+		t.Fatal("batch still active after all jobs")
+	}
+}

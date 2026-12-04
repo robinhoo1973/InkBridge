@@ -184,22 +184,34 @@ type ui struct {
 	// active/queued jobs so cancelling or finishing a job cannot leave an
 	// ellipsis stuck on the cover.
 	syncWarn map[string]string
+	// Batch sync progress: the bottom bar shows current book and completed/
+	// total count while chapter progress stays available inside the fraction.
+	batchMu     sync.Mutex
+	batchActive bool
+	batchTotal  int
+	batchDone   int
+	batchIDs    map[string]bool
+	batchTitle  string
 
 	coverSem   chan struct{}
 	coverMu    sync.Mutex
 	coverCache map[string]image.Image
 
-	progressMu       sync.Mutex
-	progressDone     int
-	progressTotal    int
-	progressLabel    string
-	progressTitle    string
-	progressQueue    int
-	progressWant     bool
-	progressSignal   chan struct{}
-	progressStop     chan struct{}
-	progressOnce     sync.Once
-	progressStopOnce sync.Once
+	progressMu         sync.Mutex
+	progressDone       int
+	progressTotal      int
+	progressLabel      string
+	progressTitle      string
+	progressQueue      int
+	progressBatch      bool
+	progressBatchDone  int
+	progressBatchTotal int
+	progressBatchTitle string
+	progressWant       bool
+	progressSignal     chan struct{}
+	progressStop       chan struct{}
+	progressOnce       sync.Once
+	progressStopOnce   sync.Once
 	// Status text is a screen-reader/live-region surface; do not rewrite it
 	// on every visual progress frame.
 	progressStatusAt    time.Time
@@ -208,6 +220,7 @@ type ui struct {
 
 	jobsMu           sync.Mutex
 	deleteWG         sync.WaitGroup
+	deleteFileWG     sync.WaitGroup
 	queued           []*job
 	active           *job
 	worker           bool
@@ -245,6 +258,7 @@ func newUI(a fyne.App, win fyne.Window, svc *service.App) *ui {
 		deleting:         map[string]bool{},
 		deleteSuperseded: map[string]bool{},
 		syncWarn:         map[string]string{},
+		batchIDs:         map[string]bool{},
 		progressSignal:   make(chan struct{}, 1),
 		progressStop:     make(chan struct{}),
 	}
@@ -509,6 +523,10 @@ func (u *ui) shutdown() {
 	if active != nil {
 		active.cancel()
 	}
+	// A confirmed delete owns the filesystem until DeleteKindle returns.
+	// Wait for that I/O (not for its UI callback, which may itself be queued
+	// on this goroutine) so quitting cannot leave a half-deleted book.
+	u.deleteFileWG.Wait()
 	u.loginMu.Lock()
 	u.loginActive = false
 	if u.login != nil {
@@ -582,6 +600,50 @@ func (u *ui) indeterminate(label string) {
 	})
 }
 
+func (u *ui) showBatchStep(done, total int, title, label string) {
+	if total <= 0 {
+		return
+	}
+	u.progressMu.Lock()
+	u.progressWant = true
+	u.progressStatusAt = time.Time{}
+	u.progressMu.Unlock()
+	fyne.Do(func() {
+		if u.isClosed() {
+			return
+		}
+		if u.progressInf != nil {
+			u.progressInf.Stop()
+			u.progressInf.Hide()
+		}
+		if u.progressHost != nil {
+			u.progressHost.Objects = []fyne.CanvasObject{u.progress}
+			u.progressHost.Refresh()
+		}
+		u.progress.Show()
+		value := float64(done) / float64(total)
+		if value < 0 {
+			value = 0
+		}
+		if value > 1 {
+			value = 1
+		}
+		u.progress.SetValue(value)
+		current := done + 1
+		if current > total {
+			current = total
+		}
+		prefix := fmt.Sprintf("同步 %d/%d", current, total)
+		if title != "" {
+			prefix += "《" + title + "》"
+		}
+		if label != "" {
+			prefix += " · " + label
+		}
+		u.status.SetText(prefix)
+	})
+}
+
 func (u *ui) setProgress(done, total int, label string) {
 	// Progress events arrive per chapter. Keep only the latest value and let
 	// one UI pump render it; this is event-driven backpressure, not a polling
@@ -595,8 +657,10 @@ func (u *ui) setProgress(done, total int, label string) {
 	queue = len(u.queued)
 	u.jobsMu.Unlock()
 	u.progressMu.Lock()
+	batchActive, batchDone, batchTotal, batchTitle := u.batchSnapshot()
 	u.progressDone, u.progressTotal, u.progressLabel = done, total, label
 	u.progressTitle, u.progressQueue = title, queue
+	u.progressBatch, u.progressBatchDone, u.progressBatchTotal, u.progressBatchTitle = batchActive, batchDone, batchTotal, batchTitle
 	u.progressWant = total > 0
 	u.progressMu.Unlock()
 	u.progressOnce.Do(func() { go u.progressLoop() })
@@ -619,25 +683,32 @@ func (u *ui) progressLoop() {
 		u.progressMu.Lock()
 		done, total, label := u.progressDone, u.progressTotal, u.progressLabel
 		title, queue := u.progressTitle, u.progressQueue
+		batch := u.progressBatch
+		batchDone, batchTotal, batchTitle := u.progressBatchDone, u.progressBatchTotal, u.progressBatchTitle
 		u.progressMu.Unlock()
 		// DoAndWait is intentional: the next event may overwrite the pending
 		// value only after this frame was consumed. This bounds the UI queue
 		// to one progress callback instead of one per chapter.
 		fyne.DoAndWait(func() {
-			u.renderProgress(done, total, label, title, queue)
+			u.renderProgress(done, total, label, title, queue, batch, batchDone, batchTotal, batchTitle)
 		})
 	}
 }
 
-func (u *ui) renderProgress(done, total int, label, title string, queue int) {
+func (u *ui) renderProgress(done, total int, label, title string, queue int, batch bool, batchDone, batchTotal int, batchTitle string) {
 	if u.isClosed() {
 		return
 	}
 	u.progressMu.Lock()
 	want := u.progressWant
 	u.progressMu.Unlock()
-	if total <= 0 || !want {
+	if total <= 0 {
 		u.hideProgress()
+		return
+	}
+	if !want {
+		// A stale determinate frame must not tear down a newer indeterminate
+		// spinner. hideProgress() is the explicit terminal hide path.
 		return
 	}
 	if u.progressInf != nil {
@@ -649,7 +720,28 @@ func (u *ui) renderProgress(done, total int, label, title string, queue int) {
 		u.progressHost.Refresh()
 	}
 	u.progress.Show()
-	u.progress.SetValue(float64(done) / float64(total))
+	value := float64(done) / float64(total)
+	prefix := ""
+	statusKind := "下载 EPUB"
+	if batch && batchTotal > 0 {
+		value = (float64(batchDone) + float64(done)/float64(total)) / float64(batchTotal)
+		current := batchDone + 1
+		if current > batchTotal {
+			current = batchTotal
+		}
+		prefix = fmt.Sprintf("同步 %d/%d", current, batchTotal)
+		if batchTitle != "" {
+			prefix += "《" + batchTitle + "》"
+		}
+		prefix += " · "
+	}
+	if value < 0 {
+		value = 0
+	}
+	if value > 1 {
+		value = 1
+	}
+	u.progress.SetValue(value)
 
 	// The bar updates on every consumed frame, but the status label is also
 	// an accessibility/live region. Announce at most ~4 times per second or
@@ -668,15 +760,17 @@ func (u *ui) renderProgress(done, total int, label, title string, queue int) {
 	}
 	if done >= total || u.progressStatusAt.IsZero() ||
 		time.Since(u.progressStatusAt) >= 250*time.Millisecond || delta >= step {
-		prefix := ""
-		if title != "" {
-			prefix = fmt.Sprintf("《%s》", title)
+		if !batch {
+			prefix = ""
+			if title != "" {
+				prefix = fmt.Sprintf("《%s》", title)
+			}
 		}
 		queueText := ""
 		if queue > 0 {
 			queueText = fmt.Sprintf("  ·  队列 %d", queue)
 		}
-		u.status.SetText(fmt.Sprintf("%s下载 EPUB %d/%d 章  %s%s", prefix, done, total, label, queueText))
+		u.status.SetText(fmt.Sprintf("%s%s %d/%d 章  %s%s", prefix, statusKind, done, total, label, queueText))
 		u.progressStatusAt = time.Now()
 		u.progressStatusDone = done
 	}
@@ -1304,6 +1398,11 @@ func (u *ui) removeQueuedJob(j *job) bool {
 		if j.target == "delete-kindle" {
 			u.cancelDeletePending(j.book.BookID)
 		} else {
+			if j.target == "sync-full" {
+				if done, total, ok := u.batchCancelJob(j.book.BookID); ok && total > 0 {
+					u.showBatchStep(done, total, "", "已取消一本")
+				}
+			}
 			u.repaintCard(j.book.BookID)
 		}
 		u.setStatus("已从下载列表移除：%s（队列剩 %d 项）", j.book.Title, remaining)
@@ -1526,6 +1625,75 @@ func (u *ui) repaintCard(id string) {
 	}
 }
 
+func (u *ui) startSyncBatch(plans []syncPlan) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	u.batchActive = len(plans) > 0
+	u.batchTotal = len(plans)
+	u.batchDone = 0
+	u.batchTitle = ""
+	u.batchIDs = make(map[string]bool, len(plans))
+	for _, p := range plans {
+		if p.book != nil {
+			u.batchIDs[p.book.BookID] = true
+		}
+	}
+}
+
+func (u *ui) batchStartJob(b *model.Book) (done, total int, ok bool) {
+	if b == nil {
+		return 0, 0, false
+	}
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if !u.batchActive || !u.batchIDs[b.BookID] {
+		return 0, 0, false
+	}
+	u.batchTitle = b.Title
+	return u.batchDone, u.batchTotal, true
+}
+
+func (u *ui) batchFinishJob(id string) (done, total int, ok bool) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if !u.batchIDs[id] {
+		return 0, 0, false
+	}
+	delete(u.batchIDs, id)
+	if u.batchActive {
+		u.batchDone++
+	}
+	done, total = u.batchDone, u.batchTotal
+	if done >= total {
+		u.batchActive = false
+	}
+	return done, total, true
+}
+
+func (u *ui) batchCancelJob(id string) (done, total int, ok bool) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if !u.batchIDs[id] {
+		return 0, 0, false
+	}
+	delete(u.batchIDs, id)
+	u.batchTotal--
+	if u.batchDone > u.batchTotal {
+		u.batchDone = u.batchTotal
+	}
+	done, total = u.batchDone, u.batchTotal
+	if total <= 0 || done >= total {
+		u.batchActive = false
+	}
+	return done, total, true
+}
+
+func (u *ui) batchSnapshot() (active bool, done, total int, title string) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	return u.batchActive, u.batchDone, u.batchTotal, u.batchTitle
+}
+
 // cancelDeletePending restores a card when a queued delete is removed before
 // it starts. The files were never touched, so re-stat the known paths rather
 // than leaving the optimistic "not downloaded" overlay in place.
@@ -1583,6 +1751,9 @@ func (u *ui) workerLoop() {
 
 		u.setBusy(true)
 		u.runJob(j)
+		if done, total, ok := u.batchFinishJob(j.book.BookID); ok {
+			u.showBatchStep(done, total, "", "已完成")
+		}
 
 		u.jobsMu.Lock()
 		u.active = nil
@@ -1651,7 +1822,7 @@ func (u *ui) runJob(j *job) {
 				u.jobError("下载/转换失败", err)
 				return
 			}
-			u.applyBookRefreshed(b)
+			u.applyBookArtifact(b)
 			u.setStatus("AZW3 已生成并暂存；连接 Kindle 后点击 Kindle 图标推送")
 			return
 		}
@@ -1667,7 +1838,7 @@ func (u *ui) runJob(j *job) {
 			u.jobError("转换失败", err)
 			return
 		}
-		u.applyBookRefreshed(b)
+		u.applyBookArtifact(b)
 		u.setStatus("已推送到 Kindle：%s", b.Title)
 	case "force-update":
 		u.indeterminate(fmt.Sprintf("正在强制更新 EPUB/AZW3：%s", b.Title))
@@ -1699,7 +1870,11 @@ func (u *ui) runJob(j *job) {
 		}
 		u.setStatus("《%s》阅读进度已写入并校验：%d%% · 第 %d 章", b.Title, plan.Target.Progress, plan.Target.ChapterIndex+1)
 	case "sync-full":
-		u.indeterminate(fmt.Sprintf("正在同步笔记与文件：%s", b.Title))
+		if done, total, ok := u.batchStartJob(b); ok {
+			u.showBatchStep(done, total, b.Title, "正在同步")
+		} else {
+			u.indeterminate(fmt.Sprintf("正在同步笔记与文件：%s", b.Title))
+		}
 		res, err := u.svc.SyncBook(j.ctx, b, progress)
 		if err != nil {
 			u.jobError("同步失败", err)
@@ -1834,15 +2009,28 @@ func (u *ui) applyBookRefreshed(src *model.Book) {
 	})
 }
 
-func (u *ui) applyBookRefreshedUI(src *model.Book) {
-	b := u.catalogBook(src.BookID)
-	if b == nil {
+// applyBookArtifact updates only file artifacts for a kindle download. It
+// must not copy the job's enqueue-time note counts over newer sync results.
+func (u *ui) applyBookArtifact(src *model.Book) {
+	if src == nil {
 		return
 	}
-	if u.deletedIDs[b.BookID] {
-		// A delete completed while this job was in flight. Do not let the
-		// stale job result resurrect its shelf path or sync badge.
-		delete(u.syncWarn, b.BookID)
+	fyne.Do(func() {
+		if u.isClosed() {
+			return
+		}
+		b := u.catalogBook(src.BookID)
+		if b == nil || u.deletedIDs[b.BookID] {
+			return
+		}
+		applyArtifactFields(b, src)
+		u.finishBookStatus(b)
+		u.repaintBook(b)
+	})
+}
+
+func applyArtifactFields(b, src *model.Book) {
+	if b == nil || src == nil {
 		return
 	}
 	if src.CacheDir != "" {
@@ -1857,6 +2045,20 @@ func (u *ui) applyBookRefreshedUI(src *model.Book) {
 	if src.LocalAZW3 || shelfReady(src.Shelf) || shelfReady(src.Staged) {
 		b.LocalAZW3 = true
 	}
+}
+
+func (u *ui) applyBookRefreshedUI(src *model.Book) {
+	b := u.catalogBook(src.BookID)
+	if b == nil {
+		return
+	}
+	if u.deletedIDs[b.BookID] {
+		// A delete completed while this job was in flight. Do not let the
+		// stale job result resurrect its shelf path or sync badge.
+		delete(u.syncWarn, b.BookID)
+		return
+	}
+	applyArtifactFields(b, src)
 	b.WereadNotes = src.WereadNotes
 	b.PublicNotes = src.PublicNotes
 	b.LocalNotes = src.WereadNotes
@@ -1887,18 +2089,7 @@ func (u *ui) applyBookSyncResult(src *model.Book, publicErr string) {
 			delete(u.syncWarn, b.BookID)
 			return
 		}
-		if src.CacheDir != "" {
-			b.EPUBPath, b.CacheDir = src.EPUBPath, src.CacheDir
-		}
-		if src.Shelf != "" {
-			b.Shelf = src.Shelf
-		}
-		if src.Staged != "" {
-			b.Staged = src.Staged
-		}
-		if src.LocalAZW3 || shelfReady(src.Shelf) || shelfReady(src.Staged) {
-			b.LocalAZW3 = true
-		}
+		applyArtifactFields(b, src)
 		b.WereadNotes = src.WereadNotes
 		b.LocalNotes = src.WereadNotes
 		if publicErr == "" {
@@ -1940,10 +2131,12 @@ func (u *ui) finishBookStatus(b *model.Book) {
 		return
 	}
 	switch {
-	case b.LocalAZW3:
+	case b.Shelf != "":
 		b.Status = "已入书架"
 	case b.Staged != "":
 		b.Status = "已转换待复制"
+	case b.LocalAZW3:
+		b.Status = "已入书架"
 	case b.EPUBPath != "":
 		b.Status = "待转换"
 	default:
@@ -1991,6 +2184,11 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 			if j.target == "delete-kindle" {
 				u.cancelDeletePending(b.BookID)
 			} else {
+				if j.target == "sync-full" {
+					if done, total, ok := u.batchCancelJob(b.BookID); ok && total > 0 {
+						u.showBatchStep(done, total, "", "已取消一本")
+					}
+				}
 				u.repaintCard(b.BookID)
 			}
 			u.updateQueueButton()
@@ -2078,12 +2276,18 @@ func (u *ui) deleteNow(b *model.Book) {
 	// Invalidate any catalog scan that started before the delete. It can still
 	// carry the old Shelf path and would otherwise resurrect the green cover.
 	u.catalogGen.Add(1)
+	// The invalidated refresh callback returns without its normal busy cleanup.
+	u.hideProgress()
+	u.setBusy(false)
 	u.jobsMu.Lock()
 	activeSame := u.active != nil && u.active.book != nil && u.active.book.BookID == b.BookID
 	var kept []*job
 	for _, j := range u.queued {
 		if j.book != nil && j.book.BookID == b.BookID {
 			j.cancel()
+			if j.target == "sync-full" {
+				u.batchCancelJob(b.BookID)
+			}
 			continue
 		}
 		kept = append(kept, j)
@@ -2107,12 +2311,14 @@ func (u *ui) deleteNow(b *model.Book) {
 	work := *b
 	u.setStatus("正在删除 Kindle 文件：%s", b.Title)
 	u.deleteWG.Add(1)
+	u.deleteFileWG.Add(1)
 	go u.runDelete(&work, hadLocal)
 }
 
 func (u *ui) runDelete(b *model.Book, hadLocal bool) {
 	defer u.deleteWG.Done()
 	err := u.svc.DeleteKindle(b)
+	u.deleteFileWG.Done()
 	fyne.Do(func() {
 		if u.isClosed() {
 			return
@@ -2249,6 +2455,8 @@ func (u *ui) syncSelectedNotes() {
 		if !ok {
 			return
 		}
+		u.startSyncBatch(plans)
+		u.showBatchStep(0, len(plans), "", "准备同步")
 		for _, p := range plans {
 			u.enqueue(p.book, "sync-full", "正在排队同步："+p.book.Title)
 		}
