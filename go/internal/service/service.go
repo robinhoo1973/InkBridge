@@ -918,24 +918,27 @@ func (a *App) PullPublicNotes(ctx context.Context, b *model.Book) ([]model.Annot
 		return nil, err
 	}
 	anns, pullErr := annotations.PullPublic(session, b.BookID)
-	var saveErr error
+	var cacheErr error
 	if pullErr == nil || len(anns) > 0 {
-		saveErr = annotations.SavePublic(a.Paths.StateDir, b.BookID, anns)
-		if saveErr == nil {
-			_, saveErr = annotations.ExportPublic(a.Paths.NotesDir, b, anns)
+		cacheErr = annotations.SavePublic(a.Paths.StateDir, b.BookID, anns)
+		if cacheErr == nil {
+			// Markdown/JSON export is convenience output, not the source of
+			// truth. A full NotesDir must not turn a successful cache write
+			// into a false "public notes failed" state.
+			_, _ = annotations.ExportPublic(a.Paths.NotesDir, b, anns)
 		}
 	}
 	// Only publish a new count when both the pull and the cache write
 	// succeeded. A partial/error pull must not make the catalog believe the
 	// old public-note baseline was replaced.
-	if pullErr == nil && saveErr == nil {
+	if pullErr == nil && cacheErr == nil {
 		b.PublicNotes = len(anns)
 	}
-	if saveErr != nil {
+	if cacheErr != nil {
 		if pullErr != nil {
-			return anns, fmt.Errorf("%v；保存书友笔记失败: %w", pullErr, saveErr)
+			return anns, fmt.Errorf("%v；保存书友笔记失败: %w", pullErr, cacheErr)
 		}
-		return anns, fmt.Errorf("保存书友笔记失败: %w", saveErr)
+		return anns, fmt.Errorf("保存书友笔记失败: %w", cacheErr)
 	}
 	return anns, pullErr
 }
