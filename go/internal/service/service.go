@@ -548,7 +548,9 @@ func (a *App) KindleNotes(b *model.Book) []*model.Clipping {
 	for _, group := range clippings.GroupAndPair(clips) {
 		matched := library.MatchGroupToBook([]*model.Book{b}, group.Title, group.Author)
 		if matched != nil {
-			out = append(out, group.Items...)
+			for _, c := range group.Items {
+				out = append(out, library.FromClipping(c))
+			}
 		}
 	}
 	return out

@@ -434,7 +434,7 @@ func applyStale(b *model.Book, entry map[string]any) {
 
 func AttachNotes(books []*model.Book, clips []*clippings.Clipping, ledger map[string]any) {
 	groups := clippings.GroupAndPair(clips)
-	matched := map[string][]*model.Clipping{}
+	matched := map[string][]*clippings.Clipping{}
 	for _, group := range groups {
 		b := MatchGroupToBook(books, group.Title, group.Author)
 		if b != nil {
@@ -460,7 +460,7 @@ func AttachNotes(books []*model.Book, clips []*clippings.Clipping, ledger map[st
 			if _, ok := seen[b.BookID+":"+key]; ok {
 				continue
 			}
-			b.NewNotes = append(b.NewNotes, c)
+			b.NewNotes = append(b.NewNotes, FromClipping(c))
 		}
 	}
 }
