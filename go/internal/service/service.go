@@ -25,7 +25,6 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/cache"
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/epubbuild"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/notes"
@@ -35,6 +34,7 @@ import (
 	"github.com/robinhoo1973/go-kindle"
 	"github.com/robinhoo1973/go-kindle/clippings"
 	"github.com/robinhoo1973/go-state"
+	"github.com/robinhoo1973/go-weread-epub"
 )
 
 // NoKindleRoot is the placeholder used while no Kindle is mounted.

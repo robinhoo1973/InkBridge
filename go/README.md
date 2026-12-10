@@ -8,9 +8,9 @@ is the only user interface.
 - `internal/weread`: WeRead signing, URL-safe query encoding, MD5 helpers.
 - `go-epub` (`github.com/robinhoo1973/go-epub`): local EPUB chapter index,
   HTML text extraction, notes appendix, notes books and atomic packaging.
-- `internal/epubbuild`: WeRead chapter/asset fetching and the EPUB builder;
-  it composes `go-epub` and stays in the app because it is a WeRead-to-EPUB
-  adapter, not protocol core.
+- `go-weread-epub` (`github.com/robinhoo1973/go-weread-epub`): WeRead
+  chapter/asset fetching and EPUB assembly through a narrow `Source`
+  interface; local packaging comes from `go-epub`.
 - `internal/convert`: app wrapper for model/state bookkeeping around
   `go-kindle/convert` (AZW3/KF8 conversion and atomic shelf copy).
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.

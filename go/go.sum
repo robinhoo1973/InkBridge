@@ -80,6 +80,8 @@ github.com/robinhoo1973/go-state v0.1.0 h1:wvTTfEB3ItNGTb9GmujK2Rg1K3Zw31yfjasnW
 github.com/robinhoo1973/go-state v0.1.0/go.mod h1:fsl7Lb/mrPgGKLj5KwNeGYgiX/svqAfUE7G4YzFZBKc=
 github.com/robinhoo1973/go-weread v0.2.0 h1:JcYpbRgjngOK+QBqxzMrJS+6Qxpgn//5Fy3zokQWDVU=
 github.com/robinhoo1973/go-weread v0.2.0/go.mod h1:QYbOEFlkXv/8HmvRnHM2KHfYSptFk7x2Uaj4gkzXxdM=
+github.com/robinhoo1973/go-weread-epub v0.1.0 h1:8U+w49K2I+P1JsXcwoU/ilKHv5rnRZ9u3XeLDG1oMrc=
+github.com/robinhoo1973/go-weread-epub v0.1.0/go.mod h1:xjU44On4LSpj0R32PkIwd/m+Lod57q308OsNMxl9ZR8=
 github.com/rymdport/portal v0.4.2 h1:7jKRSemwlTyVHHrTGgQg7gmNPJs88xkbKcIL3NlcmSU=
 github.com/rymdport/portal v0.4.2/go.mod h1:kFF4jslnJ8pD5uCi17brj/ODlfIidOxlgUDTO5ncnC4=
 github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e h1:MRM5ITcdelLK2j1vwZ3Je0FKVCfqOLp5zO6trqMLYs0=

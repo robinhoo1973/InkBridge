@@ -9,6 +9,7 @@ require (
 	github.com/robinhoo1973/go-sendtokindle v0.1.1-0.20261205063810-8513dcb2ddd2
 	github.com/robinhoo1973/go-state v0.1.0
 	github.com/robinhoo1973/go-weread v0.2.0
+	github.com/robinhoo1973/go-weread-epub v0.1.0
 	golang.org/x/image v0.24.0
 	golang.org/x/net v0.35.0
 	golang.org/x/sys v0.30.0
