@@ -8,7 +8,6 @@ import (
 	kconvert "github.com/robinhoo1973/go-kindle/convert"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/go-state"
 )
 
 // FatName mirrors the library's FAT-safe file name helper.
@@ -61,9 +60,6 @@ func RecordState(b *model.Book, stateData map[string]any) error {
 	}
 	return nil
 }
-
-// SaveState is a thin wrapper for callers that own the state file path.
-func SaveState(path string, data map[string]any) error { return state.Save(path, data) }
 
 // ConvertAndCopy mirrors convert_and_copy. The caller may precompute stale.
 func ConvertAndCopy(ctx context.Context, b *model.Book, root string, stateData map[string]any) error {

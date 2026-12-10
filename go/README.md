@@ -42,7 +42,8 @@ Prefer maintained libraries over hand-written infrastructure:
 - `golang.org/x/net/html`: EPUB text extraction.
 - `golang.org/x/text/unicode/norm`: exact NFKC matching.
 - GUI: `Fyne` v2.8 for a single Go binary with native windows and themes.
-- Conversion: `github.com/robinhoo1973/go-azw3` (pure Go KF8 writer).
+- Conversion: `go-kindle/convert` over `github.com/robinhoo1973/go-azw3`
+  (pure Go KF8 writer).
 - WeRead: `github.com/robinhoo1973/go-weread` (native QR login, notes).
 
 ## Build and test

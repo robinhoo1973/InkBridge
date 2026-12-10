@@ -189,6 +189,13 @@ func (a *App) session() *weread.Session {
 // HasSession reports whether a WeRead session is available.
 func (a *App) HasSession() bool { return a.session() != nil }
 
+// LocalOnly reports whether this runtime was opened without WeRead auth.
+func (a *App) LocalOnly() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.localOnly
+}
+
 // AccountVID exposes the current WeRead account scope for the GUI cache
 // switch detection.
 func (a *App) AccountVID() string { return a.accountVID() }
@@ -198,7 +205,6 @@ func (a *App) ReloadSession() {
 	_ = os.Remove(a.logoutMarker())
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.sessionAttempted = false
 	a.reloadSessionLocked()
 }
 
@@ -431,7 +437,10 @@ func (a *App) convertAndCopy(ctx context.Context, b *model.Book, root string) er
 
 // Catalog merges the local cache with the WeRead shelf.
 func (a *App) Catalog(withRemote bool) ([]*model.Book, error) {
-	session := a.session()
+	var session *weread.Session
+	if withRemote {
+		session = a.session()
+	}
 	a.mu.Lock()
 	root, cfg := a.Root, a.Config
 	a.mu.Unlock()

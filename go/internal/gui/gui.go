@@ -754,9 +754,8 @@ func (u *ui) start() {
 	u.updateDeviceChip()
 	u.updateCloudChip()
 	u.checkStorageHealth()
-	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
-		u.refreshCatalog(u.svc.HasSession())
-		u.loadAvatar()
+	if u.svc.LocalOnly() || os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
+		u.refreshCatalog(false)
 	} else if u.svc.HasSession() {
 		u.refreshCatalog(true)
 		u.loadAvatar()

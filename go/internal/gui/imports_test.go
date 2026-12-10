@@ -12,9 +12,13 @@ func TestNoDirectWeReadOrKindleImports(t *testing.T) {
 		t.Fatalf("go list: %v", err)
 	}
 	for _, imp := range strings.Split(string(out), "\n") {
-		switch imp {
-		case "github.com/robinhoo1973/InkBridge/go/internal/weread",
-			"github.com/robinhoo1973/go-kindle":
+		switch {
+		case imp == "github.com/robinhoo1973/InkBridge/go/internal/weread",
+			imp == "github.com/robinhoo1973/go-kindle",
+			strings.HasPrefix(imp, "github.com/robinhoo1973/go-kindle/"),
+			strings.HasPrefix(imp, "github.com/robinhoo1973/go-epub"),
+			strings.HasPrefix(imp, "github.com/robinhoo1973/go-weread-epub"),
+			strings.HasPrefix(imp, "github.com/robinhoo1973/go-state"):
 			t.Fatalf("gui must go through service, direct import %s", imp)
 		}
 	}

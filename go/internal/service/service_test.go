@@ -651,6 +651,9 @@ func TestOpenLocalOnlySkipsWeReadSession(t *testing.T) {
 	if app.Session != nil {
 		t.Fatal("LocalOnly startup created a WeRead session")
 	}
+	if !app.LocalOnly() {
+		t.Fatal("LocalOnly startup did not expose local-only mode")
+	}
 }
 
 func TestOpenDefersWeReadSession(t *testing.T) {

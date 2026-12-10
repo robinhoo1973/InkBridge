@@ -14,7 +14,8 @@ func WeReadAPIDisabled(text string) bool {
 	return weread.APIDisabled(text)
 }
 
-// KindleMountPoint returns the mounted Kindle volume, if one is visible.
+// KindleMountPoint returns the current mount path and whether a Kindle
+// partition was detected; an empty path means detected but not mounted.
 func (a *App) KindleMountPoint() (string, bool) {
 	part, ok := kindle.FindPartition()
 	return part.Mount, ok

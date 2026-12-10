@@ -188,7 +188,7 @@ func (a *App) mapLocalKindlePosition(b *model.Book) (kpos.MappedProgress, *epub.
 func toKposChapters(chapters []epub.Chapter) []kpos.Chapter {
 	out := make([]kpos.Chapter, len(chapters))
 	for i, ch := range chapters {
-		out[i] = kpos.Chapter{Title: ch.Title, Href: ch.Href, Text: ch.Text}
+		out[i] = kpos.Chapter(ch)
 	}
 	return out
 }
