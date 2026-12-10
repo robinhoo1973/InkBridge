@@ -257,7 +257,14 @@ jobs:
           elif command -v xcrun >/dev/null 2>&1; then
             xcrun SetFile -a C dist/dmgmnt || true
           fi
-          hdiutil detach dist/dmgmnt
+          detached=0
+          for attempt in 1 2 3 4 5; do
+            if hdiutil detach dist/dmgmnt 2>/dev/null; then detached=1; break; fi
+            sleep 2
+            if hdiutil detach -force dist/dmgmnt 2>/dev/null; then detached=1; break; fi
+            sleep 2
+          done
+          test "$detached" = 1
           hdiutil convert "$rw" -format UDZO -o "$dmg"
           rm -f "$rw"
           mkdir -p dist/pkgscripts
