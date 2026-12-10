@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-epub"
 	kpos "github.com/robinhoo1973/go-kindle/position"
 	"github.com/robinhoo1973/go-state"
 )

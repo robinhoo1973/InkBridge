@@ -6,10 +6,11 @@ is the only user interface.
 ## Current scope
 
 - `internal/weread`: WeRead signing, URL-safe query encoding, MD5 helpers.
-- `internal/epub`: local EPUB chapter index (OPF, NCX, EPUB3 nav), HTML text
-  extraction, text location, notes appendix and atomic packaging.
+- `go-epub` (`github.com/robinhoo1973/go-epub`): local EPUB chapter index,
+  HTML text extraction, notes appendix, notes books and atomic packaging.
 - `internal/epubbuild`: WeRead chapter/asset fetching and the EPUB builder;
-  no app state, no cloud, no Kindle access.
+  it composes `go-epub` and stays in the app because it is a WeRead-to-EPUB
+  adapter, not protocol core.
 - `internal/convert`: app wrapper for model/state bookkeeping around
   `go-kindle/convert` (AZW3/KF8 conversion and atomic shelf copy).
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.

@@ -70,6 +70,8 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/robinhoo1973/go-azw3 v0.1.2 h1:T29HiXXnHdQFwmhMdOt9NsEVPTNReTViu3i8tUTqTWI=
 github.com/robinhoo1973/go-azw3 v0.1.2/go.mod h1:bh4QtdBnrQKvJApBuJU6QwoxH/DcsO5BGVKG06aPYRs=
+github.com/robinhoo1973/go-epub v0.1.0 h1:s24h7MekVX2w8QALcsgmEUTyQrrx+Rtyhme+WkILhp0=
+github.com/robinhoo1973/go-epub v0.1.0/go.mod h1:EiL/YF5qm5B6c69BdXXvgpDPztuZbmyLWU2WQB0PLzc=
 github.com/robinhoo1973/go-kindle v0.1.1 h1:WaoR4qGnvBuEmoxlG9X3HaPjb4HlrtX1W2zLrEB1jUI=
 github.com/robinhoo1973/go-kindle v0.1.1/go.mod h1:hFtUiQn8Z+u8zxyC5heAyf+RoFyhR1tWhvD5gCcpvto=
 github.com/robinhoo1973/go-sendtokindle v0.1.1-0.20261205063810-8513dcb2ddd2 h1:ZqN2Uj/4LRkSS8Km5rAIGvhpL/kNbmOp7IGdDPgnTrM=

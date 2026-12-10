@@ -15,9 +15,9 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/cloud"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/go-epub"
 	"github.com/robinhoo1973/go-state"
 )
 

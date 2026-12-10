@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
+	"github.com/robinhoo1973/go-epub"
 )
 
 // Source is the subset of a WeRead session needed by the EPUB builder.

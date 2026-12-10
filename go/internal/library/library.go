@@ -11,9 +11,9 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/annotations"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-epub"
 	"github.com/robinhoo1973/go-kindle/clippings"
 	"github.com/robinhoo1973/go-state"
 )

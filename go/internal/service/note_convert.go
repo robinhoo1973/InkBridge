@@ -1,8 +1,8 @@
 package service
 
 import (
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
+	"github.com/robinhoo1973/go-epub"
 )
 
 // toEpubNotes keeps the EPUB builder independent of the WeRead model.

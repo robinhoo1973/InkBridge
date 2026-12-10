@@ -4,6 +4,7 @@ go 1.24.4
 
 require (
 	fyne.io/fyne/v2 v2.8.3
+	github.com/robinhoo1973/go-epub v0.1.0
 	github.com/robinhoo1973/go-kindle v0.1.1
 	github.com/robinhoo1973/go-sendtokindle v0.1.1-0.20261205063810-8513dcb2ddd2
 	github.com/robinhoo1973/go-state v0.1.0
