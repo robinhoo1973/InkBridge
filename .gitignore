@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+build/
+dist/
+*.zip
+.env
+.claude/
+/state/
+/covers/
+*.ico
+!assets/inkbridge.ico
+
+# Go build outputs
+go/inkbridge
+go/inkbridge.exe

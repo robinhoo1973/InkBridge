@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="620" viewBox="0 0 700 620" role="img" aria-labelledby="title desc">
+  <title id="title">USB-C 插座内部细节</title>
+  <desc id="desc">椭圆 USB-C 插座，中间舌片上下各 12 个触点，共 24 个。</desc>
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8f8f5"/><stop offset=".5" stop-color="#d2d2cc"/><stop offset="1" stop-color="#a5a59f"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7d7d77"/><stop offset="1" stop-color="#3d3d39"/>
+    </linearGradient>
+    <linearGradient id="cavity" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3a36"/><stop offset="1" stop-color="#121210"/>
+    </linearGradient>
+    <linearGradient id="tongue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0f0eb"/><stop offset="1" stop-color="#bcbcb4"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d77c"/><stop offset="1" stop-color="#b38319"/>
+    </linearGradient>
+    <style>
+      .label { fill: #1b1b19; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
+      .sub { fill: #62625b; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .tiny { fill: #7a7a70; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    </style>
+  </defs>
+
+  <rect x="68" y="82" width="564" height="300" rx="140" fill="url(#metal)" stroke="#a9a9a2" stroke-width="2"/>
+  <rect x="88" y="102" width="524" height="260" rx="124" fill="url(#rim)"/>
+  <rect x="110" y="124" width="480" height="216" rx="108" fill="url(#cavity)"/>
+  <rect x="110" y="124" width="480" height="216" rx="108" fill="none" stroke="#aaa9a1" stroke-width="3" opacity=".55"/>
+  <rect x="150" y="174" width="400" height="110" rx="55" fill="url(#tongue)" stroke="#a9a9a1" stroke-width="1.5"/>
+
+  <g fill="url(#gold)">
+    <g>
+      <rect x="176" y="192" width="16" height="8" rx="2"/><rect x="206" y="192" width="16" height="8" rx="2"/>
+      <rect x="236" y="192" width="16" height="8" rx="2"/><rect x="266" y="192" width="16" height="8" rx="2"/>
+      <rect x="296" y="192" width="16" height="8" rx="2"/><rect x="326" y="192" width="16" height="8" rx="2"/>
+      <rect x="356" y="192" width="16" height="8" rx="2"/><rect x="386" y="192" width="16" height="8" rx="2"/>
+      <rect x="416" y="192" width="16" height="8" rx="2"/><rect x="446" y="192" width="16" height="8" rx="2"/>
+      <rect x="476" y="192" width="16" height="8" rx="2"/><rect x="506" y="192" width="16" height="8" rx="2"/>
+    </g>
+    <g>
+      <rect x="176" y="258" width="16" height="8" rx="2"/><rect x="206" y="258" width="16" height="8" rx="2"/>
+      <rect x="236" y="258" width="16" height="8" rx="2"/><rect x="266" y="258" width="16" height="8" rx="2"/>
+      <rect x="296" y="258" width="16" height="8" rx="2"/><rect x="326" y="258" width="16" height="8" rx="2"/>
+      <rect x="356" y="258" width="16" height="8" rx="2"/><rect x="386" y="258" width="16" height="8" rx="2"/>
+      <rect x="416" y="258" width="16" height="8" rx="2"/><rect x="446" y="258" width="16" height="8" rx="2"/>
+      <rect x="476" y="258" width="16" height="8" rx="2"/><rect x="506" y="258" width="16" height="8" rx="2"/>
+    </g>
+  </g>
+
+  <text class="label" x="350" y="442" font-size="22" text-anchor="middle">椭圆外壳，左右对称</text>
+  <text class="sub" x="350" y="478" font-size="18" text-anchor="middle">中间舌片上下各 12 个触点，共 24 个</text>
+  <text class="tiny" x="350" y="510" font-size="16" text-anchor="middle">插头正反都能插，不用找方向</text>
+</svg>

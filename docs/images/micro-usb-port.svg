@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="620" viewBox="0 0 700 620" role="img" aria-labelledby="title desc">
+  <title id="title">Micro-USB 插座内部细节</title>
+  <desc id="desc">梯形 Micro-USB 插座，中间舌片只有一面有 5 个触点，插头有方向。</desc>
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8f8f5"/><stop offset=".5" stop-color="#d2d2cc"/><stop offset="1" stop-color="#a5a59f"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7d7d77"/><stop offset="1" stop-color="#3d3d39"/>
+    </linearGradient>
+    <linearGradient id="cavity" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3a36"/><stop offset="1" stop-color="#121210"/>
+    </linearGradient>
+    <linearGradient id="tongue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0f0eb"/><stop offset="1" stop-color="#bcbcb4"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d77c"/><stop offset="1" stop-color="#b38319"/>
+    </linearGradient>
+    <style>
+      .label { fill: #1b1b19; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
+      .sub { fill: #62625b; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .tiny { fill: #7a7a70; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    </style>
+  </defs>
+
+  <path d="M 58 100 L 642 100 L 590 382 L 110 382 Z" fill="url(#metal)" stroke="#a9a9a2" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 90 122 L 610 122 L 566 360 L 134 360 Z" fill="url(#rim)" stroke-linejoin="round"/>
+  <path d="M 120 150 L 580 150 L 540 332 L 160 332 Z" fill="url(#cavity)" stroke-linejoin="round"/>
+  <path d="M 120 150 L 580 150 L 540 332 L 160 332 Z" fill="none" stroke="#aaa9a1" stroke-width="3" opacity=".55" stroke-linejoin="round"/>
+  <path d="M 178 196 L 522 196 L 494 292 L 206 292 Z" fill="url(#tongue)" stroke="#a9a9a1" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <g fill="url(#gold)">
+    <rect x="258" y="216" width="24" height="10" rx="3"/><rect x="306" y="216" width="24" height="10" rx="3"/>
+    <rect x="354" y="216" width="24" height="10" rx="3"/><rect x="402" y="216" width="24" height="10" rx="3"/>
+    <rect x="450" y="216" width="24" height="10" rx="3"/>
+  </g>
+
+  <text class="label" x="350" y="442" font-size="22" text-anchor="middle">梯形外壳，上宽下窄</text>
+  <text class="sub" x="350" y="478" font-size="18" text-anchor="middle">中间舌片只有一面有 5 个触点</text>
+  <text class="tiny" x="350" y="510" font-size="16" text-anchor="middle">插头有方向；插不进时翻面，不要硬掰</text>
+</svg>

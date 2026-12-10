@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kindle 数据线怎么选：先认接口，再买线 · InkBridge</title>
+<meta name="description" content="Kindle 只有两种充电口：椭圆 USB-C、梯形 Micro-USB。看形状选对应数据线，附正反面机型对照。">
+<link rel="canonical" href="https://robinhoo1973.github.io/InkBridge/cables.html">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ec; --surface: #fffdf8; --text: #1b1b19; --muted: #62625b;
+    --line: #ddd7ca; --accent: #2f6f5e; --accent-strong: #24584a;
+    --radius: 18px; --shadow: 0 20px 50px rgba(30, 38, 32, .12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e131a; --surface: #151c25; --text: #eef1f4; --muted: #a6adb6;
+      --line: #29313d; --accent: #79b8a3; --accent-strong: #9fd0bf;
+      --shadow: 0 20px 50px rgba(0, 0, 0, .45);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-strong); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  .wrap { width: min(980px, calc(100% - 40px)); margin: 0 auto; }
+  header { border-bottom: 1px solid var(--line); }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .brand span { color: var(--muted); font-weight: 500; }
+  .nav a { color: var(--muted); font-size: 14px; }
+  .nav a:hover { color: var(--text); text-decoration: none; }
+  .hero { padding: 64px 0 36px; max-width: 760px; }
+  .eyebrow { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-strong); font-weight: 700; }
+  h1 { font-size: clamp(38px, 6vw, 62px); line-height: 1.06; letter-spacing: -.035em; margin: 16px 0 18px; }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 24px; }
+  section { padding: 40px 0; }
+  h2 { font-size: clamp(26px, 3.6vw, 38px); line-height: 1.15; letter-spacing: -.025em; margin: 0 0 12px; }
+  .section-head { max-width: 720px; margin-bottom: 24px; }
+  .section-head p { margin: 0; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+  .card h3 { margin: 0 0 8px; font-size: 20px; }
+  .card p { margin: 0 0 10px; color: var(--muted); font-size: 14.5px; }
+  .port-photo { width: 100%; height: 190px; object-fit: contain; }
+  .tag { display: inline-block; margin-bottom: 10px; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-strong); font-size: 12px; font-weight: 700; }
+  .port-icon { width: 70px; height: 24px; margin: 2px 0 14px; background: var(--accent); }
+  .port-icon.oval { border-radius: 999px; }
+  .port-icon.trapezoid { clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%); border-radius: 3px; }
+  .model-group { margin-top: 26px; }
+  .model-group h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 18px; }
+  .model-group .port-icon { width: 42px; height: 14px; margin: 0; }
+  .model-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .model { padding: 12px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: center; }
+  .model-link { display: block; cursor: zoom-in; }
+  .model-photo { width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  .hover-preview { position: fixed; z-index: 60; width: 420px; max-width: 42vw; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 60px rgba(0, 0, 0, .28); pointer-events: none; }
+  .hover-preview img { display: block; width: 100%; height: auto; border-radius: 9px; }
+  .hover-preview[hidden] { display: none; }
+  .lightbox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: rgba(10, 12, 10, .84); }
+  .lightbox[hidden] { display: none; }
+  .lightbox img { max-width: 92vw; max-height: 82vh; width: auto; height: auto; background: #fff; border-radius: 12px; }
+  .lightbox p { margin: 0; color: #fff; font-size: 14px; }
+  .lightbox-close { position: absolute; top: 16px; right: 20px; width: 44px; height: 44px; border: 1px solid rgba(255, 255, 255, .45); border-radius: 50%; background: rgba(0, 0, 0, .35); color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
+  .model h4 { margin: 8px 0 4px; font-size: 14px; line-height: 1.35; }
+  .model p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .credit { margin: 8px 0 0; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+  .model .credit { margin-top: 6px; }
+  .shop-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .shop-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 15px 0 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 600; }
+  .shop-link:hover { text-decoration: none; border-color: var(--accent); }
+  .shop-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; color: #fff; font-size: 12.5px; font-weight: 800; letter-spacing: -.02em; }
+  .shop-link.jd .shop-icon { background: #e1251b; }
+  .shop-link.tb .shop-icon { background: #ff5000; font-size: 16px; }
+  .note { margin: 16px 0 0; padding: 14px 16px; border-left: 3px solid var(--accent); background: var(--surface); color: var(--muted); font-size: 14px; }
+  .disclosure { margin: 18px 0 0; color: var(--muted); font-size: 12.5px; }
+  details { border-top: 1px solid var(--line); padding: 18px 0; }
+  details:last-child { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 10px 0 0; color: var(--muted); font-size: 14.5px; }
+  .next-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin: 8px 0 48px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 14px; }
+  .next-step strong { color: var(--text); }
+  .next-step a { font-weight: 600; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+  @media (max-width: 720px) {
+    .grid { grid-template-columns: 1fr; }
+    .model-grid { grid-template-columns: 1fr 1fr; }
+    .hover-preview { display: none !important; }
+    .hero { padding-top: 44px; }
+    .nav .nav-links { display: none; }
+  }
+  @media (max-width: 420px) {
+    .model-grid { gap: 8px; }
+    .model { padding: 10px 8px; }
+    .model h4 { font-size: 13px; }
+    .model p { font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="./"><img src="icon.png" alt="">InkBridge <span>墨桥</span></a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#types">认接口</a>
+      <a href="#models">机型</a>
+      <a href="#faq">常见问题</a>
+      <a href="./#install">安装</a>
+      <a href="guide.html">使用指南</a>
+      <a href="https://github.com/robinhoo1973/InkBridge">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="eyebrow">Kindle 数据线识别</div>
+    <h1>先看充电口，<br>再买数据线。</h1>
+    <p class="lead">Kindle 连不上电脑，常见原因是线不对，不是设备坏了。Kindle 只有两种充电口：椭圆 USB-C、梯形 Micro-USB。按接口选线就行。</p>
+  </section>
+
+  <section id="types">
+    <div class="section-head">
+      <h2>第一步：认接口，选线</h2>
+      <p>看 Kindle 底部：椭圆选 USB-C 线，梯形选 Micro-USB 线。</p>
+    </div>
+    <div class="grid">
+      <article class="card">
+        <img class="port-photo" src="images/usb-c-port.svg" alt="USB-C 插座内部细节" loading="eager">
+        <span class="tag">USB-C</span>
+        <h3>椭圆，正反都能插</h3>
+        <p>2021 年后的 Kindle 多用这种口。插头没有正反，插进去就能用。</p>
+        <div class="shop-actions">
+          <a class="shop-link jd" href="https://search.jd.com/Search?keyword=Kindle%20USB-C%20%E6%95%B0%E6%8D%AE%E7%BA%BF&amp;enc=utf-8" target="_blank" rel="sponsored nofollow noopener" data-affiliate="kindle-usbc-jd">
+            <span class="shop-icon" aria-hidden="true">JD</span>京东
+          </a>
+          <a class="shop-link tb" href="https://s.taobao.com/search?q=Kindle%20USB-C%20%E6%95%B0%E6%8D%AE%E7%BA%BF" target="_blank" rel="sponsored nofollow noopener" data-affiliate="kindle-usbc-taobao">
+            <span class="shop-icon" aria-hidden="true">淘</span>淘宝
+          </a>
+        </div>
+      </article>
+      <article class="card">
+        <img class="port-photo" src="images/micro-usb-port.svg" alt="Micro-USB 插座内部细节" loading="eager">
+        <span class="tag">Micro-USB</span>
+        <h3>梯形，只有一个方向</h3>
+        <p>2019 年及更早的机型多用这种口。插不进时不要硬掰，翻面再试。</p>
+        <div class="shop-actions">
+          <a class="shop-link jd" href="https://u.jd.com/mDjDpMU" target="_blank" rel="sponsored nofollow noopener" data-affiliate="kindle-micro-usb-jd">
+            <span class="shop-icon" aria-hidden="true">JD</span>京东
+          </a>
+          <a class="shop-link tb" href="https://m.tb.cn/h.jtRE2Ru" target="_blank" rel="sponsored nofollow noopener" data-affiliate="kindle-micro-usb-taobao">
+            <span class="shop-icon" aria-hidden="true">淘</span>淘宝
+          </a>
+        </div>
+      </article>
+    </div>
+    <p class="note"><strong>买线关键：</strong>商品页写“数据线 / 数据传输”才买；只写“充电线 / 快充线”的不要买。</p>
+    <p class="disclosure">含联盟链接：通过上面链接购买，InkBridge 可能获得少量佣金，不影响你的价格。没有购买需求请忽略。</p>
+  </section>
+
+  <section id="models">
+    <div class="section-head">
+      <h2>对照机型（确认用）</h2>
+      <p>外观相近的机型不少，用正反面实拍确认；最终仍以充电口形状为准。</p>
+    </div>
+    <div class="model-group">
+      <h3><span class="port-icon oval" aria-hidden="true"></span>USB-C：这些机型</h3>
+      <div class="model-grid">
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-kindle-11-large.jpg" data-title="Kindle 11 实拍">
+            <img class="model-photo" src="images/kindle-photo-kindle-11-thumb.jpg" alt="Kindle 11 实拍" loading="lazy">
+          </a>
+          <h4>Kindle 11</h4>
+          <p>2022 / 2024<br>6 英寸 · 边框较宽</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-paperwhite-5-large.jpg" data-title="Kindle Paperwhite 5 实拍">
+            <img class="model-photo" src="images/kindle-photo-paperwhite-5-thumb.jpg" alt="Kindle Paperwhite 5 实拍" loading="lazy">
+          </a>
+          <h4>Paperwhite 5</h4>
+          <p>2021 · Signature 同款<br>6.8 英寸 · 屏幕平整</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-paperwhite-6-large.jpg" data-title="Kindle Paperwhite 6 实拍">
+            <img class="model-photo" src="images/kindle-photo-paperwhite-6-thumb.jpg" alt="Kindle Paperwhite 6 实拍" loading="lazy">
+          </a>
+          <h4>Paperwhite 6</h4>
+          <p>2024<br>7 英寸 · 略大一点</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-scribe-large-v2.jpg" data-title="Kindle Scribe 实拍">
+            <img class="model-photo" src="images/kindle-photo-scribe-thumb-v2.jpg" alt="Kindle Scribe 实拍" loading="lazy">
+          </a>
+          <h4>Scribe</h4>
+          <p>2022 / 2024<br>10.2 英寸 · 带手写笔</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-colorsoft-large.jpg" data-title="Kindle Colorsoft 实拍">
+            <img class="model-photo" src="images/kindle-photo-colorsoft-thumb.jpg" alt="Kindle Colorsoft 实拍" loading="lazy">
+          </a>
+          <h4>Colorsoft</h4>
+          <p>2024<br>7 英寸 · 彩色封面</p>
+        </article>
+      </div>
+      <p class="credit">商品图来源：techcart.com.au、rozetka.com.ua、powerplanetonline.com。版权归原站点，仅作识别参考。</p>
+    </div>
+    <div class="model-group">
+      <h3><span class="port-icon trapezoid" aria-hidden="true"></span>Micro-USB：这些机型</h3>
+      <div class="model-grid">
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-kindle-7-large-v2.jpg" data-title="Kindle 7 实拍">
+            <img class="model-photo" src="images/kindle-photo-kindle-7-thumb-v2.jpg" alt="Kindle 7 实拍" loading="lazy">
+          </a>
+          <h4>Kindle 7</h4>
+          <p>2014<br>6 英寸 · 边框较宽</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-kindle-8-10-large.jpg" data-title="Kindle 8 / 10 实拍">
+            <img class="model-photo" src="images/kindle-photo-kindle-8-10-thumb.jpg" alt="Kindle 8 / 10 实拍" loading="lazy">
+          </a>
+          <h4>Kindle 8 / 10</h4>
+          <p>2016 / 2019<br>6 英寸 · 边框较宽</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-paperwhite-3-large.jpg" data-title="Kindle Paperwhite 3 实拍">
+            <img class="model-photo" src="images/kindle-photo-paperwhite-3-thumb.jpg" alt="Kindle Paperwhite 3 实拍" loading="lazy">
+          </a>
+          <h4>Paperwhite 3 / 4</h4>
+          <p>2015 / 2018<br>6 英寸 · 屏幕平整</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-voyage-large.jpg" data-title="Kindle Voyage 实拍">
+            <img class="model-photo" src="images/kindle-photo-voyage-thumb.jpg" alt="Kindle Voyage 实拍" loading="lazy">
+          </a>
+          <h4>Voyage</h4>
+          <p>2014<br>6 英寸 · 两侧压感翻页</p>
+        </article>
+        <article class="model">
+          <a class="model-link" href="images/kindle-photo-oasis-large.jpg" data-title="Kindle Oasis 实拍">
+            <img class="model-photo" src="images/kindle-photo-oasis-thumb.jpg" alt="Kindle Oasis 实拍" loading="lazy">
+          </a>
+          <h4>Oasis 1–3</h4>
+          <p>2016–2019<br>6 / 7 英寸 · 侧边翻页键</p>
+        </article>
+      </div>
+      <p class="credit">商品图来源：rozetka.com.ua、readerone.ru、wbbasket.ru、macauconsole.com。版权归原站点，仅作识别参考。</p>
+    </div>
+    <p class="note">还是不确定？在 Kindle 上打开 <strong>设置 → 设备选项 → 设备信息</strong>，看设备型号，再对照上面的名单。不要靠“买得早还是晚”猜：Paperwhite 4 和 5 外观很像，接口却不同。</p>
+  </section>
+
+  <section id="faq">
+    <div class="section-head">
+      <h2>常见问题</h2>
+    </div>
+    <details>
+      <summary>为什么充电线插上没反应？</summary>
+      <p>充电线里可能只有供电的线芯，没有传数据的线芯。电脑只当它在充电，不会出现 Kindle 磁盘，InkBridge 也就写不进去。换一根明确写“数据线 / 数据传输”的线再试。</p>
+    </details>
+    <details>
+      <summary>老款 Kindle 能用只有 USB-C 口的电脑吗？</summary>
+      <p>能。买一根 <strong>USB-C 转 Micro-USB 的数据线</strong>即可，但要注意这种线只能按一个方向用。普通的 USB-C 转 USB-C 线插不进老 Kindle 的梯形口。</p>
+    </details>
+    <details>
+      <summary>怎么判断买到的线能不能传数据？</summary>
+      <p>看商品名和详情页有没有“数据线”“数据传输”“数据同步”。只写“充电线”“快充线”的不要买。拿不准就问客服：这根线能不能连电脑传文件。</p>
+    </details>
+    <details>
+      <summary>需要买很贵的线吗？</summary>
+      <p>不需要。Kindle 传书只用到普通 USB 2.0 的速度，正规品牌、接头紧、明确支持数据传输就够。Anker、UGREEN、Baseus、PISEN、Cable Matters 等都可以，按预算选。</p>
+    </details>
+    <details>
+      <summary>线插上了，电脑还是没反应？</summary>
+      <p>按顺序排查：换一根明确支持数据的线；换一个 USB 口；解锁 Kindle；确认屏幕出现“USB 驱动器模式”。仍不行再换电脑测试，不要硬掰接口。</p>
+    </details>
+  </section>
+  <div class="next-step">
+    <strong>线选好了？</strong>
+    <span>回主页安装 InkBridge，把微信读书的书送进 Kindle。</span>
+    <a href="./#install">安装步骤 →</a>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>InkBridge · 墨桥 · MIT License</span>
+    <span><a href="./">返回主页</a> · 非官方项目，与 Amazon、Kindle 无隶属关系。</span>
+  </div>
+</footer>
+
+<div id="hover-preview" class="hover-preview" hidden aria-hidden="true"><img alt=""></div>
+<div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="机型大图">
+  <button class="lightbox-close" type="button" aria-label="关闭">×</button>
+  <img alt="">
+  <p></p>
+</div>
+
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.model-link')];
+  const hover = document.getElementById('hover-preview');
+  const hoverImg = hover.querySelector('img');
+  const box = document.getElementById('lightbox');
+  const bigImg = box.querySelector('img');
+  const caption = box.querySelector('p');
+  const closeBtn = box.querySelector('.lightbox-close');
+  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  let hideTimer;
+
+  function showHover(link) {
+    if (!canHover || !box.hidden) return;
+    clearTimeout(hideTimer);
+    hoverImg.src = link.href;
+    hoverImg.alt = link.dataset.title || '';
+    hover.hidden = false;
+    const rect = link.getBoundingClientRect();
+    const size = Math.min(420, innerWidth * 0.42, innerHeight * 0.7);
+    hover.style.width = size + 'px';
+    let left = rect.right + 14;
+    if (left + size + 16 > innerWidth) left = rect.left - size - 14;
+    const top = Math.min(Math.max(12, rect.top + rect.height / 2 - size / 2), innerHeight - size - 12);
+    hover.style.left = Math.max(12, left) + 'px';
+    hover.style.top = top + 'px';
+  }
+
+  function hideHover() {
+    hideTimer = setTimeout(() => { hover.hidden = true; }, 100);
+  }
+
+  function openBox(link) {
+    bigImg.src = link.href;
+    bigImg.alt = link.dataset.title || '';
+    caption.textContent = link.dataset.title || '';
+    box.hidden = false;
+    hover.hidden = true;
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+
+  function closeBox() {
+    box.hidden = true;
+    bigImg.removeAttribute('src');
+    document.body.style.overflow = '';
+  }
+
+  links.forEach((link) => {
+    link.addEventListener('mouseenter', () => showHover(link));
+    link.addEventListener('mouseleave', hideHover);
+    link.addEventListener('focus', () => showHover(link));
+    link.addEventListener('blur', hideHover);
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      openBox(link);
+    });
+  });
+
+  hover.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+  hover.addEventListener('mouseleave', hideHover);
+  closeBtn.addEventListener('click', closeBox);
+  box.addEventListener('click', (event) => { if (event.target === box) closeBox(); });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !box.hidden) closeBox();
+  });
+})();
+</script>
+
+</body>
+</html>

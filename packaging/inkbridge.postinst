@@ -1,0 +1,38 @@
+#!/bin/sh
+# Remove retired launchers, then refresh desktop/icon caches.
+set -e
+
+# The single GUI binary is now named inkbridge. Only the old -gui name and
+# Python-era launchers are retired; never delete the current system binary.
+rm -f /usr/bin/inkbridge-gui /usr/lib/inkbridge/inkbridge-gui
+
+# A user may keep an unrelated command with the same generic name in
+# ~/.local/bin. Only remove a wrapper that points at InkBridge's retired
+# launchers, never a file merely named inkbridge/kws.
+remove_retired_wrapper() {
+  wrapper="$1"
+  [ -f "$wrapper" ] || return 0
+  # Match both the Python-era *.sh launchers and the retired -gui wrapper.
+  if grep -Eq 'InkBridge/inkbridge-gui|InkBridge/inkbridge\.|InkBridge/kws|kindle-weread-sync/inkbridge-gui|kindle-weread-sync/kws' "$wrapper" 2>/dev/null; then
+    rm -f "$wrapper"
+  fi
+}
+
+for home in /home/* /Users/* /root; do
+  [ -d "$home" ] || continue
+  remove_retired_wrapper "$home/.local/bin/inkbridge-gui"
+  remove_retired_wrapper "$home/.local/bin/kws"
+  for app in "$home/.local/share/InkBridge" "$home/.local/share/kindle-weread-sync"; do
+    [ -d "$app" ] || continue
+    # Keep the current inkbridge binary; delete only retired names.
+    find "$app" -maxdepth 1 -type f \( -name 'inkbridge.*' -o -name 'kws.*' -o -name 'inkbridge-gui' \) -delete 2>/dev/null || true
+  done
+done
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+fi
+exit 0

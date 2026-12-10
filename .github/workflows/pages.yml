@@ -1,0 +1,67 @@
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "install.sh"
+      - "install.ps1"
+      - "install.cmd"
+      - "site/**"
+      - "docs/images/readme-*.png"
+      - "docs/images/kindle-usb-mode-zh.png"
+      - "docs/images/reward-wechat-qr.png"
+      - "docs/images/kindle-photo-*"
+      - "docs/images/usb-c-port.svg"
+      - "docs/images/micro-usb-port.svg"
+      - "assets/inkbridge.png"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build site
+        run: |
+          mkdir -p _site/images
+          cp install.sh install.ps1 install.cmd _site/
+          cp site/index.html _site/index.html
+          cp site/cables.html _site/cables.html
+          cp site/guide.html _site/guide.html
+          cp assets/inkbridge.png _site/icon.png
+          cp docs/images/readme-hero.png \
+             docs/images/readme-search.png \
+             docs/images/readme-detail.png \
+             docs/images/readme-guide.png \
+             docs/images/readme-usb.png \
+             docs/images/readme-confirm.png \
+             docs/images/readme-badges.png \
+             docs/images/kindle-usb-mode-zh.png \
+             docs/images/reward-wechat-qr.png \
+             docs/images/kindle-photo-* \
+             docs/images/usb-c-port.svg \
+             docs/images/micro-usb-port.svg \
+             _site/images/
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

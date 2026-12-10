@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使用指南：从一根数据线到第一本书 · InkBridge</title>
+<meta name="description" content="InkBridge 完整使用指南：安装、连接 Kindle、扫码登录、下载转换、笔记与阅读进度写回、Send to Kindle 云端投送、删除与托盘设置。">
+<link rel="canonical" href="https://robinhoo1973.github.io/InkBridge/guide.html">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ec;
+    --surface: #fffdf8;
+    --text: #1b1b19;
+    --muted: #62625b;
+    --line: #ddd7ca;
+    --accent: #2f6f5e;
+    --accent-strong: #24584a;
+    --accent-soft: #e5efe9;
+    --ink: #0b1220;
+    --code-bg: #121a2a;
+    --code-text: #e8eef7;
+    --radius: 18px;
+    --shadow: 0 24px 60px rgba(30, 38, 32, .14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e131a;
+      --surface: #151c25;
+      --text: #eef1f4;
+      --muted: #a6adb6;
+      --line: #29313d;
+      --accent: #79b8a3;
+      --accent-strong: #9fd0bf;
+      --accent-soft: #1b2a25;
+      --ink: #070b11;
+      --code-bg: #070b11;
+      --code-text: #e8eef7;
+      --shadow: 0 24px 60px rgba(0, 0, 0, .45);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-strong); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .wrap { width: min(980px, calc(100% - 40px)); margin: 0 auto; }
+
+  header.nav {
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .brand span { color: var(--muted); font-weight: 500; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+  .hero { padding: 64px 0 22px; max-width: 760px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-strong); font-weight: 700; }
+  .eyebrow::before { content: ""; width: 26px; height: 2px; background: var(--accent); }
+  h1 { font-size: clamp(38px, 6vw, 62px); line-height: 1.06; letter-spacing: -.035em; margin: 16px 0 18px; }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 22px; }
+  .hero-meta { font-size: 13px; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 15px; }
+  .btn:hover { text-decoration: none; border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 26px 0 8px; padding: 0; list-style: none; }
+  .toc a { display: inline-flex; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); text-decoration: none; }
+
+  section { padding: 42px 0; border-top: 1px solid var(--line); }
+  section:first-of-type { border-top: 0; }
+  .section-head { max-width: 720px; margin-bottom: 24px; }
+  h2 { font-size: clamp(25px, 3.4vw, 36px); line-height: 1.2; letter-spacing: -.025em; margin: 0 0 10px; }
+  h3 { font-size: 19px; margin: 26px 0 8px; }
+  .section-head p, .section-intro { margin: 0; color: var(--muted); }
+  p { color: var(--muted); }
+  .step-label { display: inline-block; margin-bottom: 8px; font: 700 12px/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .1em; color: var(--accent-strong); }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .checklist { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  .checklist li { position: relative; padding-left: 24px; color: var(--muted); }
+  .checklist li::before { content: ""; position: absolute; left: 0; top: .6em; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+  .note { margin: 18px 0 0; padding: 14px 16px; border-left: 3px solid var(--accent); background: var(--surface); color: var(--muted); font-size: 14px; }
+  .warn { border-left-color: #c2410c; }
+  .note strong { color: var(--text); }
+
+  pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; background: var(--code-bg); color: var(--code-text); font-size: 13.5px; line-height: 1.7; }
+
+  figure { margin: 22px 0 0; }
+  .frame { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+  .frame img { width: 100%; height: auto; }
+  .frame.screen img { aspect-ratio: 1180 / 760; object-fit: contain; }
+  .frame.portrait { max-width: 320px; margin: 0 auto; }
+  .frame.medium { max-width: 560px; margin: 0 auto; }
+  .frame.badge { max-width: 402px; margin: 0 auto; }
+  figure figcaption { margin-top: 9px; font-size: 12.5px; color: var(--muted); text-align: center; }
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+  .duo figure { margin-top: 0; }
+  .narrow { max-width: 420px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--text); font-weight: 600; }
+  td { color: var(--muted); }
+
+  details { border-top: 1px solid var(--line); padding: 16px 0; }
+  details:last-child { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 9px 0 0; font-size: 14.5px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+
+  @media (max-width: 720px) {
+    .nav-links { display: none; }
+    .duo { grid-template-columns: 1fr; }
+    .hero { padding-top: 44px; }
+    section { padding: 34px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="./"><img src="icon.png" alt="">InkBridge <span>墨桥</span></a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#before">准备</a>
+      <a href="#connect">连接</a>
+      <a href="#login">登录</a>
+      <a href="#download">下载</a>
+      <a href="#notes">笔记</a>
+      <a href="#cloud">云端</a>
+      <a href="#faq">常见问题</a>
+      <a href="https://github.com/robinhoo1973/InkBridge">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="eyebrow">使用指南</div>
+    <h1>从一根数据线，<br>到第一本书。</h1>
+    <p class="lead">这份指南按真实使用顺序展开：装好 InkBridge、连上 Kindle、扫码登录、下载第一本书，再把笔记和阅读进度接回微信读书。每一步都写清成功标志和常见卡点。</p>
+    <p class="hero-meta">适用于 InkBridge 0.1.0 · Windows / macOS / Linux</p>
+    <div class="actions">
+      <a class="btn primary" href="#before">从头开始</a>
+      <a class="btn" href="index.html#install">直接安装</a>
+    </div>
+    <ul class="toc" aria-label="指南目录">
+      <li><a href="#before">开始前</a></li>
+      <li><a href="#install">安装</a></li>
+      <li><a href="#connect">连接 Kindle</a></li>
+      <li><a href="#login">登录</a></li>
+      <li><a href="#download">下载第一本</a></li>
+      <li><a href="#notes">笔记与进度</a></li>
+      <li><a href="#cloud">Send to Kindle</a></li>
+      <li><a href="#manage">更新与删除</a></li>
+      <li><a href="#tray">托盘与后台</a></li>
+      <li><a href="#faq">常见问题</a></li>
+    </ul>
+  </section>
+
+  <section id="before">
+    <div class="section-head">
+      <span class="step-label">STEP 00</span>
+      <h2>开始前，先确认四件事</h2>
+      <p>InkBridge 是电脑端工具。Kindle 端不用装 App，也不用刷机；所有转换和写入都在电脑上完成。</p>
+    </div>
+    <ul class="checklist">
+      <li><strong>一台电脑</strong>：Windows、macOS 或 Linux，能运行安装脚本。</li>
+      <li><strong>一根数据线</strong>：必须支持数据传输。只能充电的线不会让电脑出现 Kindle 磁盘。</li>
+      <li><strong>一台 Kindle</strong>：能进入“USB 驱动器模式”，并被电脑识别为磁盘。</li>
+      <li><strong>微信读书账号</strong>：首次启动用手机扫码登录。走 Send to Kindle 还需要可用的 Amazon 账号。</li>
+    </ul>
+    <p class="note">只支持你账号内已授权的内容。微信读书接口为非官方接口，请仅用于个人阅读，不要传播或售卖下载的文件。</p>
+  </section>
+
+  <section id="install">
+    <div class="section-head">
+      <span class="step-label">STEP 01</span>
+      <h2>安装 InkBridge</h2>
+      <p>安装器会读取本仓库最新 Release，按系统选择对应安装包，并用 SHA256SUMS 校验。</p>
+    </div>
+    <h3>Linux / macOS</h3>
+    <pre><code>curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | bash</code></pre>
+    <h3>Windows PowerShell</h3>
+    <pre><code>irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex</code></pre>
+    <p>安装完成后运行 <code>inkbridge</code>。首次启动会自动生成微信读书登录二维码。</p>
+    <p class="note">也可以直接到 <a href="https://github.com/robinhoo1973/InkBridge/releases">Releases</a> 下载 deb、rpm、pkg、dmg 或 setup。安装包与安装脚本都来自本仓库。</p>
+  </section>
+
+  <section id="connect">
+    <div class="section-head">
+      <span class="step-label">STEP 02</span>
+      <h2>连上 Kindle：认数据线，不认充电线</h2>
+      <p>这是最容易卡住的一步。电脑没有出现 Kindle 磁盘，通常不是设备坏了，而是线只能供电。</p>
+    </div>
+    <div class="duo">
+      <figure>
+        <div class="frame portrait"><img src="images/kindle-usb-mode-zh.png" alt="Kindle 屏幕显示 USB 驱动器模式" loading="eager"></div>
+        <figcaption>Kindle 屏幕出现“USB 驱动器模式”，才说明电脑已把它识别为磁盘。</figcaption>
+      </figure>
+      <div>
+        <ul class="checklist">
+          <li>解锁 Kindle，用支持数据传输的 USB 线连接电脑。</li>
+          <li>确认 Kindle 屏幕出现“USB 驱动器模式 / USB Drive Mode”。</li>
+          <li>确认电脑文件管理器出现 Kindle 磁盘。</li>
+          <li>打开 InkBridge，标题栏的 Kindle 图标变为绿色 ✓。</li>
+        </ul>
+        <p class="note warn"><strong>没有磁盘怎么办：</strong>先换线，再换 USB 口。确认线材明确标注“数据/传输”，不要用纯充电线或纯充电集线器。</p>
+        <p class="note">分不清 USB-C 和 Micro-USB？<a href="cables.html">查看接口识别与选购指南</a>。</p>
+      </div>
+    </div>
+    <figure>
+      <div class="frame medium"><img src="images/readme-usb.png" alt="InkBridge Kindle USB 设备概况" loading="lazy"></div>
+      <figcaption>应用内能看到容量、微信读书文档和其他文档数量，才表示已经进入 USB 读写模式。</figcaption>
+    </figure>
+  </section>
+
+  <section id="login">
+    <div class="section-head">
+      <span class="step-label">STEP 03</span>
+      <h2>扫码登录微信读书</h2>
+      <p>首次启动会弹出微信读书二维码。用手机微信扫码确认即可，不需要在 InkBridge 里输入密码。</p>
+    </div>
+    <ul class="checklist">
+      <li>登录态保存在本机，之后启动通常不用重复扫码。</li>
+      <li>点击标题栏左侧的微信读书头像，可以查看登录状态、本地已下载数量和笔记缓存。</li>
+      <li>同一个面板里可以切换账号或退出登录。</li>
+    </ul>
+    <p class="note">二维码由本机生成。你的账号、Cookie 与登录 Token 只保存在本机，不会写入项目代码或上传到第三方。</p>
+  </section>
+
+  <section id="download">
+    <div class="section-head">
+      <span class="step-label">STEP 04</span>
+      <h2>下载第一本书</h2>
+      <p>在书架找到书名，点封面右上角的下载按钮。下载、转换、写入 Kindle 会自动排队完成。</p>
+    </div>
+    <figure>
+      <div class="frame screen"><img src="images/readme-hero.png" alt="InkBridge 书架与下载角标" loading="lazy"></div>
+      <figcaption>封面右上角是下载与同步状态，右下角是投送方式；底部队列可以看进度或取消。</figcaption>
+    </figure>
+    <h3>角标怎么读</h3>
+    <div class="duo">
+      <figure>
+        <div class="frame badge"><img src="images/readme-badges.png" alt="InkBridge 封面角标图例" loading="lazy"></div>
+        <figcaption>右上角下载状态，右下角投送方式。</figcaption>
+      </figure>
+      <div>
+        <table>
+          <tr><th>标记</th><th>含义</th></tr>
+          <tr><td>↓</td><td>未下载，点击开始下载</td></tr>
+          <tr><td>红色 ×</td><td>下载中，点击可取消</td></tr>
+          <tr><td>蓝色圆点</td><td>有新内容可更新</td></tr>
+          <tr><td>橙色圆点</td><td>正在同步笔记或进度</td></tr>
+          <tr><td>红色圆点</td><td>同步部分失败，可重试</td></tr>
+          <tr><td>云朵 / USB</td><td>云端投送 / USB 线缆传输</td></tr>
+        </table>
+      </div>
+    </div>
+    <p class="note">第一次下载会先抓取 EPUB，再在本地转换成 Kindle 原生 KF8 / AZW3。书越大、图片越多，转换时间越长；进度和取消都在底部下载队列里。</p>
+  </section>
+
+  <section id="notes">
+    <div class="section-head">
+      <span class="step-label">STEP 05</span>
+      <h2>笔记与阅读进度</h2>
+      <p>书末会追加只读的《我的笔记 / 书友公开内容》，目录可跳转；Kindle 上新增的划线也能在确认后写回微信读书。</p>
+    </div>
+    <div class="duo">
+      <figure>
+        <div class="frame screen"><img src="images/readme-detail.png" alt="InkBridge 书籍详情与操作" loading="lazy"></div>
+        <figcaption>详情页只显示当前可用的操作：下载、同步、删除或取消。</figcaption>
+      </figure>
+      <div>
+        <ul class="checklist">
+          <li>点封面打开详情页，查看简介、阅读进度、推荐值和书友内容。</li>
+          <li>工具栏“笔记同步”会检查整个书架，只处理已下载且需要更新的书。</li>
+          <li>USB 连接时，同时读取 Kindle 的 <code>My Clippings.txt</code>。</li>
+          <li>删除自己的笔记时可选择“仅本地”或“本地和云端都删除”；仅本地不会改动微信读书。</li>
+          <li>如果云端笔记在本地删除后被修改，同步会提示保留云端修改或仍删除云端。</li>
+          <li>修改 Kindle 批注后再同步，会更新同一条云端批注，不会新增重复批注。</li>
+          <li>阅读进度写回前会显示目标位置和云端进度，确认后才执行。</li>
+        </ul>
+        <p class="note warn"><strong>进度只增不减：</strong>微信读书没有公开的重置接口。写回前请看清目标位置；误写最远进度后，只能在微信读书 App 的阅读记录中删除该书再重新同步。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="cloud">
+    <div class="section-head">
+      <span class="step-label">STEP 06</span>
+      <h2>Send to Kindle：不插线也能投送</h2>
+      <p>不想连 USB 时，可以让亚马逊把书推到 Kindle 云端，再由设备同步下来。适合在 Kindle 上继续读别的书、或电脑不在身边时使用。</p>
+    </div>
+    <ul class="checklist">
+      <li>打开“应用设置 → Kindle 云端”，连接 Amazon 账号，授权一次浏览器 OAuth。</li>
+      <li>选择要接收书籍的 Kindle 设备。</li>
+      <li>下载完成后，InkBridge 会把 EPUB 投送到 Send to Kindle；由亚马逊入库并同步到设备。</li>
+      <li>云端投送的书会带云朵角标；USB 写入的书带 USB 角标。</li>
+    </ul>
+    <p class="note">USB 路径生成 AZW3，封面、目录、插图和脚注由本机直接写入；Send to Kindle 走亚马逊 EPUB 通道，版式以亚马逊转换结果为准。USB 连接时，InkBridge 会做去重，避免同一本书出现两份。</p>
+    <p class="note warn">Amazon 账号授权只在浏览器完成，InkBridge 不保存 Amazon 密码、验证码或 Cookie。云端投送需要有效的 Send to Kindle 服务；不同地区的账号可用性可能不同。</p>
+  </section>
+
+  <section id="manage">
+    <div class="section-head">
+      <span class="step-label">STEP 07</span>
+      <h2>更新、覆盖与删除</h2>
+      <p>书架状态会直接标在封面上。需要改变文件时，先看清确认框里的后果。</p>
+    </div>
+    <div class="duo">
+      <figure>
+        <div class="frame screen"><img src="images/readme-confirm.png" alt="InkBridge 删除确认框" loading="lazy"></div>
+        <figcaption>删除前会写清将移除哪些文件，默认不替你做决定。</figcaption>
+      </figure>
+      <div>
+        <ul class="checklist">
+          <li><strong>有更新：</strong>蓝点表示云端或本地内容有变化，可重新下载。</li>
+          <li><strong>覆盖：</strong>同名书重新下载时，会先确认是否覆盖 Kindle 上的旧文件。</li>
+          <li><strong>删除：</strong>同时移除 Kindle 上的 AZW3、本地副本和 <code>.sdr</code> 阅读进度。</li>
+          <li><strong>取消：</strong>确认框默认不执行，点取消不会改动任何文件。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="tray">
+    <div class="section-head">
+      <span class="step-label">STEP 08</span>
+      <h2>关掉窗口，任务继续跑</h2>
+      <p>关闭主窗口后，InkBridge 会留在系统托盘，继续下载、转换、USB 轮询和同步。点击托盘图标可以重新打开窗口。</p>
+    </div>
+    <table>
+      <tr><th>托盘菜单</th><th>作用</th></tr>
+      <tr><td>显示窗口</td><td>把主窗口恢复到前台</td></tr>
+      <tr><td>使用引导</td><td>重播 13 步新手引导</td></tr>
+      <tr><td>应用设置 → 切换主题</td><td>深色 / 浅色即时切换</td></tr>
+      <tr><td>应用设置 → 连接提示音</td><td>开关设备连接提示音</td></tr>
+      <tr><td>应用设置 → 开机自启动</td><td>登录系统时自动启动</td></tr>
+      <tr><td>应用设置 → Kindle 云端</td><td>管理 Amazon 授权、发送设备和云端投送</td></tr>
+      <tr><td>应用设置 → 状态目录</td><td>打开缓存、笔记和账本所在目录</td></tr>
+      <tr><td>关于应用 / 退出应用</td><td>查看版本与运行平台；结束后台任务并退出</td></tr>
+    </table>
+    <p class="note">第一次打开会自动开始 13 步引导，目标元素会闪烁、放大，旁边的说明卡解释每个图标。可以随时跳过，也可以从工具栏或托盘菜单重播。</p>
+  </section>
+
+  <section id="faq">
+    <div class="section-head">
+      <h2>常见问题</h2>
+    </div>
+    <details>
+      <summary>需要刷机或越狱吗？</summary>
+      <p>不需要。Kindle 端不用安装任何 App，也不修改系统。InkBridge 只通过 USB 写入书籍文件，或走亚马逊官方的 Send to Kindle。</p>
+    </details>
+    <details>
+      <summary>Kindle 没有出现磁盘怎么办？</summary>
+      <p>最常见原因是用了充电线。换一根明确支持数据传输的 USB 线，确认 Kindle 屏幕出现“USB 驱动器模式”；仍不行就换 USB 口或电脑。接口和线材识别见 <a href="cables.html">数据线指南</a>。</p>
+    </details>
+    <details>
+      <summary>登录二维码打不开或过期？</summary>
+      <p>确认电脑能访问 <code>weread.qq.com</code>。关闭二维码后重新打开应用，或点微信读书头像重新登录。登录态只保存在本机。</p>
+    </details>
+    <details>
+      <summary>下载停在“待转换”怎么办？</summary>
+      <p>先看底部下载队列是否有错误提示。大书或图片较多的书转换时间会更长；若队列已结束但状态未更新，再点一次下载会重新触发转换。</p>
+    </details>
+    <details>
+      <summary>笔记会上传到别处吗？</summary>
+      <p>不会。笔记和阅读进度只在你确认后写回微信读书或 Kindle。下载书内第三方图片时不携带微信读书 Cookie；只有 <code>weread.qq.com</code> 使用登录态。</p>
+    </details>
+    <details>
+      <summary>PDF、漫画和复杂版式支持吗？</summary>
+      <p>微信读书 PDF 暂不支持下载；复杂版式和漫画的还原度不保证。当前重点是把普通文字书、目录、脚注和笔记做好。</p>
+    </details>
+    <details>
+      <summary>换电脑后要重新登录吗？</summary>
+      <p>需要。登录态和缓存保存在本机状态目录，不跟随安装包迁移。换电脑后重新扫码即可；已下载的书可以重新下载。</p>
+    </details>
+  </section>
+
+  <section id="privacy">
+    <div class="section-head">
+      <h2>隐私与边界</h2>
+      <p>工具在本地运行，账号和内容只用于你自己的同步。</p>
+    </div>
+    <ul class="checklist">
+      <li>二维码由本机生成，不写入微信读书密码；账号、Cookie 与登录 Token 只保存在本机。</li>
+      <li>笔记上传、阅读进度写回、覆盖云端副本、删除 Kindle 文件都会二次确认。</li>
+      <li>只有 <code>weread.qq.com</code> 使用登录态；下载第三方图片时不携带微信读书 Cookie。</li>
+      <li>微信读书接口为非官方接口，可能违反服务条款并存在账号风控风险，请仅用于个人已授权内容。</li>
+    </ul>
+    <p class="actions"><a class="btn" href="index.html#privacy">查看完整隐私说明</a><a class="btn primary" href="index.html#install">安装 InkBridge</a></p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>InkBridge · 墨桥 · MIT License</span>
+    <span><a href="./">返回首页</a> · 非官方项目，与腾讯、微信读书、Amazon、Kindle 无隶属关系。</span>
+  </div>
+</footer>
+
+</body>
+</html>

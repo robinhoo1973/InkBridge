@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkBridge · 把微信读书的书搬进 Kindle</title>
+<meta name="description" content="亚马逊中国区 Kindle 书店停运后，InkBridge 把微信读书的中文书、划线和笔记送回 Kindle。开源、跨平台，不刷机、不装 App。">
+<meta property="og:title" content="InkBridge · 让 Kindle 继续读微信读书">
+<meta property="og:description" content="亚马逊中国区 Kindle 书店停运后，把微信读书的书与笔记接回 Kindle。开源、跨平台、单文件。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://robinhoo1973.github.io/InkBridge/images/readme-hero.png">
+<link rel="canonical" href="https://robinhoo1973.github.io/InkBridge/">
+<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e131a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ec;
+    --surface: #fffdf8;
+    --text: #1b1b19;
+    --muted: #62625b;
+    --line: #ddd7ca;
+    --accent: #2f6f5e;
+    --accent-strong: #24584a;
+    --accent-soft: #e5efe9;
+    --ink: #0b1220;
+    --code-bg: #121a2a;
+    --code-text: #e8eef7;
+    --radius: 18px;
+    --shadow: 0 24px 60px rgba(30, 38, 32, .14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e131a;
+      --surface: #151c25;
+      --text: #eef1f4;
+      --muted: #a6adb6;
+      --line: #29313d;
+      --accent: #79b8a3;
+      --accent-strong: #9fd0bf;
+      --accent-soft: #1b2a25;
+      --ink: #070b11;
+      --code-bg: #070b11;
+      --code-text: #e8eef7;
+      --shadow: 0 24px 60px rgba(0, 0, 0, .45);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-strong); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  .wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+
+  header.nav {
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(14px);
+    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav-inner {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 24px; padding: 14px 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .brand span { color: var(--muted); font-weight: 500; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+  .hero { display: grid; grid-template-columns: 1.04fr .96fr; gap: 52px; align-items: center; padding: 72px 0 56px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-strong); font-weight: 700; }
+  .eyebrow::before { content: ""; width: 26px; height: 2px; background: var(--accent); }
+  h1 { font-size: clamp(38px, 5.6vw, 60px); line-height: 1.06; letter-spacing: -.035em; margin: 18px 0 20px; }
+  .lead { font-size: 19px; color: var(--muted); margin: 0 0 28px; max-width: 34em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 15px; }
+  .btn:hover { text-decoration: none; border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .meta { margin: 18px 0 0; font-size: 13px; color: var(--muted); }
+  .shot { margin: 0; }
+  .shot img { border-radius: var(--radius); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .shot figcaption { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: center; }
+
+  .strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin: 8px 0 40px; }
+  .strip div { background: var(--surface); padding: 24px; }
+  .strip strong { display: block; font-size: 26px; letter-spacing: -.02em; }
+  .strip span { font-size: 13px; color: var(--muted); }
+
+  section { padding: 64px 0; }
+  .section-head { max-width: 720px; margin-bottom: 34px; }
+  h2 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.15; letter-spacing: -.025em; margin: 0 0 14px; }
+  .section-head p { margin: 0; color: var(--muted); font-size: 17px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+  .card .num { font: 700 12px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--accent-strong); letter-spacing: .08em; }
+  .card h3 { font-size: 18px; margin: 14px 0 8px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+  .shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+  .shots figure { margin: 0; display: flex; flex-direction: column; }
+  .shots img { width: 100%; aspect-ratio: 1180 / 760; object-fit: contain; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
+  .shots figcaption { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .shots .wide { grid-column: 1 / -1; }
+  .section-link { margin: 22px 0 0; font-size: 15px; font-weight: 600; }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; counter-reset: step; }
+  .step { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+  .step::before { counter-increment: step; content: "0" counter(step); display: block; font: 700 13px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--accent-strong); }
+  .step h3 { margin: 14px 0 8px; font-size: 18px; }
+  .step p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+  .usb-note { display: grid; grid-template-columns: 180px 1fr; gap: 22px; align-items: center; margin-top: 26px; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .usb-note img { border-radius: 10px; border: 1px solid var(--line); }
+  .usb-note p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .usb-note strong { color: var(--text); }
+
+  .install { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; }
+  .install h3 { font-size: 16px; margin: 26px 0 10px; }
+  .install h3:first-child { margin-top: 0; }
+  pre { margin: 0; padding: 16px 18px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; background: var(--code-bg); color: var(--code-text); font-size: 13.5px; line-height: 1.7; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .install p { color: var(--muted); font-size: 14px; }
+  .install .links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 20px; font-size: 14px; }
+
+  .support { margin: 8px 0 56px; padding: 26px 0 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); }
+  .support h2 { font-size: 20px; margin: 0 0 8px; }
+  .support p { color: var(--muted); max-width: 46em; font-size: 14px; margin: 0; }
+  .support-grid { display: grid; grid-template-columns: 140px 1fr; gap: 36px; align-items: center; }
+  .support-qr { grid-column: 1; grid-row: 1; margin: 0; text-align: center; }
+  .support-copy { grid-column: 2; grid-row: 1; }
+  .support-qr img { width: 130px; height: 130px; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+  .support-qr figcaption { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .support-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .support-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); font-size: 14px; font-weight: 600; }
+  .support-btn:hover { text-decoration: none; border-color: var(--accent); }
+  .support-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .support-btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+
+  .privacy-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .privacy-list li { position: relative; padding-left: 22px; color: var(--muted); font-size: 15px; }
+  .privacy-list li::before { content: ""; position: absolute; left: 0; top: .55em; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+  details { border-top: 1px solid var(--line); padding: 18px 0; }
+  details:last-child { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 10px 0 0; color: var(--muted); font-size: 14.5px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; gap: 34px; padding-top: 48px; }
+    .grid, .steps { grid-template-columns: 1fr 1fr; }
+    .shots { grid-template-columns: 1fr; }
+    .shots .wide { grid-column: auto; }
+    .nav-links { display: none; }
+    .support { padding-top: 24px; }
+    .support-grid { grid-template-columns: 1fr; gap: 18px; }
+    .support-copy { grid-column: 1; grid-row: 1; }
+    .support-qr { grid-column: 1; grid-row: 2; justify-self: start; text-align: left; }
+    .support-qr img { width: 120px; height: 120px; }
+  }
+  @media (max-width: 620px) {
+    .grid, .steps, .strip { grid-template-columns: 1fr; }
+    .strip { gap: 1px; }
+    section { padding: 48px 0; }
+    .usb-note { grid-template-columns: 1fr; }
+    .usb-note img { width: 160px; }
+    .lead { font-size: 17px; }
+    .install { padding: 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><img src="icon.png" alt="">InkBridge <span>墨桥</span></a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#why">功能</a>
+      <a href="#how">使用</a>
+      <a href="guide.html">使用指南</a>
+      <a href="#install">安装</a>
+      <a href="#privacy">隐私</a>
+      <a href="https://github.com/robinhoo1973/InkBridge">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">开源 · Windows / macOS / Linux</div>
+        <h1>Kindle 书店停了，<br>还能读微信读书。</h1>
+        <p class="lead">亚马逊中国区 Kindle 书店停运，不等于设备退休。InkBridge 把微信读书的书、划线和阅读进度送回 Kindle：不刷机，不装 App，电脑上点一下，墨水屏继续读。</p>
+        <div class="actions">
+          <a class="btn primary" href="#install">安装 InkBridge</a>
+          <a class="btn" href="guide.html">查看使用指南</a>
+        </div>
+        <p class="meta">当前版本 0.1.0 · MIT License · <a href="https://github.com/robinhoo1973/InkBridge">GitHub</a> · 非官方项目</p>
+      </div>
+      <figure class="shot">
+        <img src="images/readme-hero.png" alt="InkBridge 书架界面：封面网格、微信读书与 Kindle 状态" loading="eager">
+        <figcaption>封面书架：下载、同步和 Kindle 状态一屏可见</figcaption>
+      </figure>
+    </section>
+
+    <div class="strip" aria-label="项目概况">
+      <div><strong>1 个</strong><span>可执行文件，装完即用</span></div>
+      <div><strong>3 个</strong><span>桌面平台，同一套体验</span></div>
+      <div><strong>0 个</strong><span>Kindle 端插件或刷机</span></div>
+    </div>
+
+    <section id="why">
+      <div class="section-head">
+        <h2>为什么做 InkBridge</h2>
+        <p>2023 年亚马逊中国区 Kindle 书店停运，很多人的中文书和笔记留在了微信读书。InkBridge 不是另一个阅读器，而是一座桥：把微信读书的书转换成 Kindle 原生格式，再把两边的笔记和进度接起来。不刷机、不装 App，让闲置的 Kindle 回到手边。</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <div class="num">01</div>
+          <h3>把书源接回来</h3>
+          <p>微信读书书架直连。USB 路径生成 Kindle 原生 KF8 / AZW3；Send to Kindle 投送 EPUB 后由亚马逊入库。封面、目录、插图和脚注都在，不是把网页塞进文件夹。</p>
+        </article>
+        <article class="card">
+          <div class="num">02</div>
+          <h3>笔记不再困在手机里</h3>
+          <p>微信读书的划线和笔记整理成书末附录；Kindle 上新增的划线，可以在确认后写回微信读书。</p>
+        </article>
+        <article class="card">
+          <div class="num">03</div>
+          <h3>阅读进度接着走</h3>
+          <p>Kindle 进度写回微信读书前，会先显示目标位置和云端进度，确认后才写回，只增不减。</p>
+        </article>
+        <article class="card">
+          <div class="num">04</div>
+          <h3>书架状态一眼就懂</h3>
+          <p>没下载、转换中、有更新、出错，封面角标直接标出来，不用逐本点开猜。</p>
+        </article>
+        <article class="card">
+          <div class="num">05</div>
+          <h3>电脑后台处理，不卡界面</h3>
+          <p>下载、转换、投送排队执行，进度和取消都在手边；关闭窗口后留在系统托盘继续跑。</p>
+        </article>
+        <article class="card">
+          <div class="num">06</div>
+          <h3>敏感操作先确认</h3>
+          <p>删除、覆盖、上传和进度写回都会写清后果再请你确认，默认不替你做决定。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="screens">
+      <div class="section-head">
+        <h2>界面一览</h2>
+        <p>每一屏只回答一个问题：现在能做什么，做完会怎样。少解释，直接给下一步。</p>
+      </div>
+      <div class="shots">
+        <figure>
+          <img src="images/readme-search.png" alt="InkBridge 搜索书架" loading="lazy">
+          <figcaption>按书名或作者即时过滤；封面下方的热、友、我分别对应热门划线、书友想法和我的笔记。</figcaption>
+        </figure>
+        <figure>
+          <img src="images/readme-detail.png" alt="InkBridge 书籍详情" loading="lazy">
+          <figcaption>右侧展开封面、作者、阅读进度、简介和书友内容；顶部只显示当前可用的操作。</figcaption>
+        </figure>
+        <figure>
+          <img src="images/readme-guide.png" alt="InkBridge 新手引导" loading="lazy">
+          <figcaption>第一次打开自动开始 13 步引导，目标元素闪烁、放大，旁边的说明卡解释每个图标和状态。</figcaption>
+        </figure>
+        <figure>
+          <img src="images/readme-usb.png" alt="InkBridge USB 设备概况" loading="lazy">
+          <figcaption>能看到 Kindle 容量、微信读书文档和其他文档数量，才说明电脑已经能读写 Kindle。</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="how">
+      <div class="section-head">
+        <h2>装好之后，三步开读</h2>
+        <p>不用刷机，不用在 Kindle 上装任何东西。第一次连接、登录和下载都在电脑上完成。</p>
+      </div>
+      <div class="steps">
+        <article class="step">
+          <h3>连上 Kindle</h3>
+          <p>用支持数据传输的 USB 线连接。Kindle 屏幕出现“USB 驱动器模式”，电脑出现 Kindle 磁盘，才算成功。充电线不行。</p>
+        </article>
+        <article class="step">
+          <h3>扫码登录</h3>
+          <p>首次启动弹出微信读书二维码，手机扫码即可。登录态保存在本机，之后启动不用重复扫码。</p>
+        </article>
+        <article class="step">
+          <h3>点封面下载</h3>
+          <p>点封面右上角的下载按钮，下载、转换完成后自动写入 Kindle。底部下载队列可以看进度或取消。</p>
+        </article>
+      </div>
+      <div class="usb-note">
+        <img src="images/kindle-usb-mode-zh.png" alt="Kindle 屏幕显示 USB 驱动器模式" loading="lazy">
+        <p><strong>最容易卡住的一步：</strong>接口不对插不上，充电线又只能供电。Kindle 屏幕出现“USB 驱动器模式”、电脑出现 Kindle 磁盘，才算连好。<a href="cables.html">先认接口，再选线 →</a></p>
+      </div>
+      <p class="section-link"><a href="guide.html">查看完整使用指南 →</a></p>
+    </section>
+
+    <section id="install">
+      <div class="section-head">
+        <h2>安装</h2>
+        <p>一条命令安装。安装器只从本仓库 Release 下载，并校验 SHA256SUMS；Windows 提供当前用户/全局安装，macOS 提供 pkg，Linux 提供 deb / rpm / tar.gz。</p>
+      </div>
+      <div class="install">
+        <h3>Linux / macOS</h3>
+        <pre><code>curl -fsSL https://robinhoo1973.github.io/InkBridge/install.sh | bash</code></pre>
+
+        <h3>Windows PowerShell</h3>
+        <pre><code>irm https://robinhoo1973.github.io/InkBridge/install.ps1 | iex</code></pre>
+
+        <h3>Windows CMD</h3>
+        <pre><code>curl.exe -fsSL https://robinhoo1973.github.io/InkBridge/install.cmd -o "%TEMP%\inkbridge-install.cmd" &amp;&amp; "%TEMP%\inkbridge-install.cmd"</code></pre>
+
+        <p>安装完成后在任意位置运行 <code>inkbridge</code>。支持 Windows amd64/arm64、Linux amd64/arm64、macOS arm64/amd64。</p>
+        <div class="links">
+          <a href="https://github.com/robinhoo1973/InkBridge/releases">下载发布版</a>
+          <a href="https://github.com/robinhoo1973/InkBridge">查看源码</a>
+          <a href="https://github.com/robinhoo1973/InkBridge/issues">反馈问题</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy">
+      <div class="section-head">
+        <h2>隐私与边界</h2>
+        <p>工具在本地运行，账号和内容只用于你自己的同步。</p>
+      </div>
+      <ul class="privacy-list">
+        <li>登录二维码由本机生成，不写入微信读书密码；你的账号、Cookie 与登录 Token 只保存在本机。</li>
+        <li>笔记上传、阅读进度写回、覆盖云端副本、删除 Kindle 文件都会二次确认。</li>
+        <li>下载书内第三方图片时不携带微信读书 Cookie；只有 <code>weread.qq.com</code> 使用登录态。</li>
+        <li>微信读书接口为非官方接口，可能违反服务条款并存在账号风控风险；请仅用于个人已授权内容。</li>
+        <li>微信读书 PDF 暂不支持下载；复杂版式和漫画不保证；阅读进度只增不减，且无公开重置接口。</li>
+        <li>Kindle 必须以 USB 大容量存储方式出现；MTP-only 设备无法直接写入。</li>
+      </ul>
+    </section>
+
+    <section id="faq">
+      <div class="section-head">
+        <h2>常见问题</h2>
+      </div>
+      <details>
+        <summary>需要刷机或越狱吗？</summary>
+        <p>不需要。Kindle 端不用安装任何 App，也不修改系统。InkBridge 只通过 USB 写入书籍文件，或走亚马逊官方的 Send to Kindle。</p>
+      </details>
+      <details>
+        <summary>为什么 Kindle 没有出现磁盘？</summary>
+        <p>最常见原因是用了充电线。换一根明确支持数据传输的 USB 线，并确认 Kindle 屏幕出现“USB 驱动器模式”。仍不行就换 USB 口或电脑。</p>
+      </details>
+      <details>
+        <summary>支持哪些系统？</summary>
+        <p>Windows amd64/arm64、Linux amd64/arm64、macOS arm64/amd64。安装脚本会自动选择对应版本。</p>
+      </details>
+      <details>
+        <summary>会把我的微信读书账号或笔记上传到别处吗？</summary>
+        <p>不会。二维码在本机生成，笔记和阅读进度只在你确认后写回微信读书或 Kindle。下载第三方图片时不携带微信读书 Cookie。</p>
+      </details>
+      <details>
+        <summary>阅读进度写回后能降回来吗？</summary>
+        <p>不能。微信读书的进度百分比只增不减，也没有公开的重置接口。写回前会显示目标位置和云端进度，请确认后再执行。</p>
+      </details>
+      <details>
+        <summary>PDF 和漫画能同步吗？</summary>
+        <p>微信读书 PDF 暂不支持下载；复杂版式和漫画的还原度不保证。当前重点是把普通文字书、目录、脚注和笔记做好。</p>
+      </details>
+      <details>
+        <summary>数据线怎么选？</summary>
+        <p>先确认 Kindle 是 USB-C 还是 Micro-USB，再选明确写“数据传输”的线。充电线只能供电，电脑不会出现 Kindle 磁盘。</p>
+        <p><a href="cables.html">查看 Kindle 数据线识别与选购</a></p>
+      </details>
+    </section>
+    <section id="support" class="support">
+      <div class="support-grid">
+        <figure class="support-qr">
+          <img src="images/reward-wechat-qr.png" alt="微信赞赏码" loading="lazy">
+          <figcaption>微信扫码赞赏<br>金额随意</figcaption>
+        </figure>
+        <div class="support-copy">
+          <h2>如果它帮你省了时间</h2>
+          <p>InkBridge 是开源项目，代码和安装包免费。赞助完全自愿，用于跨平台测试设备、签名与发布成本，以及持续维护。</p>
+          <div class="support-actions">
+            <a class="support-btn primary" href="https://ifdian.net/a/InkBridge">爱发电</a>
+            <a class="support-btn" href="https://github.com/robinhoo1973/InkBridge">Star GitHub</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>InkBridge · 墨桥 · MIT License</span>
+    <span>非官方项目，与腾讯、微信读书、Amazon、Kindle 无隶属关系。作者 Robin Hoo。</span>
+  </div>
+</footer>
+
+</body>
+</html>
