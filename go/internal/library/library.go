@@ -460,7 +460,7 @@ func AttachNotes(books []*model.Book, clips []*clippings.Clipping, ledger map[st
 			if _, ok := seen[b.BookID+":"+key]; ok {
 				continue
 			}
-			b.NewNotes = append(b.NewNotes, FromClipping(c))
+			b.NewNotes = append(b.NewNotes, fromClipping(c))
 		}
 	}
 }

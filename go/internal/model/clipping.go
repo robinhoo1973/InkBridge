@@ -21,8 +21,8 @@ type Clipping struct {
 	Note        string
 }
 
-// StableKey mirrors the clipping stable key, including the default
-// json.dumps separators and ensure_ascii=False.
+// StableKey is the persisted ledger identity for the clipping. Its payload
+// format is frozen; TestClippingStableKey pins it with golden hashes.
 func (c *Clipping) StableKey() string {
 	payload := "[" + strings.Join([]string{
 		jsonQuote(c.ClipTitle),

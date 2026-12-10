@@ -533,29 +533,6 @@ func (a *App) RefreshNotes(books []*model.Book) {
 	library.AttachNotes(books, clips, a.Ledger)
 }
 
-// KindleNotes returns all My Clippings entries for b, not only the upload
-// pending subset stored in Book.NewNotes.
-func (a *App) KindleNotes(b *model.Book) []*model.Clipping {
-	root := a.RootPath()
-	if root == "" {
-		return nil
-	}
-	clips, err := clippings.ReadFile(a.Paths.ClipFile(root))
-	if err != nil {
-		return nil
-	}
-	var out []*model.Clipping
-	for _, group := range clippings.GroupAndPair(clips) {
-		matched := library.MatchGroupToBook([]*model.Book{b}, group.Title, group.Author)
-		if matched != nil {
-			for _, c := range group.Items {
-				out = append(out, library.FromClipping(c))
-			}
-		}
-	}
-	return out
-}
-
 // downloadNotes pulls the cloud notes for b into the same download directory
 // as the book. It is best-effort: a notes failure must not discard a usable
 // book download.

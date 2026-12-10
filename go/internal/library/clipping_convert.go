@@ -5,12 +5,9 @@ import (
 	"github.com/robinhoo1973/go-kindle/clippings"
 )
 
-// FromClipping converts a parser result into the app domain model at the
+// fromClipping converts a parser result into the app domain model at the
 // library boundary.
-func FromClipping(c *clippings.Clipping) *model.Clipping {
-	if c == nil {
-		return nil
-	}
+func fromClipping(c *clippings.Clipping) *model.Clipping {
 	return &model.Clipping{
 		ClipTitle:   c.ClipTitle,
 		ClipAuthor:  c.ClipAuthor,
