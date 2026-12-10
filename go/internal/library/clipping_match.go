@@ -4,9 +4,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
+	"github.com/robinhoo1973/go-kindle/clippings"
 )
 
 // MatchGroupToBook matches a My Clippings group to a catalog book. It stays

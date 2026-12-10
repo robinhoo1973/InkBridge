@@ -12,8 +12,8 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/cloud"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/InkBridge/go/internal/state"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-state"
 )
 
 type fakeCloudSender struct {

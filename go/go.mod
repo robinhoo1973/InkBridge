@@ -4,8 +4,9 @@ go 1.24.4
 
 require (
 	fyne.io/fyne/v2 v2.8.3
-	github.com/robinhoo1973/go-azw3 v0.1.2
+	github.com/robinhoo1973/go-kindle v0.1.1
 	github.com/robinhoo1973/go-sendtokindle v0.1.1-0.20261205063810-8513dcb2ddd2
+	github.com/robinhoo1973/go-state v0.1.0
 	github.com/robinhoo1973/go-weread v0.2.0
 	golang.org/x/image v0.24.0
 	golang.org/x/net v0.35.0
@@ -45,6 +46,7 @@ require (
 	github.com/nicksnyder/go-i18n/v2 v2.5.1 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/robinhoo1973/go-azw3 v0.1.2 // indirect
 	github.com/rymdport/portal v0.4.2 // indirect
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e // indirect
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect

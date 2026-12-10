@@ -12,7 +12,7 @@ import (
 
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/InkBridge/go/internal/state"
+	"github.com/robinhoo1973/go-state"
 )
 
 // BenchmarkNoteCountsCurrent measures the per-book freshness check used by

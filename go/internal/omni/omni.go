@@ -10,11 +10,11 @@ import (
 
 	we "github.com/robinhoo1973/go-weread"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/clippings"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/notes"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-kindle/clippings"
 )
 
 // LoggedIn reports whether native WeRead credentials are stored.

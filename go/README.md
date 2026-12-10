@@ -6,20 +6,20 @@ is the only user interface.
 ## Current scope
 
 - `internal/weread`: WeRead signing, URL-safe query encoding, MD5 helpers.
-- `internal/clippings`: `My Clippings.txt` parser, note pairing, grouping and
-  stable SHA-1 keys; book matching lives in `internal/library`.
 - `internal/epub`: local EPUB chapter index (OPF, NCX, EPUB3 nav), HTML text
   extraction, text location, notes appendix and atomic packaging.
 - `internal/epubbuild`: WeRead chapter/asset fetching and the EPUB builder;
   no app state, no cloud, no Kindle access.
-- `internal/state`: atomic JSON load/save.
-- `internal/convert`: pure-Go AZW3/KF8 conversion via `go-azw3`, atomic Kindle copy.
+- `internal/convert`: app wrapper for model/state bookkeeping around
+  `go-kindle/convert` (AZW3/KF8 conversion and atomic shelf copy).
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.
 - `internal/notes` + `internal/omni`: local notes export and native `go-weread` upload.
 - `internal/annotations`: read-only WeRead bookmark/review cache, dedupe, Markdown/JSON export.
-- `internal/kindle`: Linux/macOS/Windows partition and mount handling.
-- `internal/kpos`: KRDS sidecar positions, AZW3 text extraction and Kindle
-  position-to-chapter mapping. No app model or WeRead imports.
+- `go-kindle` (`github.com/robinhoo1973/go-kindle`): local Kindle USB
+  partition/mount, KRDS/AZW3 position mapping, `My Clippings.txt` parsing
+  and generic EPUB-to-AZW3 conversion. No WeRead, Amazon or app-model
+  dependencies; book matching stays in `internal/library`.
+- `go-state` (`github.com/robinhoo1973/go-state`): atomic JSON load/save.
 - `internal/service`: UI-independent mount/session/catalog/job workflows,
   including the SQLite transport ledger and USB/cloud delivery gates.
 - `internal/cloud`: Amazon Send to Kindle with a one-time browser

@@ -18,7 +18,7 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/InkBridge/go/internal/state"
+	"github.com/robinhoo1973/go-state"
 )
 
 // CloudSender is the small surface the service needs from Amazon Send to

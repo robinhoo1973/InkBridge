@@ -1,8 +1,8 @@
 package service
 
 import (
-	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-kindle"
 )
 
 // WeReadAPIHelp is shown when WeRead reports that its API/Skill is disabled.

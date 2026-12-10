@@ -16,8 +16,8 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/notes"
-	"github.com/robinhoo1973/InkBridge/go/internal/state"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	"github.com/robinhoo1973/go-state"
 )
 
 func newTestApp(t *testing.T) (*App, string, string) {

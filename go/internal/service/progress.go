@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
-	"github.com/robinhoo1973/InkBridge/go/internal/kpos"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
-	"github.com/robinhoo1973/InkBridge/go/internal/state"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
 	"github.com/robinhoo1973/InkBridge/go/internal/weread"
+	kpos "github.com/robinhoo1973/go-kindle/position"
+	"github.com/robinhoo1973/go-state"
 )
 
 // KindleProgressPlan is the confirmation payload shown before a cloud write.
