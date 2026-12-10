@@ -1,8 +1,7 @@
-package epub
+package epubbuild
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/md5"
@@ -23,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 )
 
 // Source is the subset of a WeRead session needed by the EPUB builder.
@@ -40,11 +41,6 @@ type Source interface {
 type shardContextSource interface {
 	ShardContext(ctx context.Context, bookID string, chapterUID any, psvts, endpoint string, style bool) (string, error)
 }
-
-// GeneratorVersion changes whenever the generated EPUB content must be
-// rebuilt (for example when note markers become footnotes). Cached EPUBs and
-// AZW3 files carrying an older value are treated as stale.
-const GeneratorVersion = 6
 
 // Options controls progress, cancellation, and diagnostics.
 type Options struct {
@@ -178,7 +174,7 @@ func mergeChapterBodies(xhtml, title string) string {
 		return head + "\n<body>\n" + strings.Join(fragments, "\n") + "\n</body>\n</html>"
 	}
 	return `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
-		`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + xmlEscape(title) +
+		`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + epub.EscapeXML(title) +
 		`</title></head><body>` + strings.Join(fragments, "\n") + `</body></html>`
 }
 
@@ -519,7 +515,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 		}
 		manifest = append(manifest, fmt.Sprintf(`<item id="ch%d" href="Text/%s" media-type="application/xhtml+xml"/>`, i+1, name))
 		spine = append(spine, fmt.Sprintf(`<itemref idref="ch%d"/>`, i+1))
-		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="Text/%s">%s</a></li>`, name, xmlEscape(ch.title)))
+		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="Text/%s">%s</a></li>`, name, epub.EscapeXML(ch.title)))
 	}
 	for _, item := range builder.files {
 		href, data, mediaType := item[0].(string), item[1].([]byte), item[2].(string)
@@ -562,9 +558,9 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 	opf := `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
 		`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">` +
 		`<dc:identifier id="id">` + bookUID + `</dc:identifier>` +
-		`<dc:title>` + xmlEscape(title) + `</dc:title>` +
-		`<dc:creator>` + xmlEscape(author) + `</dc:creator>` +
-		`<dc:language>zh-CN</dc:language>` + coverMeta + `<meta name="inkbridge-generator" content="` + strconv.Itoa(GeneratorVersion) + `"/><meta property="dcterms:modified">` +
+		`<dc:title>` + epub.EscapeXML(title) + `</dc:title>` +
+		`<dc:creator>` + epub.EscapeXML(author) + `</dc:creator>` +
+		`<dc:language>zh-CN</dc:language>` + coverMeta + `<meta name="inkbridge-generator" content="` + strconv.Itoa(epub.GeneratorVersion) + `"/><meta property="dcterms:modified">` +
 		// Fixed epoch for reproducible builds (SOURCE_DATE_EPOCH style).
 		"2000-01-01T00:00:00Z" + `</meta></metadata><manifest>` +
 		strings.Join(manifest, "") + `</manifest><spine>` + strings.Join(spine, "") + `</spine></package>`
@@ -576,7 +572,7 @@ func BuildFromWeRead(src Source, bookID, title, author, outPath string, opts Opt
 	}
 	// writeEPUB publishes atomically; publishing to a fixed ".tmp.epub"
 	// name first let two builds of the same book rename each other's bytes.
-	return writeEPUB(tmpDir, outPath)
+	return epub.WriteEPUB(tmpDir, outPath)
 }
 
 var (
@@ -617,13 +613,13 @@ func postProcessImages(xhtml string, builder *chapterBuilder, coverHref string) 
 		}
 		if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 			if alt != "" {
-				return `<span class="missing-image">` + xmlEscape(alt) + `</span>`
+				return `<span class="missing-image">` + epub.EscapeXML(alt) + `</span>`
 			}
 			return ""
 		}
 		if src != "" && builder.images[base] == "" {
 			if alt != "" {
-				return `<span class="missing-image">` + xmlEscape(alt) + `</span>`
+				return `<span class="missing-image">` + epub.EscapeXML(alt) + `</span>`
 			}
 			return ""
 		}
@@ -685,12 +681,12 @@ func fetchChapter(ctx context.Context, src Source, bookID string, uid any, chTit
 					var paras []string
 					for _, line := range strings.Split(strings.ReplaceAll(plain, "\r", "\n"), "\n") {
 						if line = strings.TrimSpace(line); line != "" {
-							paras = append(paras, "<p>"+xmlEscape(line)+"</p>")
+							paras = append(paras, "<p>"+epub.EscapeXML(line)+"</p>")
 						}
 					}
 					xhtml = `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
 						`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` +
-						xmlEscape(chTitle) + "</title></head><body>\n" +
+						epub.EscapeXML(chTitle) + "</title></head><body>\n" +
 						strings.Join(paras, "\n") + "\n</body></html>"
 				}
 			}
@@ -765,7 +761,7 @@ func fetchChapter(ctx context.Context, src Source, bookID string, uid any, chTit
 // decoded to no body content, so callers do not mistake it for a failure.
 func emptyChapterXHTML(title string) string {
 	return `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
-		`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + xmlEscape(title) +
+		`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + epub.EscapeXML(title) +
 		`</title></head><body></body></html>`
 }
 
@@ -776,73 +772,6 @@ func mustShard(ctx context.Context, src Source, bookID string, uid any, psvts, e
 	}
 	out, _ := src.Shard(bookID, uid, psvts, endpoint, style)
 	return out
-}
-
-func writeEPUB(tmpDir, outPath string) error {
-	// A per-build unique name prevents concurrent builds from truncating each
-	// other. The old output remains intact until the ZIP is complete and synced.
-	f, err := os.CreateTemp(filepath.Dir(outPath), "."+filepath.Base(outPath)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	zw := zip.NewWriter(f)
-	write := func(name string, method uint16) (io.Writer, error) {
-		header := &zip.FileHeader{Name: name, Method: method}
-		if method == zip.Deflate {
-			header.SetMode(0o644)
-		}
-		return zw.CreateHeader(header)
-	}
-	mime, _ := os.ReadFile(filepath.Join(tmpDir, "mimetype"))
-	w, err := write("mimetype", zip.Store)
-	if err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if _, err := w.Write(mime); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	err = filepath.Walk(tmpDir, func(p string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info.IsDir() || info.Name() == "mimetype" {
-			return walkErr
-		}
-		rel, err := filepath.Rel(tmpDir, p)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		w, err := write(filepath.ToSlash(rel), zip.Deflate)
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(data)
-		return err
-	})
-	if cerr := zw.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, outPath); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 var (
@@ -888,7 +817,7 @@ func expandFootnoteImages(xhtml string) string {
 			return tag
 		}
 		n++
-		notes = append(notes, fmt.Sprintf(`<li id="fn%d">%s <a class="fn-back" href="#fnref%d">↩</a></li>`, n, xmlEscape(note), n))
+		notes = append(notes, fmt.Sprintf(`<li id="fn%d">%s <a class="fn-back" href="#fnref%d">↩</a></li>`, n, epub.EscapeXML(note), n))
 		return fmt.Sprintf(`<sup class="qqreader-footnote-ref"><a id="fnref%d" href="#fn%d">[注]</a></sup>`, n, n)
 	})
 	xhtml = badCSSLinkRE.ReplaceAllString(xhtml, "")
@@ -919,12 +848,6 @@ func rewriteCSSImages(css string, builder *chapterBuilder) string {
 		return "none"
 	})
 }
-
-func xmlEscape(s string) string {
-	return xmlReplacer.Replace(s)
-}
-
-var xmlReplacer = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 
 func stringOr(v any, fallback string) string {
 	if v == nil {

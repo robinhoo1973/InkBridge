@@ -1,13 +1,10 @@
-package kindle
+package kpos
 
 import (
 	"bytes"
 	"fmt"
 	"strings"
 	"unicode"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
-	"github.com/robinhoo1973/InkBridge/go/internal/util"
 )
 
 // MappedProgress is a Kindle reader position translated into the chapter
@@ -24,7 +21,7 @@ type MappedProgress struct {
 // MapKindlePosition locates a byte offset from the Kindle text stream in the
 // EPUB chapter index. It anchors on a text window around the position rather
 // than assuming identical markup between AZW3 chunks and EPUB XHTML.
-func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (MappedProgress, error) {
+func MapKindlePosition(text []byte, position int64, chapters []Chapter) (MappedProgress, error) {
 	if position < 0 || position >= int64(len(text)) {
 		return MappedProgress{}, fmt.Errorf("Kindle 阅读位置超出正文范围")
 	}
@@ -35,8 +32,8 @@ func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (Ma
 	local := int(position) - chunkStart
 	chunk := text[chunkStart:chunkEnd]
 	beforeEnd, afterStart := chunkTextBounds(chunk, local)
-	before := util.NormText(stripInlineNotes(epub.PlainText(chunk[:beforeEnd])))
-	after := util.NormText(stripInlineNotes(epub.PlainText(chunk[afterStart:])))
+	before := normText(stripInlineNotes(plainText(chunk[:beforeEnd])))
+	after := normText(stripInlineNotes(plainText(chunk[afterStart:])))
 	if len([]rune(before))+len([]rune(after)) < 12 {
 		return MappedProgress{}, fmt.Errorf("Kindle 阅读位置附近没有可用正文")
 	}
@@ -58,9 +55,9 @@ func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (Ma
 		if !ok {
 			continue
 		}
-		summary := strings.TrimSpace(stripInlineNotes(epub.PlainText(chunk[afterStart:])))
+		summary := strings.TrimSpace(stripInlineNotes(plainText(chunk[afterStart:])))
 		if summary == "" {
-			summary = strings.TrimSpace(string(tailRunes(stripInlineNotes(epub.PlainText(chunk[:beforeEnd])), 20)))
+			summary = strings.TrimSpace(string(tailRunes(stripInlineNotes(plainText(chunk[:beforeEnd])), 20)))
 		}
 		summary = headRunes(strings.Join(strings.Fields(summary), " "), 20)
 		chapterText := stripInlineNotes(chapters[idx].Text)
@@ -68,7 +65,7 @@ func MapKindlePosition(text []byte, position int64, chapters []epub.Chapter) (Ma
 		total := 0
 		seen := 0
 		for i, ch := range chapters {
-			n := len([]rune(util.NormText(stripInlineNotes(ch.Text))))
+			n := len([]rune(normText(stripInlineNotes(ch.Text))))
 			total += n
 			if i < idx {
 				seen += n
@@ -154,12 +151,12 @@ func findHTMLChunk(text []byte, position int) (int, int, bool) {
 	return 0, 0, false
 }
 
-func matchChapter(needle string, baseRunes int, chapters []epub.Chapter) (int, int, bool) {
+func matchChapter(needle string, baseRunes int, chapters []Chapter) (int, int, bool) {
 	found := -1
 	offset := 0
 	matches := 0
 	for i, ch := range chapters {
-		norm := util.NormText(stripInlineNotes(ch.Text))
+		norm := normText(stripInlineNotes(ch.Text))
 		searchFrom := 0
 		for {
 			at := strings.Index(norm[searchFrom:], needle)

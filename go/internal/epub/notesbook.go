@@ -8,20 +8,18 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
 // BuildNotesBook writes a standalone EPUB containing the pulled WeRead notes
 // for one book. It is intentionally separate from the book EPUB: replacing the
 // original AZW3 would drop the Kindle .sdr reading position and native notes.
-func BuildNotesBook(bookID, title, author, outPath string, anns []model.Annotation) error {
+func BuildNotesBook(bookID, title, author, outPath string, anns []Note) error {
 	return BuildNotesBookWithPublic(bookID, title, author, outPath, anns, nil)
 }
 
 // BuildNotesBookWithPublic adds a separate read-only appendix for public
 // WeRead content. Public rows never share the "my notes" sections.
-func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, public []model.Annotation) error {
+func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, public []Note) error {
 	public = filterPublic(public)
 	if len(anns) == 0 && len(public) == 0 {
 		return fmt.Errorf("没有可生成的笔记")
@@ -58,19 +56,19 @@ func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, publi
 		var body strings.Builder
 		body.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 		body.WriteString(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>`)
-		body.WriteString(xmlEscape(group.title))
+		body.WriteString(EscapeXML(group.title))
 		body.WriteString(`</title><link rel="stylesheet" type="text/css" href="../Styles/notes.css"/></head><body>`)
-		body.WriteString(`<h1>` + xmlEscape(group.title) + `</h1>`)
+		body.WriteString(`<h1>` + EscapeXML(group.title) + `</h1>`)
 		if i == 0 {
-			body.WriteString(`<p class="intro">《` + xmlEscape(title) + `》 · ` + xmlEscape(author) + `</p>`)
+			body.WriteString(`<p class="intro">《` + EscapeXML(title) + `》 · ` + EscapeXML(author) + `</p>`)
 		}
 		for _, a := range group.items {
 			body.WriteString(`<section class="note">`)
 			if a.Text != "" {
-				body.WriteString(`<blockquote>` + xmlEscape(a.Text) + `</blockquote>`)
+				body.WriteString(`<blockquote>` + EscapeXML(a.Text) + `</blockquote>`)
 			}
 			if a.Note != "" {
-				body.WriteString(`<p class="thought"><span>批注</span>` + xmlEscape(a.Note) + `</p>`)
+				body.WriteString(`<p class="thought"><span>批注</span>` + EscapeXML(a.Note) + `</p>`)
 			}
 			if a.Text == "" && a.Note == "" {
 				body.WriteString(`<p class="thought">（空笔记）</p>`)
@@ -83,7 +81,7 @@ func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, publi
 		}
 		manifest = append(manifest, fmt.Sprintf(`<item id="n%d" href="Text/%s" media-type="application/xhtml+xml"/>`, i+1, name))
 		spine = append(spine, fmt.Sprintf(`<itemref idref="n%d"/>`, i+1))
-		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="Text/%s">%s</a></li>`, name, xmlEscape(group.title)))
+		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="Text/%s">%s</a></li>`, name, EscapeXML(group.title)))
 	}
 	if len(public) > 0 {
 		const publicName = "notes-public.xhtml"
@@ -109,8 +107,8 @@ func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, publi
 	opf := `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
 		`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">` +
 		`<dc:identifier id="id">` + uid + `</dc:identifier>` +
-		`<dc:title>` + xmlEscape(title+" - 读书笔记") + `</dc:title>` +
-		`<dc:creator>` + xmlEscape(author) + `</dc:creator>` +
+		`<dc:title>` + EscapeXML(title+" - 读书笔记") + `</dc:title>` +
+		`<dc:creator>` + EscapeXML(author) + `</dc:creator>` +
 		`<dc:language>zh-CN</dc:language><meta property="dcterms:modified">` +
 		time.Now().UTC().Format("2006-01-02T15:04:05Z") + `</meta></metadata><manifest>` +
 		strings.Join(manifest, "") + `</manifest><spine>` + strings.Join(spine, "") + `</spine></package>`
@@ -121,7 +119,7 @@ func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, publi
 		return err
 	}
 	tmpOut := strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".tmp.epub"
-	if err := writeEPUB(tmpDir, tmpOut); err != nil {
+	if err := WriteEPUB(tmpDir, tmpOut); err != nil {
 		return err
 	}
 	return os.Rename(tmpOut, outPath)
@@ -129,10 +127,10 @@ func BuildNotesBookWithPublic(bookID, title, author, outPath string, anns, publi
 
 type noteGroup struct {
 	title string
-	items []model.Annotation
+	items []Note
 }
 
-func groupByChapter(anns []model.Annotation) []noteGroup {
+func groupByChapter(anns []Note) []noteGroup {
 	index := map[string]int{}
 	var out []noteGroup
 	for _, a := range anns {
@@ -151,8 +149,8 @@ func groupByChapter(anns []model.Annotation) []noteGroup {
 	return out
 }
 
-func filterPublic(anns []model.Annotation) []model.Annotation {
-	out := make([]model.Annotation, 0, len(anns))
+func filterPublic(anns []Note) []Note {
+	out := make([]Note, 0, len(anns))
 	for _, a := range anns {
 		if a.IsPublic() && (a.Text != "" || a.Note != "") {
 			out = append(out, a)
@@ -161,7 +159,7 @@ func filterPublic(anns []model.Annotation) []model.Annotation {
 	return out
 }
 
-func publicSourceKind(a model.Annotation) string {
+func publicSourceKind(a Note) string {
 	if a.SourceKind != "" {
 		return a.SourceKind
 	}
@@ -175,19 +173,19 @@ func publicSourceKind(a model.Annotation) string {
 	}
 }
 
-func publicChapter(title, author string, anns []model.Annotation) string {
+func publicChapter(title, author string, anns []Note) string {
 	var body strings.Builder
 	body.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	body.WriteString(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>书友公开内容</title><link rel="stylesheet" type="text/css" href="../Styles/notes.css"/></head><body>`)
 	body.WriteString(`<h1>书友公开内容</h1>`)
-	body.WriteString(`<p class="intro">《` + xmlEscape(title) + `》 · ` + xmlEscape(author) + `</p>`)
+	body.WriteString(`<p class="intro">《` + EscapeXML(title) + `》 · ` + EscapeXML(author) + `</p>`)
 	body.WriteString(`<p class="notice">以下内容来自微信读书公开书评、热门划线和公开想法，只读展示，不属于我的笔记，不会上传。</p>`)
 	for _, group := range []struct{ kind, label string }{
 		{"bestbookmark", "热门划线"},
 		{"thought", "书友想法"},
 		{"review", "书友书评"},
 	} {
-		var rows []model.Annotation
+		var rows []Note
 		for _, a := range anns {
 			if publicSourceKind(a) == group.kind {
 				rows = append(rows, a)
@@ -206,12 +204,12 @@ func publicChapter(title, author string, anns []model.Annotation) string {
 			if group.kind == "bestbookmark" && a.Users > 0 {
 				badge += fmt.Sprintf(" · %d 人划线", a.Users)
 			}
-			body.WriteString(`<div class="badge">` + xmlEscape(badge) + `</div>`)
+			body.WriteString(`<div class="badge">` + EscapeXML(badge) + `</div>`)
 			if a.Text != "" {
-				body.WriteString(`<blockquote>` + xmlEscape(a.Text) + `</blockquote>`)
+				body.WriteString(`<blockquote>` + EscapeXML(a.Text) + `</blockquote>`)
 			}
 			if a.Note != "" {
-				body.WriteString(`<p class="thought">` + xmlEscape(a.Note) + `</p>`)
+				body.WriteString(`<p class="thought">` + EscapeXML(a.Note) + `</p>`)
 			}
 			var meta []string
 			if a.ChapterTitle != "" {
@@ -227,7 +225,7 @@ func publicChapter(title, author string, anns []model.Annotation) string {
 				meta = append(meta, fmt.Sprintf("%d 星", a.Star/20))
 			}
 			if len(meta) > 0 {
-				body.WriteString(`<p class="meta">` + xmlEscape(strings.Join(meta, " · ")) + `</p>`)
+				body.WriteString(`<p class="meta">` + EscapeXML(strings.Join(meta, " · ")) + `</p>`)
 			}
 			body.WriteString(`</section>`)
 		}

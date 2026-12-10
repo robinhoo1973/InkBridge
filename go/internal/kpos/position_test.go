@@ -1,4 +1,4 @@
-package kindle
+package kpos
 
 import (
 	"bytes"
@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/epub"
 )
 
 func TestReadKindlePosition(t *testing.T) {
@@ -53,7 +51,7 @@ func TestReadKindlePosition(t *testing.T) {
 }
 
 func TestAZW3TextAndMap(t *testing.T) {
-	chapters := []epub.Chapter{
+	chapters := []Chapter{
 		{Title: "第一章", Text: "第一章开头的正文内容，用来测试位置映射。"},
 		{Title: "第二章", Text: "第二章的正文内容，也用来确认章节偏移。"},
 	}
@@ -111,7 +109,7 @@ func TestAZW3TextAndMap(t *testing.T) {
 }
 
 func TestMapKindlePositionIgnoresInlineNoteMarkers(t *testing.T) {
-	chapters := []epub.Chapter{
+	chapters := []Chapter{
 		{Title: "第一章", Text: "开头文字[注]继续的正文内容，用来验证偏移不包含标记。"},
 	}
 	raw := []byte("<html><head><title>t</title></head><body><p>开头文字<a href=\"#n1\">[注]</a>继续的正文内容，用来验证偏移不包含标记。</p></body></html>")

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
-	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
+	"github.com/robinhoo1973/InkBridge/go/internal/kpos"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/state"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
@@ -19,7 +19,7 @@ import (
 // KindleProgressPlan is the confirmation payload shown before a cloud write.
 type KindleProgressPlan struct {
 	Book       *model.Book
-	Mapped     kindle.MappedProgress
+	Mapped     kpos.MappedProgress
 	Target     weread.CloudProgress
 	Current    *weread.CloudProgress
 	WriteState weread.ProgressWriteState
@@ -154,35 +154,43 @@ func localProgressSignature(b *model.Book) (shelfSize, shelfMtime, sdrMtime int6
 	return shelfSize, shelfMtime, sdrMtime, nil
 }
 
-func (a *App) mapLocalKindlePosition(b *model.Book) (kindle.MappedProgress, *epub.Index, error) {
+func (a *App) mapLocalKindlePosition(b *model.Book) (kpos.MappedProgress, *epub.Index, error) {
 	if b == nil {
-		return kindle.MappedProgress{}, nil, fmt.Errorf("没有选中的书")
+		return kpos.MappedProgress{}, nil, fmt.Errorf("没有选中的书")
 	}
 	shelf := b.Shelf
 	if strings.TrimSpace(shelf) == "" {
-		return kindle.MappedProgress{}, nil, fmt.Errorf("Kindle 上没有《%s》的 AZW3，无法读取阅读位置", b.Title)
+		return kpos.MappedProgress{}, nil, fmt.Errorf("Kindle 上没有《%s》的 AZW3，无法读取阅读位置", b.Title)
 	}
 	info, err := os.Stat(shelf)
 	if err != nil || info.IsDir() {
-		return kindle.MappedProgress{}, nil, fmt.Errorf("Kindle 文件不存在: %s", shelf)
+		return kpos.MappedProgress{}, nil, fmt.Errorf("Kindle 文件不存在: %s", shelf)
 	}
-	position, err := kindle.ReadKindlePosition(shelf)
+	position, err := kpos.ReadKindlePosition(shelf)
 	if err != nil {
-		return kindle.MappedProgress{}, nil, err
+		return kpos.MappedProgress{}, nil, err
 	}
-	text, err := kindle.AZW3Text(shelf)
+	text, err := kpos.AZW3Text(shelf)
 	if err != nil {
-		return kindle.MappedProgress{}, nil, err
+		return kpos.MappedProgress{}, nil, err
 	}
 	idx, err := a.bookIndex(b)
 	if err != nil {
-		return kindle.MappedProgress{}, nil, err
+		return kpos.MappedProgress{}, nil, err
 	}
-	mapped, err := kindle.MapKindlePosition(text, position, idx.Chapters)
+	mapped, err := kpos.MapKindlePosition(text, position, toKposChapters(idx.Chapters))
 	if err != nil {
-		return kindle.MappedProgress{}, nil, err
+		return kpos.MappedProgress{}, nil, err
 	}
 	return mapped, idx, nil
+}
+
+func toKposChapters(chapters []epub.Chapter) []kpos.Chapter {
+	out := make([]kpos.Chapter, len(chapters))
+	for i, ch := range chapters {
+		out[i] = kpos.Chapter{Title: ch.Title, Href: ch.Href, Text: ch.Text}
+	}
+	return out
 }
 
 // RefreshLocalReadingProgress returns one book's local Kindle progress. It
@@ -305,7 +313,7 @@ func (a *App) bookIndex(b *model.Book) (*epub.Index, error) {
 	return nil, fmt.Errorf("缺少《%s》的章节索引，请先重新转换该书", b.Title)
 }
 
-func matchCloudChapter(m kindle.MappedProgress, chapters []map[string]any, epubChapters int) (int, int, error) {
+func matchCloudChapter(m kpos.MappedProgress, chapters []map[string]any, epubChapters int) (int, int, error) {
 	if len(chapters) == 0 {
 		return 0, 0, fmt.Errorf("微信读书章节为空")
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/robinhoo1973/InkBridge/go/internal/config"
 	"github.com/robinhoo1973/InkBridge/go/internal/convert"
 	"github.com/robinhoo1973/InkBridge/go/internal/epub"
+	"github.com/robinhoo1973/InkBridge/go/internal/epubbuild"
 	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/library"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
@@ -46,6 +47,10 @@ type Options struct {
 	Settings  string
 	KeepMount bool
 	Mount     bool
+	// LocalOnly skips session creation/authentication at startup. It keeps
+	// local catalog, USB, conversion and notes work usable without touching
+	// WeRead credentials or network.
+	LocalOnly bool
 }
 
 // App is one InkBridge runtime: state, session and optional Kindle root.
@@ -59,10 +64,12 @@ type App struct {
 	Config      library.Config
 	MountedHere bool
 
-	mu      sync.Mutex
-	stateMu sync.Mutex
-	sendMu  sync.Mutex
-	keep    bool
+	mu               sync.Mutex
+	sessionAttempted bool
+	stateMu          sync.Mutex
+	sendMu           sync.Mutex
+	keep             bool
+	localOnly        bool
 
 	noteMu        sync.Mutex
 	noteConflicts map[string]map[string]NoteConflict
@@ -91,7 +98,7 @@ func Open(opts Options) (*App, error) {
 		paths.StateFile = filepath.Join(paths.StateDir, config.StateFileName)
 		paths.Ledger = filepath.Join(paths.StateDir, config.LedgerFileName)
 	}
-	app := &App{Root: NoKindleRoot, Paths: paths, keep: opts.KeepMount}
+	app := &App{Root: NoKindleRoot, Paths: paths, keep: opts.KeepMount, localOnly: opts.LocalOnly}
 	app.Config = library.DefaultConfig(paths.StateDir)
 	app.Config.StageDir = paths.StageDir
 	if opts.Root != "" {
@@ -115,7 +122,6 @@ func Open(opts Options) (*App, error) {
 	app.State = state.Load(paths.StateFile, map[string]any{"books": map[string]any{}})
 	app.Ledger = state.Load(paths.Ledger, map[string]any{"annotations": map[string]any{}})
 	app.preferSQLiteState()
-	app.reloadSessionLocked()
 	return app, nil
 }
 
@@ -124,6 +130,7 @@ func (a *App) logoutMarker() string {
 }
 
 func (a *App) reloadSessionLocked() {
+	a.sessionAttempted = true
 	if _, err := os.Stat(a.logoutMarker()); err == nil {
 		a.Session = nil
 		return
@@ -157,7 +164,7 @@ func Adopt(root string, paths config.Paths, st, ledger map[string]any, settings 
 	}
 	app := &App{
 		Root: root, Paths: paths, State: st, Ledger: ledger,
-		Settings: settings, Session: session,
+		Settings: settings, Session: session, sessionAttempted: true,
 	}
 	app.Config = library.DefaultConfig(paths.StateDir)
 	app.Config.StageDir = paths.StageDir
@@ -170,6 +177,12 @@ func Adopt(root string, paths config.Paths, st, ledger map[string]any, settings 
 func (a *App) session() *weread.Session {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.localOnly {
+		return nil
+	}
+	if a.Session == nil && !a.sessionAttempted {
+		a.reloadSessionLocked()
+	}
 	return a.Session
 }
 
@@ -185,6 +198,7 @@ func (a *App) ReloadSession() {
 	_ = os.Remove(a.logoutMarker())
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.sessionAttempted = false
 	a.reloadSessionLocked()
 }
 
@@ -193,6 +207,7 @@ func (a *App) ReloadSession() {
 func (a *App) Logout() error {
 	a.mu.Lock()
 	a.Session = nil
+	a.sessionAttempted = true
 	a.mu.Unlock()
 	weread.ClearCredentials()
 	if err := os.MkdirAll(a.Paths.StateDir, 0o755); err != nil {
@@ -302,7 +317,9 @@ func (a *App) SetRoot(root string) {
 	if a.Settings == "" && root != NoKindleRoot {
 		a.Settings = filepath.Join(root, "koreader", "settings", "weread.lua")
 	}
-	a.reloadSessionLocked()
+	if !a.localOnly {
+		a.reloadSessionLocked()
+	}
 }
 
 // AttachKindle switches to a newly connected Kindle and reloads the plugin
@@ -315,7 +332,9 @@ func (a *App) AttachKindle(root string, mountedHere bool) {
 	if root != "" {
 		a.Settings = filepath.Join(root, "koreader", "settings", "weread.lua")
 	}
-	a.reloadSessionLocked()
+	if !a.localOnly {
+		a.reloadSessionLocked()
+	}
 }
 
 // RootPath returns the real Kindle root or "" when no Kindle is mounted.
@@ -518,7 +537,7 @@ func (a *App) KindleNotes(b *model.Book) []*model.Clipping {
 	}
 	var out []*model.Clipping
 	for _, group := range clippings.GroupAndPair(clips) {
-		matched := clippings.MatchGroupToBook([]*model.Book{b}, group.Title, group.Author)
+		matched := library.MatchGroupToBook([]*model.Book{b}, group.Title, group.Author)
 		if matched != nil {
 			out = append(out, group.Items...)
 		}
@@ -769,7 +788,7 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 				return b, fmt.Errorf("读取笔记缓存失败，保留现有文件: %w", err)
 			}
 			mine, public := len(anns), len(pubs)
-			if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, anns, pubs); err != nil {
+			if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, toEpubNotes(anns), toEpubNotes(pubs)); err != nil {
 				return b, err
 			}
 			// The annotated EPUB was just rebuilt, so the existing staged
@@ -803,7 +822,7 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, fmt.Errorf("微信读书登录态不可用，且没有可复用的基础 EPUB，请先扫码登录")
 	}
 	coverEmbedded := b.CoverURL == ""
-	if err := epub.BuildFromWeRead(session, b.BookID, b.Title, b.Author, base, epub.Options{
+	if err := epubbuild.BuildFromWeRead(session, b.BookID, b.Title, b.Author, base, epubbuild.Options{
 		Context:  ctx,
 		CoverURL: b.CoverURL,
 		Progress: progress,
@@ -826,7 +845,7 @@ func (a *App) download(ctx context.Context, b *model.Book, progress func(done, t
 		return b, fmt.Errorf("读取笔记缓存失败: %w", err)
 	}
 	mine, public := len(anns), len(pubs)
-	if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, anns, pubs); err != nil {
+	if err := epub.AddNotesAppendix(base, out, b.BookID, b.Title, b.Author, toEpubNotes(anns), toEpubNotes(pubs)); err != nil {
 		return b, err
 	}
 	b.EPUBPath, b.CacheDir, b.Status, b.Stale = out, targetDir, "待转换", true

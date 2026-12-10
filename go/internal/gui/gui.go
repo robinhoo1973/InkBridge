@@ -34,12 +34,10 @@ import (
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
-	"github.com/robinhoo1973/InkBridge/go/internal/kindle"
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/omni"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	"github.com/robinhoo1973/InkBridge/go/internal/version"
-	"github.com/robinhoo1973/InkBridge/go/internal/weread"
 )
 
 // Run starts the desktop application and blocks until the window closes.
@@ -1559,11 +1557,11 @@ func (u *ui) refreshCatalog(withRemote bool) {
 				u.hideProgress()
 				u.setBusy(false)
 				u.refreshing.Store(false)
-				if weread.APIDisabled(err.Error()) {
+				if service.WeReadAPIDisabled(err.Error()) {
 					u.setStatus("微信读书 API 未开启；请按弹窗提示开通")
 					if !u.apiHelpShown {
 						u.apiHelpShown = true
-						showInformation("微信读书 API 未开启", weread.APIHelp, u.win)
+						showInformation("微信读书 API 未开启", service.WeReadAPIHelp, u.win)
 					}
 				} else {
 					u.setStatus("读取书架失败: %s", err)
@@ -4779,7 +4777,7 @@ func (u *ui) loginFailed(detail string) {
 	u.loginActive = false
 	u.login = nil
 	u.loginMu.Unlock()
-	api := weread.APIDisabled(detail)
+	api := service.WeReadAPIDisabled(detail)
 	msg := strings.TrimSpace(detail)
 	if msg == "" {
 		msg = "微信读书登录返回非零退出码"
@@ -4802,7 +4800,7 @@ func (u *ui) loginFailed(detail string) {
 			u.updateLoginChip()
 			u.setStatus("重新登录失败，仍使用原登录态：%s", msg)
 			if api {
-				showInformation("微信读书 API 未开启", weread.APIHelp, u.win)
+				showInformation("微信读书 API 未开启", service.WeReadAPIHelp, u.win)
 			}
 			return
 		}
@@ -4813,7 +4811,7 @@ func (u *ui) loginFailed(detail string) {
 		u.loginRetry.Show()
 		if api {
 			u.loginStatus.SetText("微信读书 API 未开启；请按提示开通后重试")
-			showInformation("微信读书 API 未开启", weread.APIHelp, u.win)
+			showInformation("微信读书 API 未开启", service.WeReadAPIHelp, u.win)
 		}
 	})
 }
@@ -4908,7 +4906,7 @@ func (u *ui) pollUSB() {
 			}
 			continue
 		}
-		part, ok := kindle.FindPartition()
+		mount, ok := u.svc.KindleMountPoint()
 		if !ok {
 			// The disconnected chip is usually already painted; do not re-set it
 			// and restart its blink every tick. A failed mount or an unplugged
@@ -4924,8 +4922,8 @@ func (u *ui) pollUSB() {
 			})
 			continue
 		}
-		if part.Mount != "" {
-			root := strings.TrimRight(part.Mount, `/\`)
+		if mount != "" {
+			root := strings.TrimRight(mount, `/\`)
 			if _, err := os.Stat(filepath.Join(root, "documents")); err != nil {
 				continue
 			}
@@ -4970,13 +4968,13 @@ func (u *ui) pollUSB() {
 		})
 		go func() {
 			defer u.workerWG.Done()
-			root, mounted, err := kindle.EnsureMounted()
+			root, mounted, err := u.svc.MountKindle()
 			if u.isClosed() {
 				// Quitting: never publish a mount into the closed App, and
 				// release a volume this attempt mounted so it is not left
 				// mounted after exit.
 				if err == nil && mounted {
-					kindle.Unmount(root)
+					u.svc.UnmountKindle(root)
 				}
 				return
 			}

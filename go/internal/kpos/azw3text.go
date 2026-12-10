@@ -1,4 +1,4 @@
-package kindle
+package kpos
 
 import (
 	"encoding/binary"

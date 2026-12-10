@@ -14,8 +14,6 @@ import (
 	"strings"
 
 	xhtml "golang.org/x/net/html"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/util"
 )
 
 // Chapter is the Go representation of a chapter.
@@ -353,14 +351,14 @@ func (idx *Index) FindText(needle string) (*Chapter, bool) {
 	// link text. They are not part of the prose, so a Kindle clipping made
 	// before (or across) a marker insertion must still match the chapter
 	// text. Strip the marker text from both sides before comparing.
-	n := strings.ReplaceAll(util.NormText(needle), "[注]", "")
+	n := strings.ReplaceAll(normText(needle), "[注]", "")
 	if len([]rune(n)) < 4 {
 		return nil, false
 	}
 	if idx.normTexts == nil {
 		idx.normTexts = make([]string, len(idx.Chapters))
 		for i := range idx.Chapters {
-			idx.normTexts[i] = strings.ReplaceAll(util.NormText(idx.Chapters[i].Text), "[注]", "")
+			idx.normTexts[i] = strings.ReplaceAll(normText(idx.Chapters[i].Text), "[注]", "")
 		}
 	}
 	var hits []*Chapter

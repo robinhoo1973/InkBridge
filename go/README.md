@@ -6,17 +6,20 @@ is the only user interface.
 ## Current scope
 
 - `internal/weread`: WeRead signing, URL-safe query encoding, MD5 helpers.
-- `internal/clippings`: `My Clippings.txt` parser, note pairing, author-aware
-  grouping, stable SHA-1 keys.
-- `internal/epub`: EPUB chapter index (OPF, NCX, EPUB3 nav), HTML text
-  extraction, text location, EPUB builder and asset rewriting.
+- `internal/clippings`: `My Clippings.txt` parser, note pairing, grouping and
+  stable SHA-1 keys; book matching lives in `internal/library`.
+- `internal/epub`: local EPUB chapter index (OPF, NCX, EPUB3 nav), HTML text
+  extraction, text location, notes appendix and atomic packaging.
+- `internal/epubbuild`: WeRead chapter/asset fetching and the EPUB builder;
+  no app state, no cloud, no Kindle access.
 - `internal/state`: atomic JSON load/save.
 - `internal/convert`: pure-Go AZW3/KF8 conversion via `go-azw3`, atomic Kindle copy.
 - `internal/library`: cache/Kindle scan, state policy, catalog merge.
 - `internal/notes` + `internal/omni`: local notes export and native `go-weread` upload.
 - `internal/annotations`: read-only WeRead bookmark/review cache, dedupe, Markdown/JSON export.
-- `internal/epub` notes appendix: read-only notes are injected into the main book only.
 - `internal/kindle`: Linux/macOS/Windows partition and mount handling.
+- `internal/kpos`: KRDS sidecar positions, AZW3 text extraction and Kindle
+  position-to-chapter mapping. No app model or WeRead imports.
 - `internal/service`: UI-independent mount/session/catalog/job workflows,
   including the SQLite transport ledger and USB/cloud delivery gates.
 - `internal/cloud`: Amazon Send to Kindle with a one-time browser
@@ -26,7 +29,8 @@ is the only user interface.
   polling, serial job queue, cancellation, dark/light themes, notes panel,
   sync-center overview, cloud authorization, duplicate-copy merge prompt, and
   the onboarding tour.
-- `cmd/inkbridge`: the Fyne desktop entry point.
+- `cmd/inkbridge`: the Fyne desktop entry point; `-local-only` skips WeRead
+  session/network at startup.
 
 ## Libraries
 

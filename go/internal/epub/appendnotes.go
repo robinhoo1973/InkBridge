@@ -12,14 +12,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
 // AddNotesAppendix copies the base book EPUB and appends read-only notes
 // chapters to the same package. The base EPUB stays untouched so a later note
 // sync can rebuild without downloading the book chapters again.
-func AddNotesAppendix(basePath, outPath, bookID, title, author string, mine, public []model.Annotation) error {
+func AddNotesAppendix(basePath, outPath, bookID, title, author string, mine, public []Note) error {
 	public = filterPublic(public)
 	data, err := os.ReadFile(basePath)
 	if err != nil {
@@ -56,7 +54,7 @@ func AddNotesAppendix(basePath, outPath, bookID, title, author string, mine, pub
 		id := "inkbridge-" + strings.TrimSuffix(name, path.Ext(name))
 		manifest = append(manifest, fmt.Sprintf(`<item id="%s" href="%s" media-type="application/xhtml+xml"/>`, id, file))
 		spine = append(spine, fmt.Sprintf(`<itemref idref="%s"/>`, id))
-		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="%s">%s</a></li>`, file, xmlEscape(heading)))
+		navpoints = append(navpoints, fmt.Sprintf(`<li><a href="%s">%s</a></li>`, file, EscapeXML(heading)))
 	}
 
 	mineRefs := map[string]string{}
@@ -138,7 +136,7 @@ func AddNotesAppendix(basePath, outPath, bookID, title, author string, mine, pub
 // insertInlineNoteMarkers appends a [注] link after the first occurrence of
 // each annotation text that has a page#anchor reference. Annotations without a
 // reference or without body text remain appendix-only.
-func insertInlineNoteMarkers(entries map[string][]byte, textNames []string, chapterTitles map[string]string, bodyOffsets map[string]int, anns []model.Annotation, refs map[string]string) {
+func insertInlineNoteMarkers(entries map[string][]byte, textNames []string, chapterTitles map[string]string, bodyOffsets map[string]int, anns []Note, refs map[string]string) {
 	for _, a := range anns {
 		ref := refs[a.Key]
 		needle := strings.TrimSpace(a.Text)
@@ -159,7 +157,7 @@ func insertInlineNoteMarkers(entries map[string][]byte, textNames []string, chap
 			}
 			ordered = append(ordered, name)
 		}
-		esc := xmlEscape(needle)
+		esc := EscapeXML(needle)
 		for _, name := range ordered {
 			body := bodyOffsets[name]
 			if body < 0 {
@@ -189,25 +187,25 @@ func insertInlineNoteMarkers(entries map[string][]byte, textNames []string, chap
 	}
 }
 
-func notesPageWithRefs(heading, title, author string, anns []model.Annotation, index *int, page string) (string, map[string]string) {
+func notesPageWithRefs(heading, title, author string, anns []Note, index *int, page string) (string, map[string]string) {
 	refs := map[string]string{}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	b.WriteString(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>`)
-	b.WriteString(xmlEscape(heading))
+	b.WriteString(EscapeXML(heading))
 	b.WriteString(`</title><link rel="stylesheet" type="text/css" href="../Styles/inkbridge-notes.css"/></head><body>`)
-	b.WriteString(`<h1>` + xmlEscape(heading) + `</h1>`)
-	b.WriteString(`<p class="intro">《` + xmlEscape(title) + `》 · ` + xmlEscape(author) + `</p>`)
+	b.WriteString(`<h1>` + EscapeXML(heading) + `</h1>`)
+	b.WriteString(`<p class="intro">《` + EscapeXML(title) + `》 · ` + EscapeXML(author) + `</p>`)
 	for _, a := range anns {
 		*index++
 		id := fmt.Sprintf("inknote-%04d", *index)
 		refs[a.Key] = page + "#" + id
 		b.WriteString(`<section class="note" id="` + id + `">`)
 		if a.Text != "" {
-			b.WriteString(`<blockquote>` + xmlEscape(a.Text) + `</blockquote>`)
+			b.WriteString(`<blockquote>` + EscapeXML(a.Text) + `</blockquote>`)
 		}
 		if a.Note != "" {
-			b.WriteString(`<p class="thought"><span>批注</span>` + xmlEscape(a.Note) + `</p>`)
+			b.WriteString(`<p class="thought"><span>批注</span>` + EscapeXML(a.Note) + `</p>`)
 		}
 		if a.Text == "" && a.Note == "" {
 			b.WriteString(`<p class="thought">（空笔记）</p>`)
@@ -221,21 +219,21 @@ func notesPageWithRefs(heading, title, author string, anns []model.Annotation, i
 // publicNotesPageWithRefs renders the public appendix with stable anchors on
 // popular highlights and returns their page#anchor links. Thoughts and reviews
 // are not tied to the book body, so they get no anchor and stay appendix-only.
-func publicNotesPageWithRefs(title, author string, anns []model.Annotation, page string) (string, map[string]string) {
+func publicNotesPageWithRefs(title, author string, anns []Note, page string) (string, map[string]string) {
 	refs := map[string]string{}
 	anchor := 0
 	var body strings.Builder
 	body.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	body.WriteString(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>书友公开内容</title><link rel="stylesheet" type="text/css" href="../Styles/inkbridge-notes.css"/></head><body>`)
 	body.WriteString(`<h1>书友公开内容</h1>`)
-	body.WriteString(`<p class="intro">《` + xmlEscape(title) + `》 · ` + xmlEscape(author) + `</p>`)
+	body.WriteString(`<p class="intro">《` + EscapeXML(title) + `》 · ` + EscapeXML(author) + `</p>`)
 	body.WriteString(`<p class="notice">以下内容来自微信读书公开书评、热门划线和公开想法，只读展示，不属于我的笔记，不会上传。</p>`)
 	for _, group := range []struct{ kind, label string }{
 		{"bestbookmark", "热门划线"},
 		{"thought", "书友想法"},
 		{"review", "书友书评"},
 	} {
-		var rows []model.Annotation
+		var rows []Note
 		for _, a := range anns {
 			if publicSourceKind(a) == group.kind {
 				rows = append(rows, a)
@@ -264,12 +262,12 @@ func publicNotesPageWithRefs(title, author string, anns []model.Annotation, page
 			if group.kind == "bestbookmark" && a.Users > 0 {
 				badge += fmt.Sprintf(" · %d 人划线", a.Users)
 			}
-			body.WriteString(`<div class="badge">` + xmlEscape(badge) + `</div>`)
+			body.WriteString(`<div class="badge">` + EscapeXML(badge) + `</div>`)
 			if a.Text != "" {
-				body.WriteString(`<blockquote>` + xmlEscape(a.Text) + `</blockquote>`)
+				body.WriteString(`<blockquote>` + EscapeXML(a.Text) + `</blockquote>`)
 			}
 			if a.Note != "" {
-				body.WriteString(`<p class="thought">` + xmlEscape(a.Note) + `</p>`)
+				body.WriteString(`<p class="thought">` + EscapeXML(a.Note) + `</p>`)
 			}
 			var meta []string
 			if a.ChapterTitle != "" {
@@ -285,7 +283,7 @@ func publicNotesPageWithRefs(title, author string, anns []model.Annotation, page
 				meta = append(meta, fmt.Sprintf("%d 星", a.Star/20))
 			}
 			if len(meta) > 0 {
-				body.WriteString(`<p class="meta">` + xmlEscape(strings.Join(meta, " · ")) + `</p>`)
+				body.WriteString(`<p class="meta">` + EscapeXML(strings.Join(meta, " · ")) + `</p>`)
 			}
 			body.WriteString(`</section>`)
 		}
@@ -296,7 +294,7 @@ func publicNotesPageWithRefs(title, author string, anns []model.Annotation, page
 
 // publicInlineAnchor reports whether a public row can be linked from chapter
 // text. Only popular highlights quote body text; thoughts and reviews do not.
-func publicInlineAnchor(a model.Annotation) bool {
+func publicInlineAnchor(a Note) bool {
 	switch publicSourceKind(a) {
 	case "bestbookmark", "highlight":
 		return strings.TrimSpace(a.Text) != ""

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
 func TestAddNotesAppendixReproducible(t *testing.T) {
@@ -25,8 +23,8 @@ func TestAddNotesAppendixReproducible(t *testing.T) {
 	if err := writeZipEntries(base, entries); err != nil {
 		t.Fatal(err)
 	}
-	mine := []model.Annotation{{ChapterTitle: "第一章", Text: "划线甲", Note: "我的批注"}}
-	public := []model.Annotation{{Visibility: "public", SourceKind: "review", Author: "张三", Note: "书友书评", Text: "划线"}}
+	mine := []Note{{ChapterTitle: "第一章", Text: "划线甲", Note: "我的批注"}}
+	public := []Note{{Visibility: "public", SourceKind: "review", Author: "张三", Note: "书友书评", Text: "划线"}}
 	build := func(name string) []byte {
 		out := filepath.Join(dir, name)
 		if err := AddNotesAppendix(base, out, "b1", "书名", "作者", mine, public); err != nil {
@@ -57,8 +55,8 @@ func TestAddNotesAppendix(t *testing.T) {
 	if err := writeZipEntries(base, entries); err != nil {
 		t.Fatal(err)
 	}
-	mine := []model.Annotation{{ChapterTitle: "第一章", Text: "划线甲", Note: "我的批注"}}
-	public := []model.Annotation{{Visibility: "public", SourceKind: "review", Author: "张三", Note: "书友书评", Text: "划线"}}
+	mine := []Note{{ChapterTitle: "第一章", Text: "划线甲", Note: "我的批注"}}
+	public := []Note{{Visibility: "public", SourceKind: "review", Author: "张三", Note: "书友书评", Text: "划线"}}
 	if err := AddNotesAppendix(base, out, "b1", "书名", "作者", mine, public); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +91,7 @@ func TestAddNotesAppendixPublicMarker(t *testing.T) {
 	base := filepath.Join(dir, "base.epub")
 	out := filepath.Join(dir, "out.epub")
 	writeAppendixBase(t, base, `<p>公开划线内容甲</p>`)
-	public := []model.Annotation{{
+	public := []Note{{
 		Key: "pub:b1:best:1", Visibility: "public", SourceKind: "bestbookmark",
 		Kind: "highlight", ChapterTitle: "第一章", Text: "公开划线内容甲", Users: 7,
 	}}
@@ -126,7 +124,7 @@ func TestAddNotesAppendixPublicFallback(t *testing.T) {
 	base := filepath.Join(dir, "base.epub")
 	out := filepath.Join(dir, "out.epub")
 	writeAppendixBase(t, base, `<p>正文只有这一句话</p>`)
-	public := []model.Annotation{
+	public := []Note{
 		{Key: "pub:b1:best:2", Visibility: "public", SourceKind: "bestbookmark", ChapterTitle: "第一章", Text: "正文没有的划线"},
 		{Key: "pub:b1:thought:1", Visibility: "public", SourceKind: "thought", ChapterTitle: "第一章", Text: "正文没有的想法", Note: "书友想法内容", Author: "李四"},
 		{Key: "pub:b1:review:1", Visibility: "public", SourceKind: "review", Kind: "review", Note: "书友书评内容", Author: "王五"},
@@ -159,10 +157,10 @@ func TestAddNotesAppendixMineAndPublicMarkers(t *testing.T) {
 	base := filepath.Join(dir, "base.epub")
 	out := filepath.Join(dir, "out.epub")
 	writeAppendixBase(t, base, `<p>我的划线甲</p><p>公开划线乙</p>`)
-	mine := []model.Annotation{{
+	mine := []Note{{
 		Key: "mine:1", ChapterTitle: "第一章", Text: "我的划线甲", Note: "我的批注",
 	}}
-	public := []model.Annotation{{
+	public := []Note{{
 		Key: "pub:b1:best:1", Visibility: "public", SourceKind: "bestbookmark",
 		Kind: "highlight", ChapterTitle: "第一章", Text: "公开划线乙",
 	}}

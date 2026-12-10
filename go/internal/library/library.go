@@ -436,7 +436,7 @@ func AttachNotes(books []*model.Book, clips []*clippings.Clipping, ledger map[st
 	groups := clippings.GroupAndPair(clips)
 	matched := map[string][]*model.Clipping{}
 	for _, group := range groups {
-		b := clippings.MatchGroupToBook(books, group.Title, group.Author)
+		b := MatchGroupToBook(books, group.Title, group.Author)
 		if b != nil {
 			matched[b.BookID] = append(matched[b.BookID], group.Items...)
 		}

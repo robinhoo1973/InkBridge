@@ -374,7 +374,7 @@ func TestRemoveIntermediateEPUBKeepsIndex(t *testing.T) {
 	app, _, _ := newTestApp(t)
 	dir := t.TempDir()
 	ep := filepath.Join(dir, "book.epub")
-	if err := epub.BuildNotesBook("b1", "书名", "作者", ep, []model.Annotation{{Text: "alpha text here"}}); err != nil {
+	if err := epub.BuildNotesBook("b1", "书名", "作者", ep, toEpubNotes([]model.Annotation{{Text: "alpha text here"}})); err != nil {
 		t.Fatal(err)
 	}
 	b := &model.Book{BookID: "b1", Title: "书名", EPUBPath: ep, CacheDir: dir}
@@ -634,5 +634,36 @@ func TestStateCachePrefersNewerSnapshot(t *testing.T) {
 	books, _ = app.State["books"].(map[string]any)
 	if books["src"] != "db" {
 		t.Fatalf("newer SQLite not preferred: %#v", app.State)
+	}
+}
+
+func TestOpenLocalOnlySkipsWeReadSession(t *testing.T) {
+	dir := t.TempDir()
+	app, err := Open(Options{
+		Root:      dir,
+		StateDir:  filepath.Join(dir, "state"),
+		LocalOnly: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if app.Session != nil {
+		t.Fatal("LocalOnly startup created a WeRead session")
+	}
+}
+
+func TestOpenDefersWeReadSession(t *testing.T) {
+	dir := t.TempDir()
+	app, err := Open(Options{
+		Root:     dir,
+		StateDir: filepath.Join(dir, "state"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if app.Session != nil {
+		t.Fatal("Open initialized a WeRead session before it was needed")
 	}
 }

@@ -7,13 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/robinhoo1973/InkBridge/go/internal/model"
 )
 
 func TestBuildNotesBook(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "notes.epub")
-	anns := []model.Annotation{
+	anns := []Note{
 		{ChapterTitle: "第一章", Text: "划线甲", Note: "批注甲"},
 		{ChapterTitle: "第一章", Text: "划线乙"},
 		{ChapterTitle: "第二章", Text: "划线丙", Note: "批注丙"},
@@ -54,11 +52,11 @@ func TestBuildNotesBook(t *testing.T) {
 
 func TestBuildNotesBookWithPublicAppendix(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "notes.epub")
-	mine := []model.Annotation{{
+	mine := []Note{{
 		ChapterTitle: "第一章", Text: "我的划线", Note: "我的批注",
 		IsMine: true, Visibility: "mine",
 	}}
-	public := []model.Annotation{
+	public := []Note{
 		{
 			ChapterTitle: "第一章", Text: "热门划线", Users: 42,
 			Visibility: "public", SourceKind: "bestbookmark", Kind: "highlight",
@@ -103,7 +101,7 @@ func TestBuildNotesBookWithPublicAppendix(t *testing.T) {
 
 func TestBuildNotesBookPublicOnly(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "notes.epub")
-	public := []model.Annotation{{
+	public := []Note{{
 		Note: "书友书评", Author: "张三", Visibility: "public", SourceKind: "review", Kind: "review",
 	}}
 	if err := BuildNotesBookWithPublic("b1", "书名", "作者", out, nil, public); err != nil {
