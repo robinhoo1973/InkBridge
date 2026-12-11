@@ -17,6 +17,7 @@ type LiveNoteInfo struct {
 	ReviewID   string `json:"review_id"`
 	Range      string `json:"range"`
 	MarkText   string `json:"mark_text"`
+	Content    string `json:"content"`
 	ChapterUID int    `json:"chapter_uid"`
 }
 
@@ -137,6 +138,38 @@ func LiveCreateTestNote(bookID, content string) (*LiveNoteInfo, error) {
 	return info, nil
 }
 
+// LiveNoteCycle creates, edits, deletes and verifies one test note. Cleanup
+// runs even when an intermediate step fails; the returned counts must match
+// the pre-state or the caller must treat the fixture as unrestored.
+func LiveNoteCycle(bookID, content string) (preB, preR, postB, postR int, err error) {
+	preB, preR, err = LiveBookStats(bookID)
+	if err != nil {
+		return
+	}
+	var info *LiveNoteInfo
+	defer func() {
+		if info != nil {
+			_ = LiveDeleteTestNote(bookID, *info)
+		}
+	}()
+	info, err = LiveCreateTestNote(bookID, content)
+	if err != nil {
+		return
+	}
+	if err = LiveEditTestNote(info.ReviewID, content+"_edited"); err != nil {
+		return
+	}
+	if err = LiveDeleteTestNote(bookID, *info); err != nil {
+		return
+	}
+	info = nil
+	postB, postR, err = LiveBookStats(bookID)
+	if err == nil && (postB != preB || postR != preR) {
+		err = fmt.Errorf("book %s was not restored: before=%d/%d after=%d/%d", bookID, preB, preR, postB, postR)
+	}
+	return
+}
+
 // LiveEditTestNote edits the private thought body.
 func LiveEditTestNote(reviewID, content string) error {
 	client, err := mobileClient()
@@ -180,7 +213,7 @@ func LiveListNotes(bookID, marker string) ([]LiveNoteInfo, error) {
 	var out []LiveNoteInfo
 	for _, r := range rvs {
 		if marker == "" || strings.Contains(r.Content, marker) {
-			out = append(out, LiveNoteInfo{ReviewID: r.ReviewID, Range: r.Range, ChapterUID: r.ChapterUID})
+			out = append(out, LiveNoteInfo{ReviewID: r.ReviewID, Range: r.Range, Content: r.Content, ChapterUID: r.ChapterUID})
 		}
 	}
 	return out, nil

@@ -50,6 +50,10 @@ func main() {
 			Range: *rng, MarkText: *markText, ChapterUID: *uid,
 		})
 		out = map[string]any{"ok": err == nil}
+	case "cycle":
+		var pb, pr, ab, ar int
+		pb, pr, ab, ar, err = omni.LiveNoteCycle(*book, *content)
+		out = map[string]int{"pre_bookmarks": pb, "pre_reviews": pr, "post_bookmarks": ab, "post_reviews": ar}
 	case "list":
 		out, err = omni.LiveListNotes(*book, *marker)
 	default:
