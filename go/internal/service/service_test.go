@@ -548,6 +548,12 @@ func TestTombstoneMatchesKindleClippingIdentity(t *testing.T) {
 }
 
 func TestReloadSessionExitsLocalOnly(t *testing.T) {
+	// ReloadSession probes the native WeRead credential stores. Point them at
+	// empty temp dirs so this test never reads or rewrites a developer's real
+	// ~/.config/weread credentials, and never performs a network login.
+	t.Setenv("WEREAD_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	app := &App{Paths: config.Paths{StateDir: t.TempDir()}, localOnly: true}
 	app.ReloadSession()
 	if app.LocalOnly() {
