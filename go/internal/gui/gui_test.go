@@ -413,8 +413,20 @@ func TestNonCoverTapSelectsBook(t *testing.T) {
 	if u.selected == nil || u.selected.BookID != b2.BookID {
 		t.Fatalf("non-cover tap selected %#v", u.selected)
 	}
-	if second.bg.StrokeWidth != 1 {
-		t.Fatalf("non-hovered card border = %v, want 1", second.bg.StrokeWidth)
+	if second.bg.StrokeWidth != 3 {
+		t.Fatalf("selected card border = %v, want 3", second.bg.StrokeWidth)
+	}
+	first := u.cards[b1.BookID]
+	if first.bg.StrokeWidth != 1 {
+		t.Fatalf("previously selected card border = %v, want 1", first.bg.StrokeWidth)
+	}
+	second.showHover()
+	if second.bg.StrokeWidth != 3 || second.bg.Shadow.BlurRadius == 0 {
+		t.Fatalf("hovered selected card = width %v shadow %v", second.bg.StrokeWidth, second.bg.Shadow.BlurRadius)
+	}
+	second.clearHover()
+	if second.bg.StrokeWidth != 3 {
+		t.Fatalf("selection ring lost after hover: %v", second.bg.StrokeWidth)
 	}
 }
 
@@ -683,6 +695,95 @@ func TestApplyBookRefreshedHidesSyncBadgeImmediately(t *testing.T) {
 	}
 }
 
+func TestCatalogKeyboardSelection(t *testing.T) {
+	u := newTestUI(t)
+	var books []*model.Book
+	for i := 0; i < 6; i++ {
+		books = append(books, &model.Book{BookID: fmt.Sprintf("b%d", i), Title: fmt.Sprintf("书%d", i)})
+	}
+	u.catalog = books
+	u.renderCatalog()
+	u.gridLayout.width = 500
+	u.selectBook(books[0])
+	if !u.handleCatalogKey(&fyne.KeyEvent{Name: fyne.KeyRight}) || u.selected.BookID != "b1" {
+		t.Fatalf("right selected %#v", u.selected)
+	}
+	if !u.handleCatalogKey(&fyne.KeyEvent{Name: fyne.KeyDown}) {
+		t.Fatal("down not handled")
+	}
+	if u.selected.BookID != "b4" {
+		t.Fatalf("down selected %s, want b4", u.selected.BookID)
+	}
+	if !u.handleCatalogKey(&fyne.KeyEvent{Name: fyne.KeyHome}) || u.selected.BookID != "b0" {
+		t.Fatalf("home selected %#v", u.selected)
+	}
+	if !u.handleCatalogKey(&fyne.KeyEvent{Name: fyne.KeyEnd}) || u.selected.BookID != "b5" {
+		t.Fatalf("end selected %#v", u.selected)
+	}
+}
+
+func TestSyncBatchSummaryText(t *testing.T) {
+	title, msg := syncBatchSummaryText(3, 0, 0, 12, 4, 0, 0)
+	if title != "笔记同步完成" || !strings.Contains(msg, "成功 3 本") || !strings.Contains(msg, "上传成功 12 条") {
+		t.Fatalf("all-success summary = %q / %q", title, msg)
+	}
+	title, msg = syncBatchSummaryText(1, 1, 1, 2, 0, 3, 1)
+	if title != "笔记同步部分完成" || !strings.Contains(msg, "失败 1 本") ||
+		!strings.Contains(msg, "未执行 1 本") || !strings.Contains(msg, "书友内容失败 1 本") {
+		t.Fatalf("partial summary = %q / %q", title, msg)
+	}
+}
+
+func TestSyncBatchSummaryAccumulatesOnce(t *testing.T) {
+	u := &ui{}
+	u.batchMu.Lock()
+	u.batchSummary = true
+	u.batchInitial = 2
+	u.batchIDs = map[string]bool{"b1": true, "b2": true}
+	u.batchMu.Unlock()
+	u.batchRecordSyncResult("b1", service.SyncBookResult{Uploaded: 2, Skipped: 1})
+	u.batchRecordSyncFailure("b2")
+	title, msg, ok := u.takeSyncBatchSummary()
+	if !ok || title != "笔记同步部分完成" || !strings.Contains(msg, "成功 1 本，失败 1 本") {
+		t.Fatalf("summary = %q / %q ok=%v", title, msg, ok)
+	}
+	if _, _, ok := u.takeSyncBatchSummary(); ok {
+		t.Fatal("summary was emitted twice")
+	}
+}
+
+func TestLocalizeLoginError(t *testing.T) {
+	cases := map[string]string{
+		"QR expired — rerun login":                  "二维码已过期",
+		"QR login declined in WeChat — rerun login": "已在微信中取消登录",
+		"network unreachable":                       "network unreachable",
+		"登录态加载失败":                                   "登录态加载失败",
+	}
+	for in, want := range cases {
+		if got := localizeLoginError(in); got != want {
+			t.Fatalf("localizeLoginError(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestApplyBookSyncResultKeepsWarningOnUploadFailure(t *testing.T) {
+	u := newTestUI(t)
+	b := &model.Book{BookID: "b1", Title: "三体", LocalAZW3: true, Stale: true, NotesOutOfSync: true}
+	u.catalog = []*model.Book{b}
+	u.renderCatalog()
+	u.applyBookSyncResult(&model.Book{BookID: "b1"}, service.SyncBookResult{Failed: 2})
+	card := u.cards[b.BookID]
+	if u.syncWarn[b.BookID] == "" {
+		t.Fatal("upload failure warning was not recorded")
+	}
+	if !card.dot.Visible() || !card.dot.warn {
+		t.Fatalf("warning badge not visible: visible=%v warn=%v", card.dot.Visible(), card.dot.warn)
+	}
+	if b.Stale {
+		t.Fatal("successful rebuild should clear Stale even when two uploads failed")
+	}
+}
+
 func TestApplyBookSyncResultKeepsWarningOnPublicFailure(t *testing.T) {
 	u := newTestUI(t)
 	b := &model.Book{
@@ -692,7 +793,8 @@ func TestApplyBookSyncResultKeepsWarningOnPublicFailure(t *testing.T) {
 	}
 	u.catalog = []*model.Book{b}
 	u.renderCatalog()
-	u.applyBookSyncResult(&model.Book{BookID: "b1", WereadNotes: 3, PublicNotes: 0}, "书友接口失败")
+	u.applyBookSyncResult(&model.Book{BookID: "b1", WereadNotes: 3, PublicNotes: 0},
+		service.SyncBookResult{PublicErr: "书友接口失败"})
 	card := u.cards[b.BookID]
 	if u.syncPending(b.BookID) {
 		t.Fatal("busy state was not cleared after partial sync")

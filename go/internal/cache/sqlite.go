@@ -131,6 +131,9 @@ CREATE TABLE IF NOT EXISTS note_tombstones(
   key TEXT NOT NULL,
   text_key TEXT NOT NULL DEFAULT '',
   cloud_action TEXT NOT NULL DEFAULT 'delete',
+  remote_id TEXT NOT NULL DEFAULT '',
+  cloud_created_at INTEGER NOT NULL DEFAULT 0,
+  chapter_uid INTEGER NOT NULL DEFAULT -1,
   deleted_at INTEGER NOT NULL,
   PRIMARY KEY(account, book_id, key)
 );
@@ -179,6 +182,9 @@ CREATE INDEX IF NOT EXISTS idx_delivery_history_book ON delivery_history(book_id
 		{"annotation_sets", "json_size", `ALTER TABLE annotation_sets ADD COLUMN json_size INTEGER NOT NULL DEFAULT 0`},
 		{"note_tombstones", "text_key", `ALTER TABLE note_tombstones ADD COLUMN text_key TEXT NOT NULL DEFAULT ''`},
 		{"note_tombstones", "cloud_action", `ALTER TABLE note_tombstones ADD COLUMN cloud_action TEXT NOT NULL DEFAULT 'delete'`},
+		{"note_tombstones", "remote_id", `ALTER TABLE note_tombstones ADD COLUMN remote_id TEXT NOT NULL DEFAULT ''`},
+		{"note_tombstones", "cloud_created_at", `ALTER TABLE note_tombstones ADD COLUMN cloud_created_at INTEGER NOT NULL DEFAULT 0`},
+		{"note_tombstones", "chapter_uid", `ALTER TABLE note_tombstones ADD COLUMN chapter_uid INTEGER NOT NULL DEFAULT -1`},
 	} {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+col.table+`') WHERE name=?`, col.name).Scan(&n); err != nil {
@@ -342,9 +348,12 @@ func (s *Store) AddTombstones(account, bookID string, keys []string) error {
 // TombstoneRecord is one persisted local deletion. Action is "delete" when
 // the cloud copy should be removed, or "local" for a local-only deletion.
 type TombstoneRecord struct {
-	Key     string
-	TextKey string
-	Action  string
+	Key            string
+	TextKey        string
+	Action         string
+	RemoteID       string
+	CloudCreatedAt int64
+	ChapterUID     int
 }
 
 // TombstoneRecords returns all deletion records for a book, including the
@@ -353,7 +362,7 @@ func (s *Store) TombstoneRecords(account, bookID string) ([]TombstoneRecord, err
 	if s == nil {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT key,text_key,cloud_action FROM note_tombstones WHERE account=? AND book_id=?`, account, bookID)
+	rows, err := s.db.Query(`SELECT key,text_key,cloud_action,remote_id,cloud_created_at,chapter_uid FROM note_tombstones WHERE account=? AND book_id=?`, account, bookID)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +370,7 @@ func (s *Store) TombstoneRecords(account, bookID string) ([]TombstoneRecord, err
 	var out []TombstoneRecord
 	for rows.Next() {
 		var rec TombstoneRecord
-		if err := rows.Scan(&rec.Key, &rec.TextKey, &rec.Action); err != nil {
+		if err := rows.Scan(&rec.Key, &rec.TextKey, &rec.Action, &rec.RemoteID, &rec.CloudCreatedAt, &rec.ChapterUID); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -369,16 +378,38 @@ func (s *Store) TombstoneRecords(account, bookID string) ([]TombstoneRecord, err
 	return out, rows.Err()
 }
 
-func putTombstone(tx *sql.Tx, account, bookID, key, textKey, action string, at int64) error {
+func putTombstone(tx *sql.Tx, account, bookID, key, textKey, action, remoteID string, cloudCreatedAt int64, chapterUID int, at int64) error {
 	if key == "" {
 		return nil
 	}
-	_, err := tx.Exec(`INSERT INTO note_tombstones(account,book_id,key,text_key,cloud_action,deleted_at) VALUES(?,?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO note_tombstones(account,book_id,key,text_key,cloud_action,remote_id,cloud_created_at,chapter_uid,deleted_at) VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(account,book_id,key) DO UPDATE SET
 			text_key=CASE WHEN excluded.text_key='' THEN note_tombstones.text_key ELSE excluded.text_key END,
-			cloud_action=excluded.cloud_action`,
-		account, bookID, key, textKey, action, at)
+			cloud_action=excluded.cloud_action,
+			remote_id=CASE WHEN excluded.remote_id='' THEN note_tombstones.remote_id ELSE excluded.remote_id END,
+			cloud_created_at=CASE WHEN excluded.cloud_created_at=0 THEN note_tombstones.cloud_created_at ELSE excluded.cloud_created_at END,
+			chapter_uid=CASE WHEN excluded.chapter_uid<0 THEN note_tombstones.chapter_uid ELSE excluded.chapter_uid END,
+			deleted_at=MAX(note_tombstones.deleted_at,excluded.deleted_at)`,
+		account, bookID, key, textKey, action, remoteID, cloudCreatedAt, chapterUID, at)
 	return err
+}
+
+// AddTombstoneEntry records one deletion with the cloud object identity, so a
+// later pull can distinguish the deleted object from a re-created note at the
+// same chapter+range key.
+func (s *Store) AddTombstoneEntry(account, bookID, key, textKey, action, remoteID string, cloudCreatedAt int64, chapterUID int) error {
+	if s == nil || key == "" {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := putTombstone(tx, account, bookID, key, textKey, action, remoteID, cloudCreatedAt, chapterUID, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AddTombstoneEntries records annotation keys and the normalized text identity
@@ -395,7 +426,7 @@ func (s *Store) AddTombstoneEntries(account, bookID string, keys []string, textK
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	put := func(key, textKey string) error {
-		return putTombstone(tx, account, bookID, key, textKey, action, now)
+		return putTombstone(tx, account, bookID, key, textKey, action, "", 0, -1, now)
 	}
 	for i, key := range keys {
 		tk := ""
@@ -520,18 +551,19 @@ func (s *Store) MergeTombstones(from, to string) error {
 	if s == nil || from == "" || to == "" || from == to {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT book_id,key,text_key,cloud_action,deleted_at FROM note_tombstones WHERE account=?`, from)
+	rows, err := s.db.Query(`SELECT book_id,key,text_key,cloud_action,remote_id,cloud_created_at,chapter_uid,deleted_at FROM note_tombstones WHERE account=?`, from)
 	if err != nil {
 		return err
 	}
 	type row struct {
-		book, key, text, action string
-		at                      int64
+		book, key, text, action, remoteID string
+		createdAt, at                     int64
+		chapterUID                        int
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.book, &r.key, &r.text, &r.action, &r.at); err != nil {
+		if err := rows.Scan(&r.book, &r.key, &r.text, &r.action, &r.remoteID, &r.createdAt, &r.chapterUID, &r.at); err != nil {
 			rows.Close()
 			return err
 		}
@@ -547,7 +579,7 @@ func (s *Store) MergeTombstones(from, to string) error {
 	}
 	defer tx.Rollback()
 	for _, r := range all {
-		if err := putTombstone(tx, to, r.book, r.key, r.text, r.action, r.at); err != nil {
+		if err := putTombstone(tx, to, r.book, r.key, r.text, r.action, r.remoteID, r.createdAt, r.chapterUID, r.at); err != nil {
 			return err
 		}
 	}

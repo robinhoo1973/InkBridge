@@ -6,6 +6,39 @@ import (
 	"testing"
 )
 
+func TestNotesEndpointsRejectErrorPayloads(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"api-error", `{"errCode":-2041,"errMsg":"接口不可用"}`},
+		{"non-object", `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/web/book/bookmarklist", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			})
+			mux.HandleFunc("/web/review/list", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			s := &Session{
+				Cookies: map[string]string{"wr_skey": "x"},
+				client:  srv.Client(),
+				BaseURL: srv.URL,
+			}
+			if _, err := s.Bookmarks("b1"); err == nil {
+				t.Fatal("Bookmarks accepted an error payload as an empty list")
+			}
+			if _, err := s.Reviews("b1"); err == nil {
+				t.Fatal("Reviews accepted an error payload as an empty list")
+			}
+		})
+	}
+}
+
 func TestBookmarksAndReviews(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/web/book/bookmarklist", func(w http.ResponseWriter, r *http.Request) {

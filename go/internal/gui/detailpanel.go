@@ -1724,9 +1724,20 @@ func (u *ui) installDetailShortcuts() {
 	// present, so an unmodified Escape must go through a focused widget or
 	// the canvas fallback. The fallback stays for the no-focus case.
 	u.win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
-		if u.detail != nil {
-			u.detail.handleKey(ev)
+		// Canvas dialogs own Escape while they are open.
+		if u.win.Canvas().Overlays().Top() != nil {
+			return
 		}
+		if u.loginOverlay != nil && u.loginOverlay.Visible() {
+			if ev.Name == fyne.KeyEscape {
+				u.cancelLogin()
+			}
+			return
+		}
+		if u.detail != nil && u.detail.handleKey(ev) {
+			return
+		}
+		u.handleCatalogKey(ev)
 	})
 }
 

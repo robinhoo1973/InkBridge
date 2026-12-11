@@ -84,6 +84,24 @@ func TestFilterNotInCloud(t *testing.T) {
 	}
 }
 
+func TestFilterNotInCloudScopesTextByChapter(t *testing.T) {
+	cloud := []model.Annotation{
+		{Text: "同名 划线", ChapterTitle: "第一章", IsMine: true},
+	}
+	records := []Record{
+		{Text: "同名划线", ChapterTitle: "第一章"},
+		{Text: "同名划线", ChapterTitle: "第二章"},
+		{Text: "同名划线"},
+	}
+	got, present := FilterNotInCloud(records, cloud)
+	if len(got) != 1 || got[0].ChapterTitle != "第二章" {
+		t.Fatalf("filtered = %#v", got)
+	}
+	if len(present) != 2 {
+		t.Fatalf("present = %#v", present)
+	}
+}
+
 func TestExtractUsesSavedIndexWithoutEPUB(t *testing.T) {
 	dir := t.TempDir()
 	epubPath := filepath.Join(dir, "book.epub")

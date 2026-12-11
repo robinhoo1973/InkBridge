@@ -108,6 +108,7 @@ func Upload(_, settingsPath string, b *model.Book, records []notes.Record, ledge
 		reviewsByRange[rv.Range] = append(reviewsByRange[rv.Range], rv)
 	}
 	ok, skipped, failed := 0, 0, 0
+	createdByRange := map[string]string{}
 	for _, r := range records {
 		if !r.Matched {
 			skipped++
@@ -163,6 +164,15 @@ func Upload(_, settingsPath string, b *model.Book, records []notes.Record, ledge
 			}
 		}
 		if r.Note != "" {
+			if previous, seen := createdByRange[rng]; seen {
+				if util.RemoveSpace(previous) != util.RemoveSpace(r.Note) {
+					// Another record in this run already created a different
+					// thought under the same range. Editing it would destroy
+					// the first record's content; retry on the next sync.
+					skipped++
+					continue
+				}
+			}
 			existing := reviewsByRange[rng]
 			updated := false
 			for _, rv := range existing {
@@ -188,6 +198,7 @@ func Upload(_, settingsPath string, b *model.Book, records []notes.Record, ledge
 					continue
 				}
 			}
+			createdByRange[rng] = util.RemoveSpace(r.Note)
 		}
 		ann[r.Key] = map[string]any{"book_id": b.BookID, "text": r.Text, "range": rng, "uploaded_at": time.Now().Unix()}
 		if save != nil {

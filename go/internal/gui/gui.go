@@ -302,12 +302,20 @@ type ui struct {
 	syncWarn map[string]string
 	// Batch sync progress: the bottom bar shows current book and completed/
 	// total count while chapter progress stays available inside the fraction.
-	batchMu     sync.Mutex
-	batchActive bool
-	batchTotal  int
-	batchDone   int
-	batchIDs    map[string]bool
-	batchTitle  string
+	batchMu         sync.Mutex
+	batchActive     bool
+	batchTotal      int
+	batchInitial    int
+	batchDone       int
+	batchIDs        map[string]bool
+	batchTitle      string
+	batchSummary    bool
+	batchBooksOK    int
+	batchBookFails  int
+	batchUploaded   int
+	batchSkipped    int
+	batchFailed     int
+	batchPublicWarn int
 
 	coverSem     chan struct{}
 	coverMu      sync.Mutex
@@ -545,30 +553,7 @@ func (u *ui) build() {
 	// The QR overlay owns the workspace until login succeeds or fails; without
 	// a cancel affordance a mis-click stranded the user behind the QR for up
 	// to the 180s poll timeout.
-	loginCancel := widget.NewButton("取消登录", func() {
-		u.loginMu.Lock()
-		login := u.login
-		u.login = nil
-		u.loginActive = false
-		u.loginMu.Unlock()
-		if login != nil {
-			login.Stop()
-		}
-		u.loginOverlay.Hide()
-		u.catalogView.Show()
-		// First run has no catalog scan before showLogin, so an overlay-only
-		// cancel left the page blank (and hid the empty-state label). Render
-		// what we have immediately, then rescan local/remote according to the
-		// surviving session.
-		u.renderCatalog()
-		u.refreshCatalog(u.svc.HasSession())
-		u.updateLoginChip()
-		u.selectBook(u.selected)
-		u.setStatus("已取消登录")
-		if u.guide != nil {
-			u.guide.Resume()
-		}
-	})
+	loginCancel := widget.NewButton("取消登录", func() { u.cancelLogin() })
 	loginCancel.Importance = widget.LowImportance
 	loginContent := container.NewCenter(container.NewVBox(
 		u.loginStatus,
@@ -2252,12 +2237,94 @@ func (u *ui) updateBookDisplay(b *model.Book) {
 	u.selectBook(b)
 }
 
+// handleCatalogKey moves the selection through the visible grid when the
+// canvas owns focus. Cards stay pointer-driven; this avoids focus coupling to
+// recycled virtualized cards while making the catalog keyboard-operable.
+func (u *ui) handleCatalogKey(ev *fyne.KeyEvent) bool {
+	if ev == nil || len(u.gridBooks) == 0 || u.gridLayout == nil {
+		return false
+	}
+	if u.detail != nil && u.detail.visible {
+		return false
+	}
+	if u.loginOverlay != nil && u.loginOverlay.Visible() {
+		return false
+	}
+	if u.win != nil && u.win.Canvas() != nil && u.win.Canvas().Overlays().Top() != nil {
+		return false
+	}
+	idx := 0
+	if u.selected != nil {
+		for i, b := range u.gridBooks {
+			if b.BookID == u.selected.BookID {
+				idx = i
+				break
+			}
+		}
+	}
+	cols := 1
+	if u.gridLayout.width > 0 {
+		cols = u.gridLayout.columns(u.gridLayout.width)
+	}
+	if cols < 1 {
+		cols = 1
+	}
+	next := idx
+	switch ev.Name {
+	case fyne.KeyLeft:
+		next--
+	case fyne.KeyRight:
+		next++
+	case fyne.KeyUp:
+		next -= cols
+	case fyne.KeyDown:
+		next += cols
+	case fyne.KeyHome:
+		next = 0
+	case fyne.KeyEnd:
+		next = len(u.gridBooks) - 1
+	case fyne.KeyReturn, fyne.KeyEnter:
+		if u.selected != nil {
+			u.showBookDetail(u.selected, detailOverview)
+		}
+		return true
+	default:
+		return false
+	}
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(u.gridBooks) {
+		next = len(u.gridBooks) - 1
+	}
+	u.selectBook(u.gridBooks[next])
+	if u.catalogScroll != nil && u.gridLayout != nil {
+		row := next / cols
+		y := float32(row) * (u.gridLayout.height + u.gridLayout.gap)
+		u.catalogScroll.ScrollToOffset(fyne.NewPos(0, y))
+		u.applyGridWindow()
+	}
+	return true
+}
+
 func (u *ui) selectBook(b *model.Book) {
 	if b == nil {
 		u.showEmptyDetail()
 		return
 	}
+	oldID := ""
+	if u.selected != nil {
+		oldID = u.selected.BookID
+	}
 	u.selected = b
+	if oldID != "" && oldID != b.BookID {
+		if card := u.cards[oldID]; card != nil {
+			card.updateBorder()
+		}
+	}
+	if card := u.cards[b.BookID]; card != nil {
+		card.updateBorder()
+	}
 	if u.detailBar != nil {
 		u.detailBar.SetText(bookDetailLine(b, u.svc.RootPath()))
 	}
@@ -2742,7 +2809,8 @@ func (u *ui) queueRow(j *job, active bool, closeDialog func()) fyne.CanvasObject
 					return
 				}
 				u.setStatus("正在取消：%s…", title)
-				u.notify("已取消下载", fmt.Sprintf("《%s》的下载已取消。", title))
+				// The worker reports the terminal outcome; do not claim success
+				// before the job actually stops.
 				u.updateQueueButton()
 				if closeDialog != nil {
 					closeDialog()
@@ -2751,7 +2819,7 @@ func (u *ui) queueRow(j *job, active bool, closeDialog func()) fyne.CanvasObject
 			return
 		}
 		if u.removeQueuedJob(j) {
-			u.notify("已取消下载", fmt.Sprintf("《%s》已从下载队列移除。", title))
+			u.notify("已移除任务", fmt.Sprintf("《%s》的%s已从队列移除。", title, jobTargetLabel(j.target)))
 			if closeDialog != nil {
 				closeDialog()
 			}
@@ -2971,8 +3039,12 @@ func (u *ui) startSyncBatch(plans []syncPlan) {
 	defer u.batchMu.Unlock()
 	u.batchActive = len(plans) > 0
 	u.batchTotal = len(plans)
+	u.batchInitial = len(plans)
 	u.batchDone = 0
 	u.batchTitle = ""
+	u.batchSummary = len(plans) > 0
+	u.batchBooksOK, u.batchBookFails = 0, 0
+	u.batchUploaded, u.batchSkipped, u.batchFailed, u.batchPublicWarn = 0, 0, 0, 0
 	u.batchIDs = make(map[string]bool, len(plans))
 	for _, p := range plans {
 		if p.book != nil {
@@ -3027,6 +3099,70 @@ func (u *ui) batchCancelJob(id string) (done, total int, ok bool) {
 		u.batchActive = false
 	}
 	return done, total, true
+}
+
+func (u *ui) batchRecordSyncResult(id string, res service.SyncBookResult) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if !u.batchSummary || !u.batchIDs[id] {
+		return
+	}
+	u.batchBooksOK++
+	u.batchUploaded += res.Uploaded
+	u.batchSkipped += res.Skipped
+	u.batchFailed += res.Failed
+	if res.PublicErr != "" {
+		u.batchPublicWarn++
+	}
+}
+
+func (u *ui) batchRecordSyncFailure(id string) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if u.batchSummary && u.batchIDs[id] {
+		u.batchBookFails++
+	}
+}
+
+// takeSyncBatchSummary returns the aggregate once per started batch.
+func (u *ui) takeSyncBatchSummary() (title, message string, ok bool) {
+	u.batchMu.Lock()
+	defer u.batchMu.Unlock()
+	if !u.batchSummary {
+		return "", "", false
+	}
+	u.batchSummary = false
+	notRun := u.batchInitial - u.batchBooksOK - u.batchBookFails
+	if notRun < 0 {
+		notRun = 0
+	}
+	title, message = syncBatchSummaryText(u.batchBooksOK, u.batchBookFails, notRun,
+		u.batchUploaded, u.batchSkipped, u.batchFailed, u.batchPublicWarn)
+	return title, message, true
+}
+
+func syncBatchSummaryText(ok, failed, notRun, uploaded, skipped, uploadFailed, publicWarn int) (string, string) {
+	title := "笔记同步完成"
+	if failed > 0 || uploadFailed > 0 || publicWarn > 0 || notRun > 0 {
+		title = "笔记同步部分完成"
+	}
+	msg := fmt.Sprintf("成功 %d 本，失败 %d 本，未执行 %d 本；上传成功 %d 条，跳过 %d 条，失败 %d 条。",
+		ok, failed, notRun, uploaded, skipped, uploadFailed)
+	if publicWarn > 0 {
+		msg += fmt.Sprintf(" 书友内容失败 %d 本。", publicWarn)
+	}
+	return title, msg
+}
+
+func (u *ui) emitSyncBatchSummary() {
+	title, message, ok := u.takeSyncBatchSummary()
+	if !ok {
+		return
+	}
+	fyne.Do(func() {
+		u.setStatus("%s：%s", title, message)
+		u.notify(title, message)
+	})
 }
 
 func (u *ui) batchSnapshot() (active bool, done, total int, title string) {
@@ -3174,6 +3310,8 @@ func (u *ui) workerLoop() {
 			// The job may have succeeded before the cancellation landed; do
 			// not leave the "正在取消" hint as the final status either way.
 			u.setStatus("任务已结束：%s", j.book.Title)
+			u.notify("任务已结束", fmt.Sprintf(
+				"《%s》的%s已结束。", j.book.Title, jobTargetLabel(j.target)))
 		}
 		if closed {
 			return
@@ -3192,6 +3330,7 @@ func (u *ui) workerLoop() {
 			u.refreshCatalogLocal()
 		}
 		if !more {
+			u.emitSyncBatchSummary()
 			// The remote scan subsumes the local disk scan; running both
 			// rebuilt the grid twice per drained queue.
 			fyne.Do(func() { u.refreshCatalog(true) })
@@ -3333,7 +3472,7 @@ func (u *ui) runJob(j *job) {
 			}
 			u.applyBookArtifact(b)
 			if noteErr == nil {
-				u.applyBookSyncResult(b, res.PublicErr)
+				u.applyBookSyncResult(b, res)
 				u.handleNoteConflicts(b, u.svc.NoteConflicts(b.BookID))
 			}
 			u.reportCloudSendOutcome(b, noteErr, true)
@@ -3364,7 +3503,7 @@ func (u *ui) runJob(j *job) {
 		}
 		u.applyBookArtifact(b)
 		if noteErr == nil {
-			u.applyBookSyncResult(b, res.PublicErr)
+			u.applyBookSyncResult(b, res)
 			u.handleNoteConflicts(b, u.svc.NoteConflicts(b.BookID))
 		}
 		if noteErr != nil {
@@ -3394,6 +3533,9 @@ func (u *ui) runJob(j *job) {
 		}
 		res, err := u.svc.SyncBook(j.ctx, b, syncProgress)
 		if err != nil {
+			if batch {
+				u.batchRecordSyncFailure(b.BookID)
+			}
 			j.failed = true
 			u.jobError("同步失败", err)
 			return
@@ -3402,7 +3544,10 @@ func (u *ui) runJob(j *job) {
 		if res.Rebuilt {
 			extra = "；已重建 EPUB/AZW3"
 		}
-		u.applyBookSyncResult(b, res.PublicErr)
+		u.applyBookSyncResult(b, res)
+		if batch {
+			u.batchRecordSyncResult(b.BookID, res)
+		}
 		u.handleNoteConflicts(b, u.svc.NoteConflicts(b.BookID))
 		if res.PublicErr != "" {
 			u.setStatus("《%s》同步完成，但书友内容拉取失败：%s", b.Title, res.PublicErr)
@@ -3414,7 +3559,9 @@ func (u *ui) runJob(j *job) {
 		u.setStatus("《%s》同步完成：我的 %d 条 · 书友 %d 条；上传成功 %d，跳过 %d，失败 %d%s",
 			b.Title, res.MyNotes, res.PublicNotes, res.Uploaded, res.Skipped, res.Failed, extra)
 		if !batch {
-			u.notify("同步完成", fmt.Sprintf("《%s》：我的 %d 条 · 书友 %d 条%s", b.Title, res.MyNotes, res.PublicNotes, extra))
+			u.notify("同步完成", fmt.Sprintf(
+				"《%s》：我的 %d 条 · 书友 %d 条；上传 %d，跳过 %d，失败 %d%s",
+				b.Title, res.MyNotes, res.PublicNotes, res.Uploaded, res.Skipped, res.Failed, extra))
 		}
 	}
 }
@@ -3713,10 +3860,11 @@ func (u *ui) handleNoteConflicts(b *model.Book, conflicts []service.NoteConflict
 // applyBookSyncResult applies a SyncBook result even when public content was
 // only partially available. The private-note side is always current; a public
 // failure keeps a warning badge instead of silently showing the old sync dot.
-func (u *ui) applyBookSyncResult(src *model.Book, publicErr string) {
+func (u *ui) applyBookSyncResult(src *model.Book, res service.SyncBookResult) {
 	if src == nil {
 		return
 	}
+	publicErr := res.PublicErr
 	fyne.Do(func() {
 		if u.isClosed() {
 			return
@@ -3747,6 +3895,15 @@ func (u *ui) applyBookSyncResult(src *model.Book, publicErr string) {
 			b.NotesOutOfSync = noteCountsKnown(b) &&
 				(b.PublicNotes != b.LocalPublicNotes || b.WereadNotes != b.LocalNotes)
 			u.syncWarn[b.BookID] = publicErr
+		}
+		if res.Failed > 0 {
+			// Skipped is normal (already present/unmatched); a failed upload
+			// is retryable and must stay visible after the status line moves on.
+			msg := fmt.Sprintf("%d 条笔记上传失败", res.Failed)
+			if publicErr != "" {
+				msg = publicErr + "；" + msg
+			}
+			u.syncWarn[b.BookID] = msg
 		}
 		u.finishBookStatus(b)
 		// Note text can change without changing its count. Advancing this
@@ -3879,8 +4036,8 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 				u.repaintCard(b.BookID)
 			}
 			u.updateQueueButton()
-			u.setStatus("已从下载列表移除：%s（队列剩 %d 项）", b.Title, remaining)
-			u.notify("已取消下载", fmt.Sprintf("《%s》已从下载队列移除。", b.Title))
+			u.setStatus("已从队列移除：%s（队列剩 %d 项）", b.Title, remaining)
+			u.notify("已移除任务", fmt.Sprintf("《%s》的%s已从队列移除。", b.Title, jobTargetLabel(target)))
 			u.selectBook(b)
 			return true
 		}
@@ -3904,7 +4061,6 @@ func (u *ui) toggleJob(b *model.Book, target string) bool {
 				return
 			}
 			u.setStatus("正在取消：%s…", b.Title)
-			u.notify("已取消下载", fmt.Sprintf("《%s》的下载已取消。", b.Title))
 			u.updateQueueButton()
 		})
 		return true
@@ -3925,7 +4081,12 @@ func (u *ui) confirmDeleteKindle(b *model.Book) {
 		return
 	}
 	confirmDialog("删除 Kindle 文件",
-		fmt.Sprintf("删除《%s》的 Kindle AZW3（含本地离线副本）及阅读进度/笔记？\n此操作会删除 .sdr 目录。", b.Title),
+		fmt.Sprintf("将删除《%s》：\n"+
+			"· Kindle 上的 AZW3 与 .sdr（Kindle 阅读进度）\n"+
+			"· 本地离线副本\n"+
+			"· 之前生成的“读书笔记”书文件\n\n"+
+			"不会删除微信读书云端的划线、笔记和阅读进度，也不会清除应用内的笔记记录；之后可重新下载或同步生成。",
+			b.Title),
 		func(ok bool) {
 			if ok {
 				// Confirmation is the commit point: start the removal now.
@@ -4223,16 +4384,35 @@ func (u *ui) syncSelectedNotes() {
 		return
 	}
 	var names []string
+	downloads, uploads, both, uploadEstimate := 0, 0, 0, 0
 	for i, p := range plans {
+		switch p.direction {
+		case syncDownload:
+			downloads++
+		case syncUpload:
+			uploads++
+		case syncBoth:
+			both++
+		}
+		if p.direction == syncUpload || p.direction == syncBoth {
+			n := len(p.book.NewNotes)
+			if noteCountsKnown(p.book) && p.book.LocalNotes > p.book.WereadNotes {
+				n += p.book.LocalNotes - p.book.WereadNotes
+			}
+			uploadEstimate += n
+		}
 		if i == 5 {
 			names = append(names, fmt.Sprintf("等 %d 本", len(plans)-i))
 			break
 		}
 		names = append(names, fmt.Sprintf("《%s》%s", p.book.Title, p.direction))
 	}
-	msg := fmt.Sprintf("按最短预计耗时排队同步 %d 本书：\n%s\n\n公开书友内容只下载；我的笔记只上传云端没有的部分。",
-		len(plans), strings.Join(names, "、"))
-	confirmDialog("笔记同步", msg, func(ok bool) {
+	msg := fmt.Sprintf(
+		"将同步 %d 本已下载且需要更新的书：下载（只拉云端）%d 本 · 上传（只补传本地）%d 本 · 双向 %d 本。\n"+
+			"预计最多上传 %d 条本地笔记（云端已有的会跳过，实际以逐条比对为准）；云端笔记/书友内容按实际返回拉取。有变化的书会重建 EPUB/AZW3。\n\n%s\n\n"+
+			"公开书友内容只下载；我的笔记只上传云端没有的部分。",
+		len(plans), downloads, uploads, both, uploadEstimate, strings.Join(names, "、"))
+	confirmDialog(fmt.Sprintf("笔记同步（%d 本）", len(plans)), msg, func(ok bool) {
 		if !ok {
 			return
 		}
@@ -4788,13 +4968,56 @@ func (u *ui) pollLogin(login *omni.LoginSession) {
 	}
 }
 
+// cancelLogin is shared by the visible cancel button and Esc.
+func (u *ui) cancelLogin() {
+	u.loginMu.Lock()
+	login := u.login
+	u.login = nil
+	u.loginActive = false
+	u.loginMu.Unlock()
+	if login != nil {
+		login.Stop()
+	}
+	if u.loginOverlay != nil {
+		u.loginOverlay.Hide()
+	}
+	if u.catalogView != nil {
+		u.catalogView.Show()
+	}
+	// First run has no catalog scan before showLogin, so an overlay-only
+	// cancel left the page blank (and hid the empty-state label). Render
+	// what we have immediately, then rescan local/remote according to the
+	// surviving session.
+	u.renderCatalog()
+	u.refreshCatalog(u.svc.HasSession())
+	u.updateLoginChip()
+	u.selectBook(u.selected)
+	u.setStatus("已取消登录")
+	if u.guide != nil {
+		u.guide.Resume()
+	}
+}
+
+// localizeLoginError maps terminal messages from the go-weread dependency to
+// user-facing Chinese. Unknown technical errors pass through unchanged.
+func localizeLoginError(msg string) string {
+	switch {
+	case strings.Contains(msg, "QR expired"):
+		return "二维码已过期"
+	case strings.Contains(msg, "QR login declined"):
+		return "已在微信中取消登录"
+	default:
+		return msg
+	}
+}
+
 func (u *ui) loginFailed(detail string) {
 	u.loginMu.Lock()
 	u.loginActive = false
 	u.login = nil
 	u.loginMu.Unlock()
 	api := service.WeReadAPIDisabled(detail)
-	msg := strings.TrimSpace(detail)
+	msg := strings.TrimSpace(localizeLoginError(detail))
 	if msg == "" {
 		msg = "微信读书登录返回非零退出码"
 	}

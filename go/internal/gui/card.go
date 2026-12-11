@@ -801,16 +801,22 @@ func (c *bookCard) applyTheme() {
 	c.Refresh()
 }
 
-// updateBorder draws the hover affordance. Keyboard focus and arrow-key
-// selection were deliberately removed; u.selected remains only for the detail
-// and bottom-bar actions.
+// updateBorder draws the selection and hover affordances. Selection is
+// derived from ui.selected, never stored on the recycled card, so a pooled
+// card cannot keep a stale ring when it is rebound to another book.
 func (c *bookCard) updateBorder() {
 	width := float32(1)
 	stroke := theme.Color(theme.ColorNameInputBorder)
 	var shadow canvas.Shadow
-	switch {
-	case c.hoverShown:
-		width, stroke = 2, theme.Color(theme.ColorNamePrimary)
+	selected := c.ui != nil && c.ui.selected != nil && c.book != nil &&
+		c.ui.selected.BookID == c.book.BookID
+	if selected {
+		width, stroke = 3, theme.Color(theme.ColorNamePrimary)
+	}
+	if c.hoverShown {
+		if !selected {
+			width, stroke = 2, theme.Color(theme.ColorNamePrimary)
+		}
 		shadow = canvas.Shadow{
 			Color:      theme.Color(theme.ColorNameShadow),
 			BlurRadius: 6,
@@ -1101,6 +1107,7 @@ func (c *bookCard) rebind(b *model.Book) {
 			c.showCover(img)
 		})
 	}
+	c.updateBorder()
 }
 
 // applyCoverState keeps the cover treatment, download badge and update dot

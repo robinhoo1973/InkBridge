@@ -519,6 +519,121 @@ func TestDeleteLocalNoteCanKeepCloudCopy(t *testing.T) {
 	}
 }
 
+func TestTombstoneCloudDeleteRequiresSameKey(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	anns := []model.Annotation{
+		{Key: "w:b1:1:10-20", ChapterUID: 1, Text: "同一段文字", Note: "想法"},
+		{Key: "w:b1:2:30-40", ChapterUID: 2, Text: "同一段文字", Note: "想法"},
+	}
+	if err := app.saveNotesCache("b1", noteKindMine, anns); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DeleteLocalNote("b1", anns[0].Key, true); err != nil {
+		t.Fatal(err)
+	}
+	records, err := app.noteTombstoneRecords("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second annotation has the same text/thought in another chapter. A
+	// text identity match must not trigger a cloud deletion; before the fix
+	// this reached DeleteAnnotation with no session and failed.
+	if _, err := app.reconcileTombstoned(context.Background(), &model.Book{BookID: "b1"}, anns[1:], records, true); err != nil {
+		t.Fatalf("same-text different-key annotation triggered a cloud delete: %v", err)
+	}
+}
+
+func TestTombstoneSameKeyRecreatedNoteSurvives(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	key := "w:b1:1:10-20"
+	anns := []model.Annotation{{
+		Key: key, ChapterUID: 1, Text: "同一段文字", Note: "想法",
+		RemoteID: "bm-old", CreatedAt: 100,
+	}}
+	if err := app.saveNotesCache("b1", noteKindMine, anns); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DeleteLocalNote("b1", key, true); err != nil {
+		t.Fatal(err)
+	}
+	records, err := app.noteTombstoneRecords("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := []model.Annotation{{
+		Key: key, ChapterUID: 1, Text: "同一段文字", Note: "想法",
+		RemoteID: "bm-new", CreatedAt: 200,
+	}}
+	got, err := app.reconcileTombstoned(context.Background(), &model.Book{BookID: "b1"}, cloud, records, true)
+	if err != nil {
+		t.Fatalf("re-created note triggered a cloud delete: %v", err)
+	}
+	if len(got) != 1 || got[0].RemoteID != "bm-new" {
+		t.Fatalf("re-created note was hidden: %#v", got)
+	}
+	left, err := app.noteTombstoneRecords("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("re-created tombstone was not retired: %#v", left)
+	}
+}
+
+func TestTombstoneSameObjectStillDeletesCloud(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	key := "w:b1:1:10-20"
+	ann := model.Annotation{
+		Key: key, ChapterUID: 1, Text: "同一段文字", Note: "想法",
+		RemoteID: "bm-old", CreatedAt: 100,
+	}
+	if err := app.saveNotesCache("b1", noteKindMine, []model.Annotation{ann}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DeleteLocalNote("b1", key, true); err != nil {
+		t.Fatal(err)
+	}
+	records, err := app.noteTombstoneRecords("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A nil session makes a reached delete branch fail, proving the same
+	// object still propagates deletion instead of being silently ignored.
+	if _, err := app.reconcileTombstoned(context.Background(), &model.Book{BookID: "b1"}, []model.Annotation{ann}, records, true); err == nil {
+		t.Fatal("same-object tombstone did not attempt a cloud delete")
+	}
+}
+
+func TestTombstoneAmbiguousNeverDeletesCloud(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	key := "w:b1:1:10-20"
+	ann := model.Annotation{
+		Key: key, ChapterUID: 1, Text: "同一段文字", Note: "想法",
+		RemoteID: "bm-old", CreatedAt: 100,
+	}
+	if err := app.saveNotesCache("b1", noteKindMine, []model.Annotation{ann}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DeleteLocalNote("b1", key, true); err != nil {
+		t.Fatal(err)
+	}
+	records, err := app.noteTombstoneRecords("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := []model.Annotation{{
+		Key: key, ChapterUID: 1, Text: "同一段文字", Note: "想法",
+		RemoteID: "bm-new", CreatedAt: 100,
+	}}
+	got, err := app.reconcileTombstoned(context.Background(), &model.Book{BookID: "b1"}, cloud, records, true)
+	if err != nil {
+		t.Fatalf("ambiguous tombstone triggered a cloud delete: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ambiguous note should stay hidden, got %#v", got)
+	}
+}
+
 func TestTombstoneMatchesKindleClippingIdentity(t *testing.T) {
 	dir := t.TempDir()
 	paths := config.Paths{StateDir: dir, StageDir: filepath.Join(dir, "azw3"), NotesDir: filepath.Join(dir, "notes"), StateFile: filepath.Join(dir, "state.json"), Ledger: filepath.Join(dir, "ledger.json")}

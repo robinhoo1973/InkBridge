@@ -1234,6 +1234,47 @@ func copyAtomic(src, dst string) error {
 	return nil
 }
 
+type tombstoneMatch int
+
+const (
+	tombstoneSame tombstoneMatch = iota
+	tombstoneEdited
+	tombstoneRecreated
+	tombstoneAmbiguous
+)
+
+// tombstoneVerdict compares the deleted cloud object with the current pull.
+// A different remote ID is only treated as a re-created note when both server
+// create times are known and the pulled note is newer; anything ambiguous is
+// hidden locally but never cloud-deleted (deletion is irreversible).
+func tombstoneVerdict(rec cache.TombstoneRecord, ann model.Annotation) tombstoneMatch {
+	identity := noteIdentity(ann.Text, ann.Note)
+	sameText := rec.TextKey == "" || identity == rec.TextKey
+	if rec.RemoteID != "" && ann.RemoteID != "" {
+		if rec.RemoteID == ann.RemoteID {
+			if sameText {
+				return tombstoneSame
+			}
+			return tombstoneEdited
+		}
+		if rec.CloudCreatedAt > 0 && ann.CreatedAt > rec.CloudCreatedAt {
+			return tombstoneRecreated
+		}
+		return tombstoneAmbiguous
+	}
+	if rec.CloudCreatedAt > 0 && ann.CreatedAt > 0 {
+		if ann.CreatedAt == rec.CloudCreatedAt {
+			if sameText {
+				return tombstoneSame
+			}
+			return tombstoneEdited
+		}
+	}
+	// Legacy rows and missing identity metadata cannot prove the pulled row is
+	// the object the user deleted. Hide it, keep the cloud copy, offer restore.
+	return tombstoneAmbiguous
+}
+
 // reconcileTombstoned filters local deletions and, when deleteCloud is true,
 // removes the matching WeRead rows. A cloud edit made after the local delete is
 // kept visible and recorded as a conflict instead of being silently discarded.
@@ -1244,25 +1285,49 @@ func (a *App) reconcileTombstoned(ctx context.Context, b *model.Book, anns []mod
 		byKey[rec.Key] = rec
 	}
 	a.clearNoteConflicts(b.BookID)
+	var revived []string
 	for _, ann := range anns {
 		rec, ok := byKey[ann.Key]
 		identity := noteIdentity(ann.Text, ann.Note)
-		if ok && rec.TextKey != "" && identity != rec.TextKey {
-			a.addNoteConflict(NoteConflict{
-				BookID: b.BookID, Key: ann.Key, Text: ann.Text,
-				CloudNote: ann.Note, Annotation: ann,
-			})
-			delete(dead, ann.Key)
-			delete(cloudDead, ann.Key)
-			delete(deadText, identity)
-			delete(cloudDeadText, identity)
-			continue
+		if ok {
+			switch tombstoneVerdict(rec, ann) {
+			case tombstoneRecreated:
+				// The user re-created the note at the same location with a new
+				// cloud object. Retire the tombstone and show the new note.
+				revived = append(revived, ann.Key)
+				delete(dead, ann.Key)
+				delete(cloudDead, ann.Key)
+				delete(deadText, identity)
+				delete(cloudDeadText, identity)
+				continue
+			case tombstoneEdited:
+				a.addNoteConflict(NoteConflict{
+					BookID: b.BookID, Key: ann.Key, Text: ann.Text,
+					CloudNote: ann.Note, Annotation: ann,
+				})
+				delete(dead, ann.Key)
+				delete(cloudDead, ann.Key)
+				delete(deadText, identity)
+				delete(cloudDeadText, identity)
+				continue
+			case tombstoneAmbiguous:
+				// Hidden locally, never deleted in the cloud.
+				delete(cloudDead, ann.Key)
+				continue
+			}
 		}
-		if !deleteCloud || (!cloudDead[ann.Key] && !cloudDeadText[identity]) {
+		if !deleteCloud || !cloudDead[ann.Key] {
 			continue
 		}
 		if err := omni.DeleteAnnotation(ctx, a.session(), b, ann); err != nil {
 			return nil, fmt.Errorf("同步删除微信读书笔记失败: %w", err)
+		}
+	}
+	if len(revived) > 0 {
+		if store := a.cacheDB(); store != nil {
+			if err := store.RemoveTombstones(a.accountVID(), b.BookID, revived); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return filterTombstonedText(filterTombstoned(anns, dead), deadText), nil

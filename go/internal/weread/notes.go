@@ -38,7 +38,13 @@ func (s *Session) Bookmarks(bookID string) ([]Bookmark, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, _ := obj.(map[string]any)
+	root, ok := obj.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("bookmark response is not an object")
+	}
+	if err := publicAPIError(root); err != nil {
+		return nil, err
+	}
 	chapters := chapterTitles(root["chapters"])
 	rows := asList(root["updated"])
 	out := make([]Bookmark, 0, len(rows))
@@ -78,7 +84,13 @@ func (s *Session) Reviews(bookID string) ([]Review, error) {
 		if err != nil {
 			return nil, err
 		}
-		root, _ := obj.(map[string]any)
+		root, ok := obj.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("review response is not an object")
+		}
+		if err := publicAPIError(root); err != nil {
+			return nil, err
+		}
 		rows := asList(root["reviews"])
 		if len(rows) == 0 {
 			break

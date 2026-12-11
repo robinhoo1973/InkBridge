@@ -376,15 +376,18 @@ func (a *App) DeleteLocalNote(bookID, key string, syncCloud bool) error {
 	// Persist the tombstone first. If the process dies before the cache write,
 	// the deletion still wins on the next pull; the reverse order silently
 	// revoked the deletion.
-	identities := []string{""}
+	identity, remoteID, createdAt, chapterUID := "", "", int64(0), -1
 	if deleted != nil {
-		identities[0] = noteIdentity(deleted.Text, deleted.Note)
+		identity = noteIdentity(deleted.Text, deleted.Note)
+		remoteID = deleted.RemoteID
+		createdAt = deleted.CreatedAt
+		chapterUID = deleted.ChapterUID
 	}
 	action := "local"
 	if syncCloud {
 		action = "delete"
 	}
-	if err := store.AddTombstoneEntries(a.accountVID(), bookID, []string{key}, identities, action); err != nil {
+	if err := store.AddTombstoneEntry(a.accountVID(), bookID, key, identity, action, remoteID, createdAt, chapterUID); err != nil {
 		return err
 	}
 	if err := a.saveNotesCache(bookID, noteKindMine, out); err != nil {

@@ -58,10 +58,21 @@ func Extract(b *model.Book) []Record {
 
 // FilterNotInCloud splits Kindle records into those missing from the current
 // account's WeRead annotations and those already present. A highlight is
-// compared by text; a note additionally compares its thought text.
+// compared by text; a note additionally compares its thought text. When both
+// sides have a chapter title it must match, so identical text in another
+// chapter is not treated as already uploaded. Missing titles keep the legacy
+// book-wide comparison.
 func FilterNotInCloud(records []Record, cloud []model.Annotation) (missing, present []Record) {
-	texts := map[string]bool{}
-	thoughts := map[string]bool{}
+	texts := map[string]map[string]bool{}
+	thoughts := map[string]map[string]bool{}
+	add := func(index map[string]map[string]bool, key, chapter string) {
+		set := index[key]
+		if set == nil {
+			set = map[string]bool{}
+			index[key] = set
+		}
+		set[chapter] = true
+	}
 	for _, a := range cloud {
 		if a.IsPublic() {
 			continue
@@ -70,10 +81,17 @@ func FilterNotInCloud(records []Record, cloud []model.Annotation) (missing, pres
 		if text == "" {
 			continue
 		}
-		texts[text] = true
+		chapter := util.NormTitle(a.ChapterTitle)
+		add(texts, text, chapter)
 		if a.Note != "" {
-			thoughts[text+"\x00"+normalizeNoteText(a.Note)] = true
+			add(thoughts, text+"\x00"+normalizeNoteText(a.Note), chapter)
 		}
+	}
+	matches := func(set map[string]bool, chapter string) bool {
+		if set == nil {
+			return false
+		}
+		return set[""] || chapter == "" || set[chapter]
 	}
 	for _, r := range records {
 		text := normalizeNoteText(r.Text)
@@ -81,12 +99,13 @@ func FilterNotInCloud(records []Record, cloud []model.Annotation) (missing, pres
 			missing = append(missing, r)
 			continue
 		}
+		chapter := util.NormTitle(r.ChapterTitle)
 		if r.Note == "" {
-			if texts[text] {
+			if matches(texts[text], chapter) {
 				present = append(present, r)
 				continue
 			}
-		} else if thoughts[text+"\x00"+normalizeNoteText(r.Note)] {
+		} else if matches(thoughts[text+"\x00"+normalizeNoteText(r.Note)], chapter) {
 			present = append(present, r)
 			continue
 		}
