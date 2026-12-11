@@ -236,7 +236,9 @@ type ui struct {
 	customTitle     fyne.CanvasObject
 	titleHost       *fyne.Container
 	customBarBg     *canvas.Rectangle
+	minBtn          *widget.Button
 	maxBtn          *widget.Button
+	closeBtn        *widget.Button
 	maximized       bool
 	windowHidden    atomic.Bool
 	resizeOverlay   *fyne.Container

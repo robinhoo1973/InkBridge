@@ -62,11 +62,15 @@ func (u *ui) buildCustomTitlebar() fyne.CanvasObject {
 	title := widget.NewLabelWithStyle("Kindle × 微信读书 同步工具  v"+version.String(), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	left := container.NewHBox(icon, title)
 
-	minBtn := newTitleControl(theme.WindowMinimizeIcon(), u.minimizeWindow)
+	u.minBtn = widget.NewButtonWithIcon("", theme.WindowMinimizeIcon(), u.minimizeWindow)
+	u.minBtn.Importance = widget.LowImportance
+	minBtn := container.NewGridWrap(fyne.NewSize(titleControlWidth, titlebarHeight), u.minBtn)
 	u.maxBtn = widget.NewButtonWithIcon("", theme.WindowMaximizeIcon(), u.toggleMaximize)
 	u.maxBtn.Importance = widget.LowImportance
 	maxBtn := container.NewGridWrap(fyne.NewSize(titleControlWidth, titlebarHeight), u.maxBtn)
-	closeBtn := newTitleControl(theme.WindowCloseIcon(), u.requestClose)
+	u.closeBtn = widget.NewButtonWithIcon("", theme.WindowCloseIcon(), u.requestClose)
+	u.closeBtn.Importance = widget.LowImportance
+	closeBtn := container.NewGridWrap(fyne.NewSize(titleControlWidth, titlebarHeight), u.closeBtn)
 	u.customAvatar = newAvatarButton(u.showAccountMenu)
 	right := container.NewHBox(u.customLogin, u.customCloud, u.customKindle, minBtn, maxBtn, closeBtn)
 
@@ -119,12 +123,6 @@ func (u *ui) updateMaximizeIcon() {
 		icon = restoreIcon(u.dark)
 	}
 	u.maxBtn.SetIcon(icon)
-}
-
-func newTitleControl(icon fyne.Resource, tapped func()) fyne.CanvasObject {
-	b := widget.NewButtonWithIcon("", icon, tapped)
-	b.Importance = widget.LowImportance
-	return container.NewGridWrap(fyne.NewSize(titleControlWidth, titlebarHeight), b)
 }
 
 func (u *ui) tryCustomTitlebar() {

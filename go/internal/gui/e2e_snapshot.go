@@ -36,6 +36,8 @@ type E2ESnapshot struct {
 	Phase           string               `json:"phase"`
 	Seq             uint64               `json:"seq"`
 	Shown           bool                 `json:"shown"`
+	Maximized       bool                 `json:"maximized"`
+	Minimized       bool                 `json:"minimized"`
 	Busy            bool                 `json:"busy"`
 	JobsBusy        bool                 `json:"jobs_busy"`
 	LoginActive     bool                 `json:"login_active"`
@@ -122,6 +124,8 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	}
 	snap.Busy = u.jobsBusy() || (u.progressHost != nil && u.progressHost.Visible())
 	snap.JobsBusy = u.jobsBusy()
+	snap.Maximized = u.maximized
+	snap.Minimized = u.windowHidden.Load()
 	snap.LoginActive = u.loginActive || (u.loginOverlay != nil && u.loginOverlay.Visible())
 	snap.DetailOpen = u.detail != nil && u.detail.visible
 	snap.DetailTab = detailTabName(u.detail)
@@ -154,6 +158,9 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	addE2EWidget(u, snap.Widgets, "queue", u.queueBtn)
 	addE2EWidget(u, snap.Widgets, "guide_button", u.guideBtn)
 	addE2EWidget(u, snap.Widgets, "avatar", u.avatar)
+	addE2EWidget(u, snap.Widgets, "window_minimize", u.minBtn)
+	addE2EWidget(u, snap.Widgets, "window_maximize", u.maxBtn)
+	addE2EWidget(u, snap.Widgets, "window_close", u.closeBtn)
 	addE2EWidget(u, snap.Widgets, "first_card", u.firstVisibleCard())
 	addE2EWidget(u, snap.Widgets, "first_download", u.firstDownloadTarget())
 	addE2EWidget(u, snap.Widgets, "last_card", u.lastVisibleCard())

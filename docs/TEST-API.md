@@ -97,6 +97,8 @@ Snapshot allowlist:
   "phase": "catalog",
   "seq": 1,
   "shown": true,
+  "maximized": false,
+  "minimized": false,
   "busy": false,
   "jobs_busy": false,
   "login_active": false,
