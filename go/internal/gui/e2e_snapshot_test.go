@@ -33,7 +33,7 @@ func TestSnapshotHasBoundsAndNoBookContent(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"pid", "seq", "shown"} {
+	for _, key := range []string{"pid", "seq", "shown", "jobs_busy"} {
 		if _, ok := doc[key]; !ok {
 			t.Fatalf("snapshot missing lifecycle field %q", key)
 		}

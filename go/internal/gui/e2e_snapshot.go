@@ -37,6 +37,7 @@ type E2ESnapshot struct {
 	Seq             uint64               `json:"seq"`
 	Shown           bool                 `json:"shown"`
 	Busy            bool                 `json:"busy"`
+	JobsBusy        bool                 `json:"jobs_busy"`
 	LoginActive     bool                 `json:"login_active"`
 	DetailOpen      bool                 `json:"detail_open"`
 	DetailTab       string               `json:"detail_tab"`
@@ -120,6 +121,7 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 		snap.DialogOpen = len(u.win.Canvas().Overlays().List()) > 0
 	}
 	snap.Busy = u.jobsBusy() || (u.progressHost != nil && u.progressHost.Visible())
+	snap.JobsBusy = u.jobsBusy()
 	snap.LoginActive = u.loginActive || (u.loginOverlay != nil && u.loginOverlay.Visible())
 	snap.DetailOpen = u.detail != nil && u.detail.visible
 	snap.DetailTab = detailTabName(u.detail)

@@ -98,6 +98,7 @@ Snapshot allowlist:
   "seq": 1,
   "shown": true,
   "busy": false,
+  "jobs_busy": false,
   "login_active": false,
   "detail_open": false,
   "detail_tab": "overview",
