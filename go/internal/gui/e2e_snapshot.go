@@ -38,6 +38,7 @@ type E2ESnapshot struct {
 	Shown           bool                 `json:"shown"`
 	Maximized       bool                 `json:"maximized"`
 	Minimized       bool                 `json:"minimized"`
+	FirstCardHover  bool                 `json:"first_card_hovered"`
 	Busy            bool                 `json:"busy"`
 	JobsBusy        bool                 `json:"jobs_busy"`
 	LoginActive     bool                 `json:"login_active"`
@@ -126,6 +127,9 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	snap.JobsBusy = u.jobsBusy()
 	snap.Maximized = u.maximized
 	snap.Minimized = u.windowHidden.Load()
+	if c := u.firstCatalogCard(); c != nil {
+		snap.FirstCardHover = c.hovered
+	}
 	snap.LoginActive = u.loginActive || (u.loginOverlay != nil && u.loginOverlay.Visible())
 	snap.DetailOpen = u.detail != nil && u.detail.visible
 	snap.DetailTab = detailTabName(u.detail)
@@ -161,9 +165,9 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	addE2EWidget(u, snap.Widgets, "window_minimize", u.minBtn)
 	addE2EWidget(u, snap.Widgets, "window_maximize", u.maxBtn)
 	addE2EWidget(u, snap.Widgets, "window_close", u.closeBtn)
-	addE2EWidget(u, snap.Widgets, "first_card", u.firstVisibleCard())
+	addE2EWidget(u, snap.Widgets, "first_card", u.firstCatalogCard())
 	addE2EWidget(u, snap.Widgets, "first_download", u.firstDownloadTarget())
-	addE2EWidget(u, snap.Widgets, "last_card", u.lastVisibleCard())
+	addE2EWidget(u, snap.Widgets, "last_card", u.lastCatalogCard())
 	addE2EWidget(u, snap.Widgets, "login_overlay", u.loginOverlay)
 	addE2EWidget(u, snap.Widgets, "login_qr", u.loginQR)
 	addE2EWidget(u, snap.Widgets, "login_retry", u.loginRetry)
@@ -183,6 +187,39 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	}
 	snap.Updated = time.Now().UTC().Format(time.RFC3339Nano)
 	return snap
+}
+
+func (u *ui) firstCatalogCard() *bookCard {
+	if u == nil {
+		return nil
+	}
+	for _, b := range u.gridBooks {
+		if b == nil {
+			continue
+		}
+		card := u.cards[b.BookID]
+		if card != nil && card.Visible() && u.inCatalogViewport(card) {
+			return card
+		}
+	}
+	return nil
+}
+
+func (u *ui) lastCatalogCard() *bookCard {
+	if u == nil {
+		return nil
+	}
+	for i := len(u.gridBooks) - 1; i >= 0; i-- {
+		b := u.gridBooks[i]
+		if b == nil {
+			continue
+		}
+		card := u.cards[b.BookID]
+		if card != nil && card.Visible() && u.inCatalogViewport(card) {
+			return card
+		}
+	}
+	return nil
 }
 
 func (u *ui) lastVisibleCard() *bookCard {

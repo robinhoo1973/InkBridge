@@ -99,6 +99,7 @@ Snapshot allowlist:
   "shown": true,
   "maximized": false,
   "minimized": false,
+  "first_card_hovered": false,
   "busy": false,
   "jobs_busy": false,
   "login_active": false,
