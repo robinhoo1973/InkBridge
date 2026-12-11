@@ -44,6 +44,9 @@ func main() {
 	flag.BoolVar(&guiFlag, "gui", false, "GUI mode (accepted for compatibility)")
 	flag.BoolVar(&foreground, "foreground", false, "accepted for compatibility")
 	flag.Parse()
+	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
+		opts.LocalOnly = true
+	}
 	_ = guiFlag
 	_ = foreground
 	if showVersion {

@@ -205,6 +205,9 @@ func (a *App) ReloadSession() {
 	_ = os.Remove(a.logoutMarker())
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// An explicit login/reload exits startup-only local mode; otherwise the
+	// session accessor would keep returning nil after a successful QR scan.
+	a.localOnly = false
 	a.reloadSessionLocked()
 }
 

@@ -1,17 +1,17 @@
 package service
 
 import (
-	"github.com/robinhoo1973/InkBridge/go/internal/weread"
 	"github.com/robinhoo1973/go-kindle"
+	we "github.com/robinhoo1973/go-weread"
 )
 
 // WeReadAPIHelp is shown when WeRead reports that its API/Skill is disabled.
-const WeReadAPIHelp = weread.APIHelp
+const WeReadAPIHelp = we.APIHelp
 
 // WeReadAPIDisabled reports whether login output indicates the official
 // WeRead API/Skill is disabled.
 func WeReadAPIDisabled(text string) bool {
-	return weread.APIDisabled(text)
+	return we.APIDisabled(text)
 }
 
 // KindleMountPoint returns the current mount path and whether a Kindle

@@ -547,6 +547,14 @@ func TestTombstoneMatchesKindleClippingIdentity(t *testing.T) {
 	}
 }
 
+func TestReloadSessionExitsLocalOnly(t *testing.T) {
+	app := &App{Paths: config.Paths{StateDir: t.TempDir()}, localOnly: true}
+	app.ReloadSession()
+	if app.LocalOnly() {
+		t.Fatal("explicit reload must exit startup-only local mode")
+	}
+}
+
 func TestFilterTombstonedTextDropsMatchingCloudNote(t *testing.T) {
 	anns := []model.Annotation{
 		{Key: "w:b1:1:10-20", Text: "同一 段文字", Note: "想法"},

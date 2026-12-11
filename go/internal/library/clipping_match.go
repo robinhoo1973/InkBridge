@@ -2,6 +2,7 @@ package library
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/robinhoo1973/InkBridge/go/internal/model"
 	"github.com/robinhoo1973/InkBridge/go/internal/util"
@@ -11,32 +12,35 @@ import (
 type normalizedBook struct {
 	book   *model.Book
 	title  string
-	runes  []rune
 	author string
 }
 
-// MatchGroupToBook matches a My Clippings group to a catalog book. It stays
-// in the app layer because it needs catalog policy and model.Book.
-func MatchGroupToBook(books []*model.Book, clipTitle, clipAuthor string) *model.Book {
-	ct := util.NormTitle(clipTitle)
-	ca := util.NormTitle(clipAuthor)
-	normalized := make([]normalizedBook, 0, len(books))
-	var exact, prefixed []*normalizedBook
+type normalizedCatalog []normalizedBook
+
+func normalizeCatalog(books []*model.Book) normalizedCatalog {
+	out := make(normalizedCatalog, 0, len(books))
 	for _, b := range books {
 		title := util.NormTitle(b.Title)
 		if title == "" {
 			continue
 		}
-		nb := normalizedBook{
-			book: b, title: title, runes: []rune(title),
-			author: util.NormTitle(b.Author),
-		}
-		normalized = append(normalized, nb)
-		item := &normalized[len(normalized)-1]
-		if ct == title {
-			exact = append(exact, item)
-		} else if strings.HasPrefix(ct, title) {
-			prefixed = append(prefixed, item)
+		out = append(out, normalizedBook{
+			book: b, title: title, author: util.NormTitle(b.Author),
+		})
+	}
+	return out
+}
+
+func (c normalizedCatalog) match(clipTitle, clipAuthor string) *model.Book {
+	ct := util.NormTitle(clipTitle)
+	ca := util.NormTitle(clipAuthor)
+	var exact, prefixed []*normalizedBook
+	for i := range c {
+		b := &c[i]
+		if ct == b.title {
+			exact = append(exact, b)
+		} else if strings.HasPrefix(ct, b.title) {
+			prefixed = append(prefixed, b)
 		}
 	}
 	for _, pool := range [][]*normalizedBook{exact, prefixed} {
@@ -51,9 +55,10 @@ func MatchGroupToBook(books []*model.Book, clipTitle, clipAuthor string) *model.
 			}
 		}
 		longest := pool[0]
+		longestRunes := utf8.RuneCountInString(longest.title)
 		for _, b := range pool[1:] {
-			if len(b.runes) > len(longest.runes) {
-				longest = b
+			if n := utf8.RuneCountInString(b.title); n > longestRunes {
+				longest, longestRunes = b, n
 			}
 		}
 		return longest.book
@@ -63,8 +68,8 @@ func MatchGroupToBook(books []*model.Book, clipTitle, clipAuthor string) *model.
 	ctRunes := []rune(ct)
 	var best *model.Book
 	bestScore := -1.0
-	for _, b := range normalized {
-		score := clippings.SequenceRatio(ctRunes, b.runes)
+	for _, b := range c {
+		score := clippings.SequenceRatio(ctRunes, []rune(b.title))
 		if score > bestScore {
 			bestScore = score
 			best = b.book

@@ -31,7 +31,7 @@ func ErrorText(err error) string {
 	if err == nil {
 		return ""
 	}
-	return weread.LoginFailureHelp(err.Error())
+	return we.LoginFailureHelp(err.Error())
 }
 
 // LoginSession wraps the go-weread streaming login.
