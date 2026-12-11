@@ -15,3 +15,7 @@ dist/
 # Go build outputs
 go/inkbridge
 go/inkbridge.exe
+go/inkbridge-e2e
+go/inkbridge-e2e.exe
+go/inkbridge-e2e-gui
+go/inkbridge-e2e-gui.exe

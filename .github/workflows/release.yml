@@ -102,6 +102,28 @@ jobs:
       - name: Test
         working-directory: go
         run: go test ./...
+      - name: Test e2e-only harness
+        working-directory: go
+        run: |
+          go test -tags e2e ./internal/gui ./cmd/inkbridge-e2e
+          go build -tags e2e ./cmd/inkbridge-e2e-gui
+      - name: Verify production excludes e2e
+        working-directory: go
+        run: |
+          if go list ./... | grep -q 'inkbridge-e2e'; then
+            echo "production package list contains e2e command" >&2
+            exit 1
+          fi
+          if go list -deps ./cmd/inkbridge | grep -q 'inkbridge-e2e'; then
+            echo "production binary depends on e2e command" >&2
+            exit 1
+          fi
+          bin=./inkbridge
+          [ -f ./inkbridge.exe ] && bin=./inkbridge.exe
+          if go tool nm "$bin" 2>/dev/null | grep -q 'RunE2E\|E2ESnapshot'; then
+            echo "production binary contains e2e symbols" >&2
+            exit 1
+          fi
       - name: Race test (Linux, excluding Fyne test driver)
         if: runner.os == 'Linux'
         working-directory: go
@@ -402,6 +424,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Verify release assets exclude e2e
+        run: |
+          if find dist -iname '*e2e*' -print -quit | grep -q .; then
+            echo "release assets contain e2e-named file" >&2
+            find dist -iname '*e2e*' -print >&2
+            exit 1
+          fi
+          if grep -RIl --exclude='*.json' --exclude='*.txt' 'inkbridge-e2e-gui' dist 2>/dev/null | grep -q .; then
+            echo "release assets reference the e2e GUI command" >&2
+            exit 1
+          fi
       - name: Build manifest
         run: python3 tools/release-manifest.py --dist dist --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --tag "${{ needs.version.outputs.tag }}"
       - uses: actions/upload-artifact@v4

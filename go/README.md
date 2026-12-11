@@ -56,6 +56,10 @@ go build -o inkbridge ./cmd/inkbridge
 ./inkbridge
 ```
 
+Non-shipped E2E APIs are documented in [`../docs/TEST-API.md`](../docs/TEST-API.md):
+`go test -tags e2e ./internal/gui ./cmd/inkbridge-e2e` and
+`go build -tags e2e ./cmd/inkbridge-e2e-gui`.
+
 Cloud delivery is configured in the GUI account menu / tray ("Kindle 云端").
 It refuses to run while a Kindle is mounted or after the same book was
 delivered by USB. Amazon has no public document-delete API; `NoArchive`

@@ -42,6 +42,12 @@ import (
 
 // Run starts the desktop application and blocks until the window closes.
 func Run(opts service.Options) int {
+	return run(opts, nil)
+}
+
+// run is the shared production startup path. attach is nil for the shipped
+// binary; e2e-only builds may attach a read-only observer after the UI exists.
+func run(opts service.Options, attach func(*ui)) int {
 	setupWindowsAppID()
 	// GLFW derives the X11 WM_CLASS instance name from RESOURCE_NAME. Without
 	// it the class is the window title, so the desktop entry's
@@ -114,6 +120,9 @@ func Run(opts service.Options) int {
 	win.CenterOnScreen()
 	win.SetCloseIntercept(ui.handleClose)
 	ui.start()
+	if attach != nil {
+		attach(ui)
+	}
 	// Fyne only starts the systray loop if SetSystemTrayMenu ran before
 	// ShowAndRun checks for it. Registering from OnStarted is too late: the
 	// macOS status item is never created and close-to-tray hides the window
