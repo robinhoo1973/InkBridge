@@ -230,6 +230,7 @@ type ui struct {
 	avatar          *avatarButton
 	customAvatar    *avatarButton
 	profileName     string
+	accountLogout   *widget.Button
 	legacyTop       fyne.CanvasObject
 	chromeTop       *fyne.Container
 	chromeBottom    *fyne.Container
@@ -4561,6 +4562,7 @@ func (u *ui) showAccountMenu() {
 		}, u.win)
 	})
 	logout.Importance = widget.DangerImportance
+	u.accountLogout = logout
 	actions := container.NewGridWithColumns(2, refresh, logout)
 	accent := canvas.NewRectangle(theme.Color(theme.ColorNamePrimary))
 	accent.SetMinSize(fyne.NewSize(1, 3))

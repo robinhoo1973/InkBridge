@@ -45,8 +45,12 @@ func dialogBody(message string) fyne.CanvasObject {
 
 // confirmDialog matches Fyne's ShowConfirm but keeps the action labels in
 // Chinese.
-func confirmDialog(title, message string, callback func(bool), parent fyne.Window) {
+var confirmDialogImpl = func(title, message string, callback func(bool), parent fyne.Window) {
 	dialog.NewCustomConfirm(title, "确认", "取消", dialogBody(message), callback, parent).Show()
+}
+
+func confirmDialog(title, message string, callback func(bool), parent fyne.Window) {
+	confirmDialogImpl(title, message, callback, parent)
 }
 
 type dialogChoice struct {

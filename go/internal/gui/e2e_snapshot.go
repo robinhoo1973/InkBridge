@@ -31,25 +31,27 @@ type E2EBounds struct {
 // E2ESnapshot is the deliberately narrow GUI observation surface. It must not
 // contain titles, note text, account IDs, credentials, or file paths.
 type E2ESnapshot struct {
-	Version         string               `json:"version"`
-	PID             int                  `json:"pid"`
-	Phase           string               `json:"phase"`
-	Seq             uint64               `json:"seq"`
-	Shown           bool                 `json:"shown"`
-	Maximized       bool                 `json:"maximized"`
-	Minimized       bool                 `json:"minimized"`
-	FirstCardHover  bool                 `json:"first_card_hovered"`
-	Busy            bool                 `json:"busy"`
-	JobsBusy        bool                 `json:"jobs_busy"`
-	LoginActive     bool                 `json:"login_active"`
-	DetailOpen      bool                 `json:"detail_open"`
-	DetailTab       string               `json:"detail_tab"`
-	BookFingerprint string               `json:"selected_book_fingerprint,omitempty"`
-	GuideActive     bool                 `json:"guide_active"`
-	DialogOpen      bool                 `json:"dialog_open"`
-	Window          E2EWindow            `json:"window"`
-	Widgets         map[string]E2EBounds `json:"widgets"`
-	Updated         string               `json:"updated"`
+	Version              string               `json:"version"`
+	PID                  int                  `json:"pid"`
+	Phase                string               `json:"phase"`
+	Seq                  uint64               `json:"seq"`
+	Shown                bool                 `json:"shown"`
+	Maximized            bool                 `json:"maximized"`
+	Minimized            bool                 `json:"minimized"`
+	FirstCardHover       bool                 `json:"first_card_hovered"`
+	CatalogCount         int                  `json:"catalog_count"`
+	FirstCardFingerprint string               `json:"first_card_fingerprint"`
+	Busy                 bool                 `json:"busy"`
+	JobsBusy             bool                 `json:"jobs_busy"`
+	LoginActive          bool                 `json:"login_active"`
+	DetailOpen           bool                 `json:"detail_open"`
+	DetailTab            string               `json:"detail_tab"`
+	BookFingerprint      string               `json:"selected_book_fingerprint,omitempty"`
+	GuideActive          bool                 `json:"guide_active"`
+	DialogOpen           bool                 `json:"dialog_open"`
+	Window               E2EWindow            `json:"window"`
+	Widgets              map[string]E2EBounds `json:"widgets"`
+	Updated              string               `json:"updated"`
 }
 
 // E2EWindow is the window canvas geometry and scale, not an OS path.
@@ -130,12 +132,15 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	if c := u.firstCatalogCard(); c != nil {
 		snap.FirstCardHover = c.hovered
 	}
+	snap.CatalogCount = len(u.catalog)
+	if c := u.firstCatalogCard(); c != nil && c.book != nil {
+		snap.FirstCardFingerprint = bookFingerprint(c.book.BookID)
+	}
 	snap.LoginActive = u.loginActive || (u.loginOverlay != nil && u.loginOverlay.Visible())
 	snap.DetailOpen = u.detail != nil && u.detail.visible
 	snap.DetailTab = detailTabName(u.detail)
 	if u.detail != nil && u.detail.book != nil {
-		sum := sha256.Sum256([]byte(u.detail.book.BookID))
-		snap.BookFingerprint = fmt.Sprintf("%x", sum[:8])
+		snap.BookFingerprint = bookFingerprint(u.detail.book.BookID)
 	}
 	snap.GuideActive = u.guide != nil && u.guide.visible
 	switch {
@@ -161,6 +166,11 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	addE2EWidget(u, snap.Widgets, "progress", u.progressBtn)
 	addE2EWidget(u, snap.Widgets, "queue", u.queueBtn)
 	addE2EWidget(u, snap.Widgets, "guide_button", u.guideBtn)
+	if u.guide != nil {
+		addE2EWidget(u, snap.Widgets, "guide_skip", u.guide.skip)
+	}
+	addE2EWidget(u, snap.Widgets, "account_logout", u.accountLogout)
+	addE2EWidget(u, snap.Widgets, "confirm_yes", e2eConfirmWidget())
 	addE2EWidget(u, snap.Widgets, "avatar", u.avatar)
 	addE2EWidget(u, snap.Widgets, "window_minimize", u.minBtn)
 	addE2EWidget(u, snap.Widgets, "window_maximize", u.maxBtn)
@@ -187,6 +197,11 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 	}
 	snap.Updated = time.Now().UTC().Format(time.RFC3339Nano)
 	return snap
+}
+
+func bookFingerprint(bookID string) string {
+	sum := sha256.Sum256([]byte(bookID))
+	return fmt.Sprintf("%x", sum[:8])
 }
 
 func (u *ui) firstCatalogCard() *bookCard {
