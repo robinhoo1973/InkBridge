@@ -16,6 +16,9 @@ func TestSnapshotHasBoundsAndNoBookContent(t *testing.T) {
 	if snap.Version == "" || snap.Phase == "" {
 		t.Fatalf("incomplete snapshot: %#v", snap)
 	}
+	if snap.PID != os.Getpid() {
+		t.Fatalf("snapshot pid = %d, want %d", snap.PID, os.Getpid())
+	}
 	if snap.Widgets == nil {
 		t.Fatal("nil widget map")
 	}
@@ -29,6 +32,14 @@ func TestSnapshotHasBoundsAndNoBookContent(t *testing.T) {
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
+	}
+	for _, key := range []string{"pid", "seq", "shown"} {
+		if _, ok := doc[key]; !ok {
+			t.Fatalf("snapshot missing lifecycle field %q", key)
+		}
+	}
+	if pid, ok := doc["pid"].(float64); !ok || int(pid) != os.Getpid() {
+		t.Fatalf("snapshot pid = %v, want %d", doc["pid"], os.Getpid())
 	}
 	// The snapshot must stay an observation surface, not a data dump.
 	for _, forbidden := range []string{"title", "author", "ledger", "token", "cookie", "path"} {

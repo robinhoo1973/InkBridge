@@ -42,12 +42,13 @@ import (
 
 // Run starts the desktop application and blocks until the window closes.
 func Run(opts service.Options) int {
-	return run(opts, nil)
+	return run(opts, nil, nil)
 }
 
-// run is the shared production startup path. attach is nil for the shipped
-// binary; e2e-only builds may attach a read-only observer after the UI exists.
-func run(opts service.Options, attach func(*ui)) int {
+// run is the shared production startup path. attach/started are nil for the
+// shipped binary; e2e-only builds may attach a read-only observer after the UI
+// exists and mark when the Fyne lifecycle has started.
+func run(opts service.Options, attach func(*ui), started func()) int {
 	setupWindowsAppID()
 	// GLFW derives the X11 WM_CLASS instance name from RESOURCE_NAME. Without
 	// it the class is the window title, so the desktop entry's
@@ -131,6 +132,9 @@ func run(opts service.Options, attach func(*ui)) int {
 	ui.setupTray()
 	win.SetCloseIntercept(ui.handleClose)
 	a.Lifecycle().SetOnStarted(func() {
+		if started != nil {
+			started()
+		}
 		// The hidden infinite progress bar starts animating as soon as the
 		// stack layout creates its renderer; stop it until a job needs it.
 		ui.progressInf.Stop()

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/robinhoo1973/InkBridge/go/internal/appopts"
 	"github.com/robinhoo1973/InkBridge/go/internal/gui"
 	"github.com/robinhoo1973/InkBridge/go/internal/service"
 	"github.com/robinhoo1973/InkBridge/go/internal/tlsroots"
@@ -34,20 +35,11 @@ func main() {
 	versioninfo.Load()
 	installExtraRoots()
 	var opts service.Options
-	var showVersion, guiFlag, foreground bool
-	flag.StringVar(&opts.Root, "root", "", "Kindle root path")
-	flag.StringVar(&opts.StateDir, "state-dir", "", "state directory override")
-	flag.StringVar(&opts.Settings, "settings", "", "weread.lua path override")
-	opts.LocalOnly = os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1"
-	flag.BoolVar(&opts.KeepMount, "keep-mounted", false, "do not unmount Kindle on exit")
-	flag.BoolVar(&opts.LocalOnly, "local-only", opts.LocalOnly, "skip WeRead login/network at startup")
-	flag.BoolVar(&showVersion, "version", false, "print version")
-	flag.BoolVar(&guiFlag, "gui", false, "GUI mode (accepted for compatibility)")
-	flag.BoolVar(&foreground, "foreground", false, "accepted for compatibility")
+	flags := appopts.Register(flag.CommandLine, &opts)
 	flag.Parse()
-	_ = guiFlag
-	_ = foreground
-	if showVersion {
+	_ = flags.GUI
+	_ = flags.Foreground
+	if flags.ShowVersion {
 		fmt.Println(versioninfo.String())
 		return
 	}

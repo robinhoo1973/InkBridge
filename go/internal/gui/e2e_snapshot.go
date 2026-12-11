@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -31,7 +32,10 @@ type E2EBounds struct {
 // contain titles, note text, account IDs, credentials, or file paths.
 type E2ESnapshot struct {
 	Version         string               `json:"version"`
+	PID             int                  `json:"pid"`
 	Phase           string               `json:"phase"`
+	Seq             uint64               `json:"seq"`
+	Shown           bool                 `json:"shown"`
 	Busy            bool                 `json:"busy"`
 	LoginActive     bool                 `json:"login_active"`
 	DetailOpen      bool                 `json:"detail_open"`
@@ -58,6 +62,7 @@ func RunE2E(opts service.Options, snapshotPath string) int {
 		fmt.Fprintln(os.Stderr, "e2e snapshot path is required")
 		return 2
 	}
+	var shown atomic.Bool
 	return run(opts, func(u *ui) {
 		// Keep the test build distinguishable from an already-running
 		// production window. The adapter binds to this title, so it cannot
@@ -65,17 +70,22 @@ func RunE2E(opts service.Options, snapshotPath string) int {
 		if u.win != nil {
 			u.win.SetTitle(u.win.Title() + " [e2e]")
 		}
-		startE2ESnapshotWriter(u, snapshotPath)
+		startE2ESnapshotWriter(u, snapshotPath, &shown)
+	}, func() {
+		shown.Store(true)
 	})
 }
 
-func startE2ESnapshotWriter(u *ui, path string) {
+func startE2ESnapshotWriter(u *ui, path string, shown *atomic.Bool) {
+	var seq atomic.Uint64
 	write := func() {
 		var snap E2ESnapshot
 		done := make(chan struct{})
 		fyne.Do(func() {
 			defer close(done)
 			snap = captureE2ESnapshot(u)
+			snap.Seq = seq.Add(1)
+			snap.Shown = shown != nil && shown.Load()
 		})
 		select {
 		case <-done:
@@ -103,6 +113,7 @@ func captureE2ESnapshot(u *ui) (snap E2ESnapshot) {
 		}
 	}()
 	snap.Version = version.String()
+	snap.PID = os.Getpid()
 	if u.win != nil && u.win.Canvas() != nil {
 		size := u.win.Canvas().Size()
 		snap.Window = E2EWindow{Width: size.Width, Height: size.Height, Scale: u.win.Canvas().Scale()}

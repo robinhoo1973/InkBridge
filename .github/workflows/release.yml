@@ -107,6 +107,9 @@ jobs:
         run: |
           go test -tags e2e ./internal/gui ./cmd/inkbridge-e2e
           go build -tags e2e ./cmd/inkbridge-e2e-gui
+      - name: Test release archive guard
+        if: runner.os == 'Linux'
+        run: python3 tools/test_check_release_archives.py
       - name: Verify production excludes e2e
         working-directory: go
         run: |
@@ -424,6 +427,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
       - name: Verify release assets exclude e2e
         run: |
           if find dist -iname '*e2e*' -print -quit | grep -q .; then
@@ -431,10 +437,9 @@ jobs:
             find dist -iname '*e2e*' -print >&2
             exit 1
           fi
-          if grep -RIl --exclude='*.json' --exclude='*.txt' 'inkbridge-e2e-gui' dist 2>/dev/null | grep -q .; then
-            echo "release assets reference the e2e GUI command" >&2
-            exit 1
-          fi
+          # A plain grep cannot see inside tar/zip members (and -I skips
+          # binaries), so member and build-info checks live in the scanner.
+          python3 tools/check-release-archives.py --dist dist
       - name: Build manifest
         run: python3 tools/release-manifest.py --dist dist --version "${{ needs.version.outputs.version }}" --build "${{ needs.version.outputs.build }}" --tag "${{ needs.version.outputs.tag }}"
       - uses: actions/upload-artifact@v4
