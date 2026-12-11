@@ -38,15 +38,13 @@ func main() {
 	flag.StringVar(&opts.Root, "root", "", "Kindle root path")
 	flag.StringVar(&opts.StateDir, "state-dir", "", "state directory override")
 	flag.StringVar(&opts.Settings, "settings", "", "weread.lua path override")
+	opts.LocalOnly = os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1"
 	flag.BoolVar(&opts.KeepMount, "keep-mounted", false, "do not unmount Kindle on exit")
-	flag.BoolVar(&opts.LocalOnly, "local-only", false, "skip WeRead login/network at startup")
+	flag.BoolVar(&opts.LocalOnly, "local-only", opts.LocalOnly, "skip WeRead login/network at startup")
 	flag.BoolVar(&showVersion, "version", false, "print version")
 	flag.BoolVar(&guiFlag, "gui", false, "GUI mode (accepted for compatibility)")
 	flag.BoolVar(&foreground, "foreground", false, "accepted for compatibility")
 	flag.Parse()
-	if os.Getenv("INKBRIDGE_NO_AUTO_LOGIN") == "1" {
-		opts.LocalOnly = true
-	}
 	_ = guiFlag
 	_ = foreground
 	if showVersion {
