@@ -210,10 +210,26 @@ func LiveListNotes(bookID, marker string) ([]LiveNoteInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	bms, err := s.Bookmarks(bookID)
+	if err != nil {
+		return nil, err
+	}
+	bookmarkByRange := make(map[string]string, len(bms))
+	for _, b := range bms {
+		if b.Range != "" && b.BookmarkID != "" {
+			bookmarkByRange[b.Range] = b.BookmarkID
+		}
+	}
 	var out []LiveNoteInfo
 	for _, r := range rvs {
 		if marker == "" || strings.Contains(r.Content, marker) {
-			out = append(out, LiveNoteInfo{ReviewID: r.ReviewID, Range: r.Range, Content: r.Content, ChapterUID: r.ChapterUID})
+			out = append(out, LiveNoteInfo{
+				BookmarkID: bookmarkByRange[r.Range],
+				ReviewID:   r.ReviewID,
+				Range:      r.Range,
+				Content:    r.Content,
+				ChapterUID: r.ChapterUID,
+			})
 		}
 	}
 	return out, nil
